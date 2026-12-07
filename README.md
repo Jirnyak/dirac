@@ -49,12 +49,27 @@ example a helical channel crossed by a potential step (an axial dipole layer):
 A new shape is one function and one row of the table `kShapes` in
 `src/potential.hpp`; nothing else changes.
 
-Two small scans of an electron guided along a helical channel with its spin
-across the motion:
+## What is measured
 
-- `examples/helix_spin.sh` - several values of `c`, both handednesses and a
-  straight channel as control; prints how fast the spin turns and whether
-  that rate scales as `1/c^2`.
+Every output row carries, besides norm, energy, position, width and velocity:
+
+| columns | meaning |
+|---|---|
+| `sx sy sz` | `<Sigma>`; its direction also moves with the momentum distribution |
+| `mx my mz` | mean spin (rest-frame spin of every momentum component): use this to follow a spin rotation |
+| `lx ly lz` | orbital angular momentum about `--origin`; `L + Sigma/2` is what the equation conserves |
+| `ox oy oz` | spin precession rate that first-order (Pauli) theory predicts for this wave function |
+| `soc_factor` | relativistic reduction of the spin-orbit coefficient for the momenta present |
+| `p_minus` | weight of negative-energy solutions; the one-electron reading holds while it is small |
+
+## Numerical experiments
+
+- `examples/ring_current.sh` - an electron on the p-like state of a round well
+  (a ring current, `--vortex 1`): the spin-orbit rate of the full equation
+  against first-order theory as the well becomes relativistic.
+- `examples/helix_spin.sh` - an electron guided along a helical channel with
+  its spin across the motion, for several values of `c`, both handednesses and
+  a straight channel as control: does the rate scale as `1/c^2`?
 - `examples/helix_width.sh` - the same helix made narrower and narrower, on a
   finer grid, with the packet shaped as a cigar along the channel (`--cigar`).
 
@@ -67,7 +82,7 @@ across the motion:
 | `src/fft.hpp` | Fourier transform over the active axes | replaced by cuFFT |
 | `src/rhs.hpp` | finite-difference right-hand side | stencil kernel |
 | `src/rk4.hpp` | Runge-Kutta 4 (cross-check of the main integrator) | pointwise kernels |
-| `src/observe.hpp` | densities, expectation values, negative-energy weight, detector | reductions |
+| `src/observe.hpp` | densities, expectation values, mean spin, angular momentum, Pauli rate, detector | reductions (+ FFT) |
 | `src/init.hpp` | initial wave packet | host |
 | `src/potential.hpp` | potential as a sum of named shapes (table `kShapes`) | host |
 | `src/main.cpp` | command line, time loop, output | host |

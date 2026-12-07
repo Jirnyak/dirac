@@ -8,112 +8,279 @@
 
 \newcommand{\vect}[1]{\bm{#1}}
 \newcommand{\mc}{mc^2}
+\newcommand{\step}[2]{\section{Step #1. #2}}
 
 \title{\textbf{One electron in the time-dependent Dirac equation}\\[2pt]
-\large what is assumed, what follows, what is computed and how it is checked}
+\large a ladder from the postulates to spin--orbit coupling in a narrow potential}
 \author{dirac simulation core}
 \date{December 2026}
 
 \begin{document}
 \maketitle
 
-\section{What is assumed}
+\noindent Each step states one thing, says why it holds, and says how the code checks it.
+``Test $n$'' refers to section $n$ of \texttt{tests/test\_dirac.cpp}; scripts are in \texttt{examples/}.
+Numbers quoted for the numerical experiments are in toy units $\hbar=m=1$ with a reduced speed of light $c$
+(Step~\ref{st:units} explains why this is legitimate).
 
+\section*{Step 0. What is assumed}
 \begin{enumerate}
-\item \textbf{Quantum mechanics.} The state is a wave function $\Psi(\vect r,t)$ that evolves by
-$i\hbar\,\partial_t\Psi = H\Psi$ with a Hermitian $H$; the probability density is $\rho=\Psi^\dagger\Psi$.
+\item \textbf{Quantum mechanics.} The state is a wave function $\Psi(\vect r,t)$ evolving by
+$i\hbar\,\partial_t\Psi = H\Psi$ with a Hermitian $H$; the probability density is $\Psi^\dagger\Psi$.
 \item \textbf{Special relativity.} A free particle of mass $m$ has $E^2 = c^2\vect p^2 + m^2c^4$.
-\item \textbf{Dirac's requirement.} $H$ is linear in the momentum:
-$H_0 = c\,\vect\alpha\!\cdot\!\vect p + \beta \mc$, with $\vect p=-i\hbar\nabla$.
-\item \textbf{External field.} A static potential energy $V(\vect r)$ is added to $H_0$
-(the time component of minimal coupling; no vector potential yet).
-\item \textbf{One-particle reading.} $\Psi$ describes a single electron. This is legitimate as long as the
-negative-energy solutions stay unpopulated; their weight $P_-$ (Sec.~\ref{sec:obs}) is monitored in every run.
-No second quantisation is used.
+\item \textbf{Dirac's requirement.} $H$ is linear in the momentum $\vect p=-i\hbar\nabla$.
+\item \textbf{External field.} A static potential energy $V(\vect r)$ is added (no vector potential).
+\item \textbf{One-particle reading.} $\Psi$ describes a single electron, which is legitimate while the
+negative-energy solutions stay unpopulated. No second quantisation.
 \end{enumerate}
+Everything below is a consequence or a numerical choice.
 
-Everything else in this note is a consequence or a numerical choice.
-
-\section{What follows}
-
-\paragraph{Clifford algebra and four components.}
-Squaring $H_0$ and demanding $H_0^2 = c^2\vect p^2+m^2c^4$ gives
+\step{1}{From the energy relation to a first-order equation}
+Inserting $E\to i\hbar\partial_t$, $\vect p\to-i\hbar\nabla$ into assumption 2 gives the Klein--Gordon equation,
+second order in time, whose conserved density is not positive. Dirac instead writes
+\begin{equation}
+H_0 = c\,\vect\alpha\!\cdot\!\vect p + \beta \mc
+\end{equation}
+and demands $H_0^2=c^2p^2+m^2c^4$. Expanding the square, this holds if and only if
 \begin{equation}
 \alpha_i\alpha_j+\alpha_j\alpha_i = 2\delta_{ij},\qquad \alpha_i\beta+\beta\alpha_i=0,\qquad \beta^2=1 .
 \end{equation}
-Numbers cannot do this; matrices can. Four mutually anticommuting Hermitian matrices need dimension at least
-four in three space dimensions, so $\Psi$ has four components. We use the Dirac--Pauli representation
+Numbers cannot satisfy this; matrices can (a Clifford algebra). Four mutually anticommuting Hermitian
+matrices need dimension four, so $\Psi$ has four components. We use
 $\alpha_i=\bigl(\begin{smallmatrix}0&\sigma_i\\ \sigma_i&0\end{smallmatrix}\bigr)$,
 $\beta=\mathrm{diag}(1,1,-1,-1)$, $\Sigma_i=\mathrm{diag}(\sigma_i,\sigma_i)$.
-The four components are (spin up, down) $\times$ (upper, lower); they are ordinary complex numbers.
+\emph{Check:} Test 1 compares the hand-written kernels with these explicit matrices ($10^{-14}$).
 
-\paragraph{Spin, density, current.}
-Spin is not put in: $[H_0,\vect L]\neq 0$ but $[H_0,\vect L+\tfrac{\hbar}{2}\vect\Sigma]=0$.
-The equation implies the continuity law
-\begin{equation}
-\partial_t\rho+\nabla\!\cdot\!\vect j=0,\qquad \rho=\Psi^\dagger\Psi\ge 0,\qquad \vect j=c\,\Psi^\dagger\vect\alpha\Psi ,
-\end{equation}
-and $d\langle\vect r\rangle/dt=\langle c\vect\alpha\rangle$, $\;d\langle\vect p\rangle/dt=-\langle\nabla V\rangle$ exactly.
-
-\paragraph{Two signs of energy.}
-For every momentum $H_0$ has eigenvalues $\pm E$, $E=\sqrt{c^2p^2+m^2c^4}$. The positive-energy spinor is
+\step{2}{The free particle has two signs of energy}
+For each momentum $H_0$ has eigenvalues $\pm E$, $E=\sqrt{c^2p^2+m^2c^4}$. The positive-energy spinor is
 \begin{equation}
 u(\vect p)=\sqrt{\frac{E+\mc}{2E}}\begin{pmatrix}\chi\\[2pt] \dfrac{c\,\vect\sigma\!\cdot\!\vect p}{E+\mc}\,\chi\end{pmatrix}.
 \label{eq:u}
 \end{equation}
-The lower (``small'') components are of order $v/c$ and are always present; they are the origin of spin--orbit
-coupling. They are \emph{not} the negative-energy part. A state $(g\chi,0)$ with empty lower components does
-contain negative energies, with weight
+Two things must not be confused. The lower (``small'') components of \eqref{eq:u} are of order $v/c$ and are always
+there. The negative-energy \emph{solutions} are something else; their weight in a state is
 \begin{equation}
-P_-=\Bigl\langle\frac{E-\mc}{2E}\Bigr\rangle\simeq\Bigl(\frac{\lambda_C}{4\sigma}\Bigr)^2,\qquad \lambda_C=\frac{\hbar}{mc},
+P_-=\Bigl\langle\Psi\Bigm|\tfrac12\bigl(1-K/E\bigr)\Bigm|\Psi\Bigr\rangle,\qquad K=c\hbar\,\vect\alpha\!\cdot\!\vect k+\beta\mc .
 \end{equation}
-for a Gaussian of width $\sigma$ ($\langle\cdot\rangle$ is the average over the momentum distribution).
+A state $(g\chi,0)$ with \emph{empty} lower components has $P_-=\langle(E-\mc)/2E\rangle\simeq(\lambda_C/4\sigma)^2$
+for a Gaussian of width $\sigma$, with $\lambda_C=\hbar/mc$. While $P_-$ is negligible the one-particle reading is safe;
+the code prints it in every run. \emph{Check:} Test 5.
 
-\paragraph{Zitterbewegung.}
-It is the interference of the two signs of energy and exists only if $P_-\neq0$. For the state $(g\chi,0)$ with
-spin direction $\vect s=\chi^\dagger\vect\sigma\chi$,
+\step{3}{A free packet spreads and moves like a relativistic particle}
+For a packet made of positive-energy components ($\langle\cdot\rangle$ is the average over its momentum distribution):
+\begin{equation}
+\langle\vect v\rangle = \Bigl\langle\frac{c^2\vect p}{E}\Bigr\rangle,\qquad
+\text{width}^2(t)=\text{width}^2(0)+t^2\langle v_g^2\rangle\quad\text{(packet at rest)} .
+\end{equation}
+With the physical $c$ and $\sigma=1.5\,a_0$ the width differs from the Schr\"odinger formula by $6\times10^{-6}$.
+In one dimension, spin up and spin down are two identical copies of this motion. \emph{Check:} Tests 4 and 8.
+
+\step{4}{Zitterbewegung exists only with negative energies}
+For the state $(g\chi,0)$, with $\vect s=\chi^\dagger\vect\sigma\chi$,
 \begin{align}
-\text{weight of lower components}(t) &= \Bigl\langle \frac{c^2p^2}{E^2}\sin^2\frac{Et}{\hbar}\Bigr\rangle, \label{eq:zb1}\\
+\text{weight of lower components}(t) &= \Bigl\langle \frac{c^2p^2}{E^2}\sin^2\frac{Et}{\hbar}\Bigr\rangle, \\
 \langle\vect v\rangle(t) &= c\,\Bigl\langle 2\sin^2\!\frac{Et}{\hbar}\,\frac{\mc\,c\vect p}{E^2}
- +\sin\frac{2Et}{\hbar}\,\frac{c\,\vect p\times\vect s}{E}\Bigr\rangle . \label{eq:zb2}
+ +\sin\frac{2Et}{\hbar}\,\frac{c\,\vect p\times\vect s}{E}\Bigr\rangle .
 \end{align}
-The frequency is $2E/\hbar\simeq 2\mc/\hbar$; the second term is a velocity \emph{across} both momentum and spin.
+The frequency is $2\mc/\hbar$, the amplitude $\lambda_C/2\approx0.002$ \AA, and the weight $P_-\sim10^{-6}$ at atomic
+sizes. A packet built from \eqref{eq:u} shows none of it. \emph{Check:} Test 5, agreement $10^{-15}$.
 
-\paragraph{Free positive-energy packet} (every momentum component of the form \eqref{eq:u}):
-\begin{align}
-\langle\vect v\rangle &= \Bigl\langle\frac{c^2\vect p}{E}\Bigr\rangle\ \text{(constant, below $c$)}, &
-\text{width}^2(t) &= \text{width}^2(0)+t^2\langle v_g^2\rangle\ \text{(packet at rest)},\\
-\langle\Sigma_\perp\rangle &= \Bigl\langle\frac{\mc}{E}\Bigr\rangle\ \text{(spin across $\vect p$)}, &
-\langle\vect r\rangle-\vect r_0 &= -\Bigl\langle\frac{c^2\hbar\,\vect s\times\vect p}{2E(E+\mc)}\Bigr\rangle
-\simeq-\frac{\hbar\,\vect s\times\vect p}{4m^2c^2}. \label{eq:shift}
-\end{align}
-The last relation says that a moving spinning packet sits off its own axis.
+\step{5}{What is called ``the spin''}
+The operator $\vect\Sigma$ is not the spin in the electron's rest frame. For a positive-energy state with rest-frame
+spin $\vect s$,
+\begin{equation}
+\langle\vect\Sigma\rangle=\Bigl\langle\frac{\mc\,\vect s}{E}+\frac{c^2\vect p\,(\vect p\!\cdot\!\vect s)}{E(E+\mc)}\Bigr\rangle .
+\label{eq:sigma}
+\end{equation}
+The second term turns the \emph{direction} of $\langle\vect\Sigma\rangle$ whenever the momentum distribution is anisotropic,
+with no rotation of the spin itself. In a narrow channel, where transverse momenta are large, this is a large
+artefact. The code therefore also reports the \textbf{mean spin}
+$\langle U^\dagger\vect\Sigma U\rangle$, $U(\vect k)=(E+\mc+\beta\,c\hbar\,\vect\alpha\!\cdot\!\vect k)/\sqrt{2E(E+\mc)}$
+(the free Foldy--Wouthuysen transformation~\cite{Foldy1950}), which equals $\vect s$ exactly for a free packet and
+is constant in time. Whether ``the spin turned'' is decided with the mean spin. A second consequence of the same
+structure: a moving spinning packet sits off its own axis,
+\begin{equation}
+\langle\vect r\rangle-\vect r_0 = -\Bigl\langle\kappa(p)\,\vect s\times\vect p\Bigr\rangle,\qquad
+\kappa(p)=\frac{c^2\hbar}{2E(E+\mc)}\;\longrightarrow\;\frac{\hbar}{4m^2c^2}.
+\label{eq:shift}
+\end{equation}
+\emph{Check:} Tests 4 and 10 ($10^{-15}$).
 
-\paragraph{Non-relativistic limit.}
-To order $1/c^2$ the upper components obey the Pauli equation with
+\step{6}{Only the total angular momentum is conserved}
+$[H_0,\vect L]\neq0$ and $[H_0,\vect\Sigma]\neq0$, but $\vect J=\vect L+\tfrac{\hbar}{2}\vect\Sigma$ commutes with $H_0$ and
+with any $V$ that is symmetric about the corresponding axis. Spin is therefore not put into the theory; and any spin
+gained in a round potential is orbital angular momentum lost. \emph{Check:} Test 12. For a packet passing a round
+well off-centre, $L_z$ and $\Sigma_z/2$ change by $\pm1.7\times10^{-3}$ while $J_z$ holds to $10^{-14}$.
+
+\step{7}{A potential: where spin--orbit coupling comes from}
+With $V(\vect r)$ the exact relations are
+\begin{equation}
+\frac{d\langle\vect r\rangle}{dt}=\langle c\vect\alpha\rangle,\qquad \frac{d\langle\vect p\rangle}{dt}=-\langle\nabla V\rangle .
+\end{equation}
+There is no spin-dependent force in the exact equation. The spin dependence enters through \eqref{eq:shift}:
+the ordinary force $-\nabla V$ acts on a density that is displaced sideways by $-\kappa\,\vect s\times\vect p$, and to
+first order this \emph{is} the spin--orbit force. To order $1/c^2$ the upper components obey the Pauli equation
+(a standard reduction~\cite{Foldy1950}; its spin--orbit term is what Steps 8--10 test)
 \begin{equation}
 H \simeq \frac{p^2}{2m}+V-\frac{p^4}{8m^3c^2}+\frac{\hbar}{4m^2c^2}\,\vect\sigma\!\cdot\!(\nabla V\times\vect p)
-+\frac{\hbar^2}{8m^2c^2}\nabla^2V
++\frac{\hbar^2}{8m^2c^2}\nabla^2V ,
+\label{eq:pauli}
 \end{equation}
-(Foldy--Wouthuysen~\cite{Foldy1950}). Spin--orbit coupling is therefore not an ingredient of the simulation but
-an outcome. In terms of \eqref{eq:shift}: the ordinary force $-\nabla V$ acting on the shifted density
-\emph{is} the spin--orbit force.
-
-\paragraph{What each dimension can show.}
-With motion along one axis only, $\nabla V\parallel\vect p$ and the spin--orbit term vanishes: for spin along the
-axis the equation splits into two identical two-component copies. One dimension validates the machinery, not spin
-physics. In two dimensions ($xy$ plane) $\beta\Sigma_z$ is conserved, spin up and spin down are mirror images of
-each other and are deflected to opposite sides. A helical channel needs three dimensions.
-
-\section{What is computed}
-
-The code integrates
+so in first order the spin precesses at the rate
 \begin{equation}
-i\hbar\,\partial_t\Psi=\bigl[c\,\vect\alpha\!\cdot\!\vect p+(\beta-1)\mc+V(\vect r)\bigr]\Psi
+\vect\Omega_{\rm P}=\frac{\langle\nabla V\times\vect p\rangle}{2m^2c^2}.
+\label{eq:omega}
 \end{equation}
-(the constant $-\mc$ only sets the zero of energy) on a periodic Cartesian box; an axis with one grid point is
-switched off, so 1D and 2D are the same code as 3D. Parameters are $(\hbar,m,c)$; atomic units are
-$\hbar=m=1$, $c=137.036$, and a smaller $c$ is a legitimate way to enlarge and scan relativistic effects.
+The code evaluates \eqref{eq:omega} on the actual wave function in every run (``first-order rate''). The
+displacement behind the force is governed by $\kappa(p)$ of \eqref{eq:shift}, not by its slow-electron limit
+$\hbar/4m^2c^2$; the two differ by the factor
+\begin{equation}
+\frac{2m^2c^4}{E(E+\mc)}=\frac{2}{\gamma(\gamma+1)}\le 1 ,
+\label{eq:factor}
+\end{equation}
+so one expects the spin--orbit coupling of a fast electron to fall below \eqref{eq:omega} by about this factor.
+Step~\ref{st:well} measures by how much it actually does.
+\emph{Spin--orbit coupling is an outcome of the simulation, not an ingredient.}
+
+\step{8}{What each dimension can show}
+\textbf{1D.} $\nabla V\parallel\vect p$, so \eqref{eq:omega} vanishes: 1D validates the machinery, not spin physics.
+
+\noindent\textbf{2D.} A packet flying past a round well is deflected to opposite sides for spin up and down.
+The transverse velocity found agrees with the first-order prediction built from \eqref{eq:shift} within $2\%$ at
+$c=10$ and $c=20$, and falls as $1/c^2$; spin up and down are exact mirror images. \emph{Check:} Test 10.
+
+\noindent\textbf{3D} is needed for a helix.
+
+\step{9}{A curved channel: the helix}\label{st:helix}
+A particle forced round a curve of curvature $\kappa_c$ at speed $v$ feels $\nabla V=$ centripetal force, and
+\eqref{eq:omega} gives the Thomas precession $\Omega=v^3\kappa_c/2c^2$ about the binormal. For a helix of radius
+$R$ and pitch $2\pi/q$, with $N=\sqrt{1+R^2q^2}$, the part that accumulates is about the helix axis:
+\begin{equation}
+\Omega_z=\frac{v^3\kappa_c}{2c^2}\,\frac{Rq}{N},\qquad \kappa_c=\frac{Rq^2}{N^2}.
+\label{eq:thomas}
+\end{equation}
+\emph{Numerical experiment} (\texttt{examples/helix\_spin.sh}; $R=2$, channel depth 4, width 1.5, $v\approx1$,
+spin across the motion, time 10). ``Turn'' is the angle by which the mean spin has turned about the helix axis;
+``first order'' is the time integral of \eqref{eq:omega} for the same wave function.
+
+\begin{center}
+\begin{tabular}{lccccccc}
+\toprule
+ & \multicolumn{3}{c}{pitch 16} & left-handed & straight & narrower & pitch 8\\
+ & $c=5$ & $c=10$ & $c=20$ & $c=10$ & $c=10$ & $c=10$ & $c=10$\\
+\midrule
+turn $\times\,c^2$ & $0.469$ & $0.545$ & $0.567$ & $-0.546$ & $0\ (10^{-14})$ & $0.352$ & $1.245$\\
+first order $\times\,c^2$ & $0.483$ & $0.551$ & $0.569$ & $-0.561$ & $0$ & $0.349$ & $1.264$\\
+ratio & $0.971$ & $0.990$ & $0.997$ & $0.973$ & -- & $1.011$ & $0.985$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent Equation~\eqref{eq:thomas} gives $0.589$ for pitch 16 and $1.50$ for pitch 8 at $v=1$. So in every variant
+the turn is the first-order one within $3\%$: it falls as $1/c^2$, changes sign with the handedness and vanishes
+without curvature. A term that survives $c\to\infty$ would make turn$\,\times c^2$ grow as $c^2$; none is seen. The
+narrower channel (width 1.0, depth 6) did not turn the spin more. For spin along the axis the same coupling makes
+spin up travel slightly faster than spin down in a right-handed helix (path difference $0.010$ out of $7.3$ at
+$c=10$).
+
+\emph{Not done.} A systematic scan of the channel width on a finer grid (\texttt{examples/helix\_width.sh}) is too
+slow on a single processor and was not completed.
+
+
+
+\step{10}{A narrow and deep potential: the atom-like well}\label{st:well}
+\emph{Scaling.} Replace a potential $V_0f(r/w)$ by a narrower and deeper one, $w\to w/\lambda$, $V_0\to\lambda^2V_0$.
+The non-relativistic problem is unchanged up to units (lengths $/\lambda$, energies $\times\lambda^2$), and
+\eqref{eq:omega} gives
+\begin{equation}
+\Omega_{\rm P}\ \propto\ \frac{V_0}{w^2c^2}\ \longrightarrow\ \lambda^4\,\Omega_{\rm P}:
+\end{equation}
+spin--orbit coupling grows as the fourth power of the narrowing. This is the same law as the $Z^4$ growth in atoms
+and it is entirely first order. The full equation depends on the well and on $c$ only through the product $wc$, so
+lowering $c$ at fixed well \emph{is} narrowing the well at fixed $c$.
+
+\emph{Numerical experiment} (\texttt{examples/ring\_current.sh}). An electron on the p-like state of a round
+Gaussian well (a ring current with $L_z=\hbar$), spin in the plane. Its spin turns about the axis at the spin--orbit
+splitting of that level. The turn is compared with the time integral of the Pauli rate~\eqref{eq:omega} for the same
+wave function:
+
+\begin{center}\small
+\begin{tabular}{lcccccccccc}
+\toprule
+$wc$ & 40 & 28 & 20 & 14 & 10 & 7.1 & 5 & 4 & 3.5 & 3\\
+\midrule
+turn / Pauli turn & 0.998 & 0.995 & 0.991 & 0.982 & 0.964 & 0.931 & 0.871 & 0.811 & 0.765 & 0.703\\
+$\bigl\langle 2m^2c^4/E(E+\mc)\bigr\rangle$ & 0.998 & 0.996 & 0.992 & 0.984 & 0.968 & 0.939 & 0.885 & 0.831 & 0.791 & 0.735\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent The ratio tends to exactly 1 as $c\to\infty$; the deficit is $3.66/(wc)^2$ and about nine tenths of it is the
+average of the factor~\eqref{eq:factor} over the momenta of the state (second row). The scaling statement is
+confirmed directly: the well with $w=0.5$ at $c=10$ gives the same ratio as $w=1$ at $c=5$ ($0.8708$ both) and the
+same turn, $0.41588$ rad, in a quarter of the time, i.e.\ four times the rate. The total turn times $c^2$ falls by
+$25\%$ between $wc=20$ and $wc=3$.
+
+\noindent\emph{Reading.} For a smooth well the full equation gives \emph{less} spin--orbit coupling than first order,
+and the factor~\eqref{eq:factor} accounts for most of the difference: the faster electron is harder to turn.
+
+\emph{A core that keeps getting steeper} (soft-core Coulomb potential $-Z/\sqrt{r^2+a^2}$, $Z=2$, same ring-current
+packet, turn of the mean spin after time $1.2$, multiplied by $c^2$). The packet is not a stationary state of this
+potential and spreads, so the numbers are for one fixed time; the comparison across $c$ at that time is exact,
+because the non-relativistic motion is the same in all runs.
+
+\begin{center}
+\begin{tabular}{lcccccc}
+\toprule
+$Z/c$ & 0.10 & 0.20 & 0.28 & 0.40 & 0.50 & 0.67\\
+\midrule
+core $a=0.2$ & 2.228 & 2.211 & 2.187 & 2.139 & 2.083 & 1.959\\
+core $a=0.1$ & 3.475 & -- & 3.464 & 3.441 & 3.402 & --\\
+core $a=0.05$ & 4.511 & -- & 4.597 & 4.679 & -- & --\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent At $Z/c=0.4$ relative to $Z/c=0.1$: $-4.0\%$ for $a=0.2$, $-1.0\%$ for $a=0.1$, $+3.7\%$ for $a=0.05$.
+Two things happen at once. The ratio turn/first order falls as before ($0.86$, $0.79$, $0.70$ for the three cores):
+that is the factor~\eqref{eq:factor}. But the first-order field $\langle\nabla V\times\vect p\rangle$ itself grows
+with $1/c$ ($+11\%$, $+23\%$, $+45\%$), because the more relativistic electron stays closer to the centre, where
+the potential is steeper. The sharper the core, the more the second effect wins; for $a=0.05$ the net result is
+an increase. (The core $a=0.05$ is resolved by only two grid spacings; its numbers carry an uncertainty of
+about half a percent.)
+
+\noindent The same runs continued to time $2.4$ (\texttt{T=2.4 examples/ring\_core.sh}):
+
+\begin{center}
+\begin{tabular}{lcccccc}
+\toprule
+$Z/c$ & 0.10 & 0.20 & 0.28 & 0.40 & 0.50 & 0.67\\
+\midrule
+core $a=0.2$ & 3.365 & 3.367 & 3.370 & 3.373 & 3.373 & 3.360\\
+core $a=0.1$ & 5.346 & -- & 5.475 & 5.616 & 5.768 & --\\
+core $a=0.05$ & 6.976 & -- & 7.346 & 7.792 & -- & --\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent Here the change from $Z/c=0.1$ to $0.4$ is $+0.2\%$, $+5.0\%$ and $+11.7\%$. The order of the three cores
+is the same at both times; the size of the effect depends on the time because the packet is not stationary.
+
+\noindent\emph{Conclusion of this step.} ``A narrow, deep potential increases spin--orbit coupling'' holds in two
+different senses that must be kept apart:
+\begin{enumerate}
+\item At first order, as $1/w^4$ under narrowing at fixed shape. This is by far the larger effect and it needs
+nothing beyond the Pauli term.
+\item Beyond first order the full equation changes the result by percents to tens of percents, and the sign depends
+on the shape: a decrease for a smooth well (up to $-25\%$ at $v/c\approx0.8$), an increase (up to $+12\%$ in the
+runs above) only when the potential
+keeps getting steeper towards its centre.
+\end{enumerate}
+A clean number for the second statement needs a stationary state as the starting point; the present code starts
+from a Gaussian packet.
+
+\step{11}{Units and the role of $c$}\label{st:units}
+The parameters are $(\hbar,m,c)$. Atomic units are $\hbar=m=1$, $c=137.036$.
 
 \begin{center}
 \begin{tabular}{lll}
@@ -123,89 +290,82 @@ quantity & atomic units & SI\\
 rest energy $\mc$ & $1.878\times10^{4}$ & 511 keV\\
 Compton length $\hbar/mc$ & $7.30\times10^{-3}$ & $3.86\times10^{-13}$ m\\
 Zitterbewegung period $\pi\hbar/\mc$ & $1.67\times10^{-4}$ & $4.05\times10^{-21}$ s\\
-$P_-$ of a $(g\chi,0)$ packet, $\sigma=1.5\,a_0$ & $1.48\times10^{-6}$ & \\
 \bottomrule
 \end{tabular}
 \end{center}
 
-\paragraph{Initial state.} A Gaussian envelope with centre, widths, mean wavevector and spin direction, either
-``naive'' $(g\chi,0)$ or ``positive'' (each Fourier component completed to \eqref{eq:u}).
+\noindent Lowering $c$ makes the electron \emph{more} relativistic (what matters is $v/c$ and $V/\mc$). First-order
+effects scale as $1/c^2$ exactly, so they can be computed at $c=10$--$20$ and rescaled; and by Step~\ref{st:well}
+a scan in $c$ is a scan in the narrowness of the potential.
 
-\paragraph{Potential.} $V(\vect r)$ is a sum of named terms. Three of them are
-$V_0\exp(-d^2/2w^2)$ with $d$ the distance to a point (well or barrier), to a straight line (narrow channel) or
-to a helix of given radius, pitch and handedness; the fourth is a plateau across an axis whose two smooth edges
-are layers of axial electric field (a dipole layer pair). The integrator only sees the array $V(\vect r)$, so a
-new shape is one function and one table row.
-
-\paragraph{Observables.}\label{sec:obs}
-Norm; energy; mean position and width; $\langle c\vect\alpha\rangle$; $\langle\vect\Sigma\rangle$; weight of the
-lower components; and
-\begin{equation}
-P_-=\Bigl\langle\Psi\Bigm|\tfrac12\bigl(1-K/E\bigr)\Bigm|\Psi\Bigr\rangle,\qquad K=c\hbar\,\vect\alpha\!\cdot\!\vect k+\beta\mc .
-\end{equation}
-For transport, a slab of the box acts as a detector: the probability inside, the integrated spin density inside,
-and the current $\int \vect j\cdot d\vect A$ through its faces. The spin polarisation of what has arrived is
-(spin inside)/(probability inside). A local ``spin current'' is deliberately not defined: in Dirac theory it is
-not unique, whereas the spin of the transmitted probability is.
-
-\section{How it is integrated}
-
-\paragraph{Split-operator (main).}
-With $T=c\,\vect\alpha\!\cdot\!\vect p+(\beta-1)\mc$, diagonal in $\vect k$ up to a $4\times4$ matrix, and $V$
-diagonal in $\vect r$~\cite{Braun1999,Mocken2008,Bauke2011},
+\step{12}{How the equation is integrated}
+\textbf{Split-operator (main).} With $T=c\,\vect\alpha\!\cdot\!\vect p+(\beta-1)\mc$, diagonal in $\vect k$ up to a
+$4\times4$ matrix, and $V$ diagonal in $\vect r$~\cite{Braun1999,Mocken2008,Bauke2011},
 \begin{equation}
 \Psi(t+\Delta t)=e^{-iV\Delta t/2\hbar}\,\mathcal F^{-1}e^{-iT(\vect k)\Delta t/\hbar}\mathcal F\,e^{-iV\Delta t/2\hbar}\,\Psi(t),
 \qquad e^{-iKt/\hbar}=\cos\frac{Et}{\hbar}-i\sin\frac{Et}{\hbar}\,\frac{K}{E}.
 \end{equation}
-Each factor is unitary: the norm is conserved to rounding and no component is damped. For $V=0$ the step is exact
-for any $\Delta t$. For $V\neq0$ the error is $O(\Delta t^2)$ and is governed by the phase
-$2\mc\Delta t/\hbar$: a value of $0.4$ gives about $0.1\%$ on the spin--orbit deflection, and the error falls by
-four when the step is halved. Hence $\Delta t\approx10^{-5}$ a.u.\ at the physical $c$.
+Each factor is unitary. For $V=0$ the step is exact. For $V\neq0$ the error is governed by the phase
+$2\mc\Delta t/\hbar$: $0.4$ gives about $0.1\%$ on spin--orbit effects, and the error falls by four when the step is
+halved; hence $\Delta t\approx10^{-5}$ a.u.\ at the physical $c$.
 
-\paragraph{Runge--Kutta 4 with finite differences (cross-check).}
-Central differences of order 2, 4 or 6 on the same grid. RK4 is not unitary: a mode of frequency $\omega$ is
-multiplied per step by a factor of squared modulus
-\begin{equation}
-1-\frac{x^6}{72}+\frac{x^8}{576},\qquad x=\omega\Delta t .
-\end{equation}
-The fastest modes are the negative-energy ones, $\omega\simeq2\mc/\hbar$; at a step near the stability limit
-($x\lesssim2.8$ for the largest energy on the grid) they are wiped out within a few hundred steps, i.e.\ the
-Zitterbewegung sector silently disappears. With $x\approx0.1$ RK4 agrees with the split-operator. Central
-differences also carry spurious low-energy modes at the edge of the Brillouin zone~\cite{FillionGourdeau2012};
-this is one more reason the finite-difference path is used for verification only.
+\noindent\textbf{Runge--Kutta 4 with finite differences (cross-check).} RK4 multiplies a mode of frequency $\omega$
+per step by a factor of squared modulus $1-x^6/72+x^8/576$, $x=\omega\Delta t$. The fastest modes are the
+negative-energy ones, so near its stability limit RK4 silently removes the Zitterbewegung sector; with
+$x\approx0.1$ it agrees with the split-operator. Central differences also carry spurious modes at the edge of the
+Brillouin zone~\cite{FillionGourdeau2012}.
 
-\section{How it is checked}
+\noindent\textbf{Box.} The grid is periodic. The state must stay well inside: an initial Gaussian cut by the box
+edge produces errors of order $\exp(-L^2/8\sigma^2)$, and the orbital angular momentum weighs far tails with their
+distance.
 
-The test program compares the code with references that do not share its formulas.
-
+\step{13}{How it is checked}
 \begin{center}
-\begin{tabular}{p{0.60\textwidth}p{0.30\textwidth}}
+\begin{tabular}{p{0.62\textwidth}p{0.28\textwidth}}
 \toprule
 check & agreement\\
 \midrule
-right-hand side, densities, free propagator vs explicit $4\times4$ matrices and a Taylor series & $10^{-14}$\\
-RK4 error vs its predicted value $\sqrt{P_-}\,n\,x^5/120$ in 1D, 2D, 3D & within 3\%\\
-free packet at $c=137.036$: velocity, displacement, width law, transverse spin & $10^{-12}$ or better\\
-Zitterbewegung, Eqs.~\eqref{eq:zb1}--\eqref{eq:zb2}, three periods & $10^{-15}$ of the amplitude\\
-RK4 damping of $P_-$ at $x=0.7$ vs the formula above & $2\times10^{-5}$\\
-split-operator vs RK4 on the same discrete equations with a potential, 1D, 2D, 3D helix &
-$<10^{-6}$, falling as $\Delta t^2$\\
+kernels, densities, free propagator vs explicit matrices and a Taylor series & $10^{-14}$\\
+RK4 error vs its predicted value in 1D, 2D, 3D & within 3\%\\
+free packet: velocity, displacement, width law, transverse spin & $10^{-12}$ or better\\
+Zitterbewegung formulas, three periods & $10^{-15}$ of the amplitude\\
+RK4 damping of $P_-$ vs the formula & $2\times10^{-5}$\\
+split-operator vs RK4 on the same discrete equations (1D, 2D, 3D helix) & $<10^{-6}$, falling as $\Delta t^2$\\
 current through a detector plane vs probability arrived & $10^{-5}$, falling as $h^2$\\
-sideways shift, Eq.~\eqref{eq:shift} & $10^{-15}$\\
-2D spin--orbit deflection vs first-order Pauli theory, $c=10$ and $20$ & within 2\%\\
-mirror symmetry spin up $\leftrightarrow$ spin down & $10^{-14}$\\
+sideways shift \eqref{eq:shift}; mean spin of a free packet & $10^{-15}$\\
+$J=L+\Sigma/2$ in free flight and in a round well & $10^{-13}$\\
+Pauli rate \eqref{eq:omega} of a ring current vs closed form & $10^{-15}$\\
+spin turn of a ring current in a shallow well vs \eqref{eq:omega} & $0.4\%$\\
+spin turn in a helical channel vs \eqref{eq:omega}, five variants (example script) & within 3\%\\
+2D spin--orbit deflection vs first-order theory & within 2\%\\
 \bottomrule
 \end{tabular}
 \end{center}
+General background on the Dirac equation is in~\cite{Thaller1992}; the picture of spin as a circulating current of
+the Dirac field in~\cite{Ohanian1986}.
 
-\section{Context}
-The motivating question is chirality-induced spin selectivity: whether confinement of the electron to a narrow
-helical channel produces spin-dependent transport beyond the ordinary $1/c^2$ spin--orbit term, as proposed for a
-geometric spin--orbit coupling~\cite{Shitade2020}; see also~\cite{Michaeli2019,Gao2026a,Gao2026b}. The present
-core makes no such claim. It provides the controlled instrument for it: the dependence of any spin effect on
-$c$ distinguishes the ordinary mechanism ($\propto1/c^2$, verified above) from anything else. The picture of
-spin as a circulating current of the Dirac field is standard~\cite{Ohanian1986}; general background
-is in~\cite{Thaller1992}.
+\section*{Outside the ladder: statements taken from the literature}
+\noindent Nothing in this block is derived from Step 0 or checked by the code. It is listed so that the results above
+can be compared with it, not relied upon.
+\begin{itemize}
+\item \textbf{Geometric spin--orbit coupling.} Ref.~\cite{Shitade2020} obtains, for a particle confined to a curve, a
+term of order $1/m$ with no factor $1/c^2$, and notes itself that the opposite order of the two limits
+(non-relativistic first, confinement second) gives no such term. Step~\ref{st:helix} takes no limit at all and
+finds, for an electrostatic channel and the spin read in the laboratory frame, no $c$-independent term.
+\item \textbf{Exact Coulomb levels.} For the hydrogen-like $n=2$ pair,
+$E_{2p_{3/2}}=\mc\sqrt{1-(Z\alpha)^2/4}$ and $E_{2p_{1/2}}=\mc\sqrt{(1+\sqrt{1-(Z\alpha)^2})/2}$~\cite{Thaller1992};
+their splitting exceeds its leading term $(Z\alpha)^4\mc/32$ by $19\%$ at $Z\alpha=0.5$. This is the limit of an
+infinitely sharp core and agrees in direction with the trend found in Step~\ref{st:well}.
+\item \textbf{From a turning spin to a polarised current.} With time-reversal symmetry and one transverse
+channel, transmission cannot depend on spin~\cite{KiselevKim2005,Bardarson2008}; in a two-terminal device in
+linear response the conductance is even in the magnetisation of a contact~\cite{Evers2022}. A directed beam with
+several outgoing channels is covered by neither statement, and the simulation is of that kind (one packet, one
+direction). None of this has been tested here: the code so far measures spin rotation, not polarisation.
+\item \textbf{Experiments.} Reported polarisations are large, e.g.\ $35$--$57\%$ for $40$--$78$ base pairs of
+DNA~\cite{Gohler2011} and $6$--$9\%$ for one turn of helicene on Cu, Ag and Au~\cite{Kettner2018}. For comparison,
+\eqref{eq:thomas} at the physical $c$ gives about $10^{-5}$ rad of spin rotation per turn for a smooth DNA-sized
+helix and a 1~eV electron. See also~\cite{Michaeli2019,Gao2026a,Gao2026b}.
+\end{itemize}
 
 \bibliographystyle{unsrt}
 \bibliography{references}

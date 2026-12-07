@@ -485,6 +485,52 @@ void test_free_packet() {
         below("cigar packet: variance across its axis - 2 sigma_across^2", across2 - 2.0 * 0.7 * 0.7, 1e-12);
         sim_free(s);
     }
+    {
+        // Mean spin (rest-frame spin of every momentum component) against <Sigma>,
+        // strongly relativistic 3D packet with oblique momentum and tilted spin.
+        const Params p = {1.0, 1.0, 5.0};
+        Sim s = sim_make(32, 32, 32, 16.0, 16.0, 16.0, p);
+        const double dir[3] = {1.0 / std::sqrt(6.0), 2.0 / std::sqrt(6.0), -1.0 / std::sqrt(6.0)};
+        Packet pk = {{0, 0, 0}, {1.0, 0.8, 1.2}, {2.0, -1.0, 1.5}, {1, 2, -1}, true};
+        packet_init(s.g, s.p, s.fft, pk, s.psi);
+        const KObs k0 = observe_k(s.g, s.p, s.fft, s.psi, s.work);
+        const Obs o0 = observe(s.g, s.p, stencil_make(6), s.V, s.psi, s.work);
+        free_propagate(s.g, s.p, s.fft, nullptr, 0.7, s.psi);
+        const KObs k1 = observe_k(s.g, s.p, s.fft, s.psi, s.work);
+        double off = 0.0, drift = 0.0, sigma_off = 0.0;
+        for (int d = 0; d < 3; ++d) {
+            off = std::fmax(off, std::fabs(k0.mean_spin[d] - dir[d]));
+            drift = std::fmax(drift, std::fabs(k1.mean_spin[d] - k0.mean_spin[d]));
+            sigma_off = std::fmax(sigma_off, std::fabs(o0.spin[d] - dir[d]));
+        }
+        std::printf("       spin direction (%.4f, %.4f, %.4f), <Sigma> = (%.4f, %.4f, %.4f)\n",
+                    dir[0], dir[1], dir[2], o0.spin[0], o0.spin[1], o0.spin[2]);
+        below("positive-energy packet: mean spin - spin direction", off, 1e-12);
+        below("        mean spin constant in free flight", drift, 1e-12);
+        between("        while <Sigma> is off that direction by", sigma_off, 0.02, 1.0);
+
+        // naive packet: mean spin = < ((E + mc^2)^2 s + 2 q (q.s) - q^2 s) / 2E(E + mc^2) >
+        pk.positive = false;
+        packet_init(s.g, s.p, s.fft, pk, s.psi);
+        const KObs kn = observe_k(s.g, s.p, s.fft, s.psi, s.work);
+        const double mc2 = rest_energy(p);
+        double worst = 0.0;
+        for (int d = 0; d < 3; ++d) {
+            const double ref = k_average(s.g, s.p, s.fft, s.psi, s.work, [&](const double* q, double E) {
+                const double qs = q[0] * dir[0] + q[1] * dir[1] + q[2] * dir[2];
+                const double q2 = q[0] * q[0] + q[1] * q[1] + q[2] * q[2];
+                return ((E + mc2) * (E + mc2) * dir[d] + 2.0 * q[d] * qs - q2 * dir[d]) / (2.0 * E * (E + mc2));
+            });
+            worst = std::fmax(worst, std::fabs(kn.mean_spin[d] - ref));
+        }
+        below("naive packet: mean spin - closed form", worst, 1e-12);
+        const double kf = k_average(s.g, s.p, s.fft, s.psi, s.work, [&](const double*, double E) {
+            return 2.0 * mc2 * mc2 / (E * (E + mc2));
+        });
+        std::printf("       relativistic spin-orbit factor of this packet: %.4f\n", kn.soc_factor);
+        below("soc_factor - < 2 m^2 c^4 / E(E + mc^2) >", kn.soc_factor - kf, 1e-13);
+        sim_free(s);
+    }
 }
 
 // ============================================================ Zitterbewegung
@@ -968,6 +1014,13 @@ void test_helix_geometry() {
     below("slab: value at its centre - V0 tanh(len / 2w)", Vt[1024 * 18] - 0.5 * std::tanh(6.0 / 0.8), 1e-15);
     below("slab: value at the middle of an edge - V0 / 2", Vt[1024 * 24] - 0.25 * std::tanh(6.0 / 0.4), 1e-15);
     below("slab: value on the far side of the box", Vt[1024 * 2], 1e-9);
+
+    // soft-core Coulomb: -Z/a at the centre, -Z / sqrt(d^2 + a^2) elsewhere
+    std::memset(Vt, 0, static_cast<std::size_t>(g.N) * sizeof(double));
+    potential_add(g, term("coulomb", {{"Z", 3.0}, {"a", 0.25}, {"x0", 1.0}}), Vt);
+    below("coulomb: value at the centre + Z/a", Vt[18 + 32 * 16 + 1024 * 16] + 3.0 / 0.25, 1e-13);
+    below("coulomb: value at distance 5 along y + Z / sqrt(25 + a^2)",
+          Vt[18 + 32 * 26 + 1024 * 16] + 3.0 / std::sqrt(25.0 + 0.0625), 1e-13);
     PotTerm probe = pot_term("tube");
     report(!pot_set(probe, "pitch", 1.0) && pot_set(probe, "w", 2.0) && probe.p[1] == 2.0,
            "a parameter is set by name; a name the shape lacks is refused", 1.0, "==", 1.0);
@@ -975,6 +1028,153 @@ void test_helix_geometry() {
     std::free(Vt);
     std::free(Vr);
     std::free(Vl);
+}
+
+// ========================================================= angular momentum
+
+// The two vector fields of cross_momentum for one simulation: position about
+// `origin` and grad V. Second scratch field for the Fourier derivative.
+struct Vectors {
+    double* a[6];
+    Field4 scratch;
+    const double* pos[3];
+    const double* grad[3];
+};
+Vectors vectors_make(Sim& s, const double origin[3]) {
+    Vectors v{};
+    for (int k = 0; k < 6; ++k) v.a[k] = static_cast<double*>(std::calloc(static_cast<std::size_t>(s.g.N), sizeof(double)));
+    v.scratch = field4_alloc(s.g.N);
+    double* const pw[3] = {v.a[0], v.a[1], v.a[2]};
+    double* const gw[3] = {v.a[3], v.a[4], v.a[5]};
+    position_field(s.g, origin, pw);
+    gradient_field(s.g, s.fft, s.V, v.scratch.c[0], gw);
+    for (int d = 0; d < 3; ++d) {
+        v.pos[d] = v.a[d];
+        v.grad[d] = v.a[3 + d];
+    }
+    return v;
+}
+void vectors_free(Vectors& v) {
+    for (int k = 0; k < 6; ++k) std::free(v.a[k]);
+    field4_free(v.scratch);
+}
+void orbital(Sim& s, Vectors& v, double L[3]) { cross_momentum(s.g, s.p, s.fft, s.psi, v.pos, s.work, v.scratch, L); }
+// spin precession rate of first-order theory, <grad V x p> / 2 m^2 c^2
+void pauli_rate(Sim& s, Vectors& v, double om[3]) {
+    cross_momentum(s.g, s.p, s.fft, s.psi, v.grad, s.work, v.scratch, om);
+    for (int d = 0; d < 3; ++d) om[d] /= 2.0 * s.p.m * s.p.m * s.p.c * s.p.c;
+}
+
+void test_angular_momentum() {
+    section("12. Orbital angular momentum, J = L + Sigma/2, and the Pauli spin-orbit field");
+    const double zero[3] = {0, 0, 0};
+    const Stencil st = stencil_make(6);
+    {
+        // ring-current packets carry L_z = M; a displaced moving Gaussian carries r0 x k0
+        Sim s = sim_make(64, 64, 1, 16.0, 16.0, 1, Params{1.0, 1.0, 10.0});
+        Vectors v = vectors_make(s, zero);
+        Packet pk = {{0, 0, 0}, {1.0, 1.0, 1}, {0, 0, 0}, {0, 0, 1}, false};
+        double L[3];
+        pk.vortex = 1;
+        packet_init(s.g, s.p, s.fft, pk, s.psi);
+        orbital(s, v, L);
+        below("ring-current packet M = 1: L_z - 1", L[2] - 1.0, 1e-10);
+        pk.vortex = -2;
+        packet_init(s.g, s.p, s.fft, pk, s.psi);
+        orbital(s, v, L);
+        below("ring-current packet M = -2: L_z + 2", L[2] + 2.0, 1e-10);
+        vectors_free(v);
+        sim_free(s);
+    }
+    {
+        Sim s = sim_make(32, 32, 32, 16.0, 16.0, 16.0, Params{1.0, 1.0, 5.0});
+        Vectors v = vectors_make(s, zero);
+        const Packet pk = {{1.0, -2.0, 0.5}, {0.7, 0.7, 0.7}, {0.5, 1.0, -0.7}, {1, 2, -1}, false};
+        packet_init(s.g, s.p, s.fft, pk, s.psi);
+        double L0[3], L1[3];
+        orbital(s, v, L0);
+        const double ref[3] = {0.9, 0.95, 2.0};  // r0 x k0
+        double worst = 0.0;
+        for (int d = 0; d < 3; ++d) worst = std::fmax(worst, std::fabs(L0[d] - ref[d]));
+        below("displaced moving Gaussian: L - r0 x hbar k0", worst, 1e-10);
+
+        // free flight of a naive packet: the spin oscillates (Zitterbewegung), J does not move
+        const Obs o0 = observe(s.g, s.p, st, s.V, s.psi, s.work);
+        free_propagate(s.g, s.p, s.fft, nullptr, 0.15, s.psi);
+        const Obs o1 = observe(s.g, s.p, st, s.V, s.psi, s.work);
+        orbital(s, v, L1);
+        double dj = 0.0, ds = 0.0;
+        for (int d = 0; d < 3; ++d) {
+            dj = std::fmax(dj, std::fabs((L1[d] + 0.5 * o1.spin[d]) - (L0[d] + 0.5 * o0.spin[d])));
+            ds = std::fmax(ds, std::fabs(o1.spin[d] - o0.spin[d]));
+        }
+        std::printf("       free naive packet, c = 5: <Sigma> changed by %.3e\n", ds);
+        between("free flight: the spin does change", ds, 1e-3, 1.0);
+        below("free flight: J = L + Sigma/2 does not", dj, 1e-10);
+        vectors_free(v);
+        sim_free(s);
+    }
+    {
+        // packet passing a round well off-centre: orbital momentum goes into spin, J_z stays.
+        // The box must hold the whole scattered wave: L weighs the far tails with their distance.
+        Sim s = sim_make(128, 128, 1, 40.0, 40.0, 1, Params{1.0, 1.0, 10.0});
+        potential_add(s.g, term("gauss", {{"V0", -1.0}, {"w", 1.5}}), s.V);
+        Vectors v = vectors_make(s, zero);
+        const Packet pk = {{-5.0, 1.5, 0}, {1.2, 1.2, 1}, {2.0, 0, 0}, {0, 0, 1}, true};
+        packet_init(s.g, s.p, s.fft, pk, s.psi);
+        double L0[3], L1[3];
+        orbital(s, v, L0);
+        const Obs o0 = observe(s.g, s.p, st, s.V, s.psi, s.work);
+        run_split(s, 0.002, 1000);  // t = 2: the packet is on top of the well
+        orbital(s, v, L1);
+        const Obs o1 = observe(s.g, s.p, st, s.V, s.psi, s.work);
+        std::printf("       round well, c = 10: L_z %.6f -> %.6f, Sigma_z/2 %.6f -> %.6f\n",
+                    L0[2], L1[2], 0.5 * o0.spin[2], 0.5 * o1.spin[2]);
+        between("round well: orbital momentum changes, |dL_z|", std::fabs(L1[2] - L0[2]), 1e-3, 1.0);
+        below("round well: J_z = L_z + Sigma_z/2 conserved", (L1[2] + 0.5 * o1.spin[2]) - (L0[2] + 0.5 * o0.spin[2]), 1e-8);
+        vectors_free(v);
+        sim_free(s);
+    }
+    {
+        // p-like state (ring current M = 1) in a round Gaussian well.
+        // grad V x p = (V'/r) L, so with L_z = hbar and the density r^2 exp(-r^2/2 s^2):
+        //   Omega_z = -V0 w^2 hbar / ((w^2 + s^2)^2 2 m^2 c^2)
+        const double V0 = -4.0, w = 1.5, sg = 1.5 / std::sqrt(6.0), c = 20.0;
+        Sim s = sim_make(64, 64, 1, 16.0, 16.0, 1, Params{1.0, 1.0, c});
+        potential_add(s.g, term("gauss", {{"V0", V0}, {"w", w}}), s.V);
+        Vectors v = vectors_make(s, zero);
+        Packet pk = {{0, 0, 0}, {sg, sg, 1}, {0, 0, 0}, {1, 0, 0}, false};
+        pk.vortex = 1;
+        packet_init(s.g, s.p, s.fft, pk, s.psi);
+        double om[3];
+        pauli_rate(s, v, om);
+        const double ref = -V0 * w * w / (std::pow(w * w + sg * sg, 2) * 2.0 * c * c);
+        below("p-like state in a round well: Pauli rate - closed form (relative)", om[2] / ref - 1.0, 1e-9);
+
+        // the same state, positive-energy, spin in the plane: the spin must turn about z
+        // at the Pauli rate while the well is far from relativistic (v^2/c^2 ~ 0.7 %)
+        pk.positive = true;
+        packet_init(s.g, s.p, s.fft, pk, s.psi);
+        const long steps = 6000, every = 50;
+        const double dt = 3.0 / static_cast<double>(steps);
+        double integral = 0.0, prev = 0.0;
+        pauli_rate(s, v, om);
+        prev = om[2];
+        for (long n = 1; n <= steps; ++n) {
+            split_step(s.g, s.p, s.fft, nullptr, s.V, s.psi, dt);
+            if (n % every == 0) {
+                pauli_rate(s, v, om);
+                integral += 0.5 * (prev + om[2]) * dt * static_cast<double>(every);
+                prev = om[2];
+            }
+        }
+        const KObs k = observe_k(s.g, s.p, s.fft, s.psi, s.work);
+        const double phi = std::atan2(k.mean_spin[1], k.mean_spin[0]);
+        std::printf("       spin turned by %.6e rad, Pauli theory %.6e rad\n", phi, integral);
+        between("ring current in a shallow well, c = 20: spin turn / Pauli", phi / integral, 0.97, 1.03);
+        vectors_free(v);
+        sim_free(s);
+    }
 }
 
 }  // namespace
@@ -991,6 +1191,7 @@ int main() {
     test_cross_check_multi_d();
     test_spin_orbit_2d();
     test_helix_geometry();
+    test_angular_momentum();
     std::printf("\n%s: %d of %d checks passed\n", g_failed == 0 ? "PASS" : "FAIL", g_checks - g_failed, g_checks);
     return g_failed == 0 ? 0 : 1;
 }

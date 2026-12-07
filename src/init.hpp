@@ -23,6 +23,11 @@ namespace dirac {
 // If `axis` is a non-zero vector the envelope is instead a cigar pointing along
 // it: rms width sigma[0] along the axis and sigma[1] across it. That is the
 // shape to launch into a channel that is not parallel to a box axis.
+//
+// vortex = M multiplies the envelope by ((x - x0) + i (y - y0))^M (the complex
+// conjugate for M < 0): a ring current with orbital angular momentum M hbar
+// about the z axis through the centre. With a round Gaussian, M = 1 and -1 are
+// the p-like states of a round well.
 struct Packet {
     double r0[3];
     double sigma[3];
@@ -30,6 +35,7 @@ struct Packet {
     double spin[3];
     bool positive;
     double axis[3] = {0.0, 0.0, 0.0};
+    int vortex = 0;
 };
 
 inline void normalize(const Grid& g, Field4& psi) {
@@ -76,12 +82,14 @@ inline void packet_init(const Grid& g, const Params& p, const Fft& fft, const Pa
                 double expo = 0.0;
                 double ph = 0.0;
                 double along = 0.0, dist2 = 0.0;
+                double off[3] = {0.0, 0.0, 0.0};
                 for (int d = 0; d < 3; ++d) {
                     if (g.n[d] == 1) {
                         continue;
                     }
                     const double dx = wrap(g, d, coord(g, d, j[d]) - pk.r0[d]);
                     ph += pk.k0[d] * dx;
+                    off[d] = dx;
                     if (cigar) {
                         along += dx * pk.axis[d] / axis_len;
                         dist2 += dx * dx;
@@ -93,7 +101,10 @@ inline void packet_init(const Grid& g, const Params& p, const Fft& fft, const Pa
                     expo = -along * along / (4.0 * pk.sigma[0] * pk.sigma[0])
                            - (dist2 - along * along) / (4.0 * pk.sigma[1] * pk.sigma[1]);
                 }
-                const cplx env = std::exp(expo) * expi(ph);
+                cplx env = std::exp(expo) * expi(ph);
+                for (int m = 0; m < std::abs(pk.vortex); ++m) {
+                    env = env * cplx{off[0], pk.vortex > 0 ? off[1] : -off[1]};
+                }
                 psi.c[0][i] = env * chi0;
                 psi.c[1][i] = env * chi1;
                 psi.c[2][i] = cplx{0.0, 0.0};

@@ -5,9 +5,10 @@
 # The same helix (radius 2, pitch 16) is made narrower, w = 1.5 ... 0.5, with
 # the depth scaled as V0 = -9 / w^2 so that the electron stays bound. The
 # packet is a cigar along the channel whose width across matches the channel's
-# ground state, sigma = w / sqrt(6); its spin is across the motion. The run
-# stops after a quarter turn, where the direction of <Sigma> is free of the
-# kinematic mixing that a large transverse momentum spread otherwise adds.
+# ground state, sigma = w / sqrt(6); its spin is across the motion. The angle
+# phi is that of the mean spin (columns mx, my). The angle of the plain <Sigma>
+# is printed next to it: in a narrow channel the large transverse momenta move
+# the direction of <Sigma> without any rotation of the spin itself.
 #
 # Ordinary spin-orbit coupling predicts an angle that does not depend on w and
 # falls as 1/c^2. The last block repeats one width for three values of c.
@@ -28,7 +29,7 @@ squeeze() {
         N = sqrt(1 + R * R * q * q)
         dt = 0.4 / (2 * c * c)                  # 2 m c^2 dt / hbar = 0.4
         steps = int(T / dt + 0.5)
-        printf "%.10g %.10g %.10g %d %d %.10g %.10g", R * q / N, 1 / N, dt, steps, steps / 50, -9 / (w * w), w / sqrt(6) }')
+        printf "%.10g %.10g %.10g %d %d %.10g %.10g", R * q / N, 1 / N, dt, steps, steps / 60, -9 / (w * w), w / sqrt(6) }')
     ty=$1; tz=$2; dt=$3; steps=$4; every=$5; V0=$6; sig=$7
     if [ "$shape" = helix ]; then
         pot="--pot helix V0=$V0 w=$w R=$R pitch=$PITCH"
@@ -50,11 +51,14 @@ squeeze  w075_c07    7.0711   helix  0.75
 squeeze  w075_c14    14.1421  helix  0.75
 wait
 
-# columns of the series: t=2 x=5 y=6 z=7 sx=14 sy=15 sz=16 p_minus=18
-printf '%-12s %8s %11s %11s %8s %8s %9s %10s\n' run c 'phi(T)' 'phi*c^2' 'z(T)' radius 'sz(T)' P_minus
+# columns of the series: t=2 x=5 y=6 z=7, <Sigma> sx=14 sy=15, p_minus=18,
+# mean spin mx=19 my=20, Pauli rate about z oz=27
+# phi: angle by which the mean spin has turned about z; Pauli: time integral of the Pauli rate
+printf '%-12s %8s %11s %11s %11s %8s %12s %8s\n' run c 'phi(T)' 'phi*c^2' 'Pauli*c^2' ratio 'Sigma:phi*c^2' 'z(T)'
 for f in w150_c10:10 w100_c10:10 w075_c10:10 w050_c10:10 tube075_c10:10 w075_c07:7.0711 w075_c14:14.1421; do
     name=${f%%:*}; c=${f##*:}
-    awk -F, -v name="$name" -v c="$c" 'END {
-        phi = atan2($15, $14)
-        printf "%-12s %8.4f %+11.3e %+11.4f %8.4f %8.4f %+9.5f %10.2e\n", name, c, phi, phi * c * c, $7, sqrt($5 * $5 + $6 * $6), $16, $18 }' "$OUT/$name.csv"
+    awk -F, -v name="$name" -v c="$c" 'NR == 2 { t0 = $2; o0 = $27 }
+        NR > 2 { pauli += 0.5 * (o0 + $27) * ($2 - t0); t0 = $2; o0 = $27 }
+        END { phi = atan2($20, $19); naive = atan2($15, $14)
+              printf "%-12s %8.4f %+11.3e %+11.4f %+11.4f %8.3f %+12.4f %8.4f\n", name, c, phi, phi * c * c, pauli * c * c, (pauli != 0 ? phi / pauli : 0), naive * c * c, $7 }' "$OUT/$name.csv"
 done

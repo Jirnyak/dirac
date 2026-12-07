@@ -53,15 +53,18 @@ guide  helix_c10_up    10 helix  2  16     1.5  -4  0 0 1
 guide  helix_c10_down  10 helix  2  16     1.5  -4  0 0 -1
 wait
 
-# columns of the series: t=2 x=5 y=6 z=7 vx=11 vy=12 vz=13 sx=14 sy=15 sz=16
-printf '%-15s %10s %12s %12s %9s %8s %8s %9s\n' run 'phi(T)' 'rate' 'rate*c^2' 'speed' 'radius' 'z(T)' 'sz(T)'
-for f in helix_c05:5 helix_c10:10 helix_c20:20 left_c10:10 tube_c10:10 narrow_c10:10 tight_c10:10 helix_c10_up:10 helix_c10_down:10; do
-    name=${f%%:*}; c=${f##*:}
-    awk -F, -v name="$name" -v c="$c" 'NR > 1 {
-        t = $2; phi = atan2($15, $14)
-        n++; st += t; sp += phi; stt += t * t; stp += t * phi          # least squares for phi(t)
-        v += sqrt($11 * $11 + $12 * $12 + $13 * $13)
-        last = phi; r = sqrt($5 * $5 + $6 * $6); z = $7; sz = $16 }
-        END { rate = (n * stp - st * sp) / (n * stt - st * st)
-              printf "%-15s %+10.3e %+12.4e %+12.4e %9.4f %8.4f %8.4f %+9.5f\n", name, last, rate, rate * c * c, v / n, r, z, sz }' "$OUT/$name.csv"
+# columns of the series: t=2 x=5 y=6 z=7, mean spin mx=19 my=20 mz=21, Pauli rate about z oz=27
+# rate:       slope of the angle by which the mean spin has turned about z (least squares)
+# Pauli rate: time average of the first-order prediction for the same wave function
+printf '%-15s %11s %12s %12s %8s %12s %8s %9s\n' run 'phi(T)' 'rate*c^2' 'Pauli*c^2' ratio 'Thomas*c^2' 'z(T)' 'mz(T)'
+for f in helix_c05:5:16 helix_c10:10:16 helix_c20:20:16 left_c10:10:-16 tube_c10:10:0 narrow_c10:10:16 tight_c10:10:8 helix_c10_up:10:16 helix_c10_down:10:16; do
+    name=${f%%:*}; rest=${f#*:}; c=${rest%%:*}; pitch=${rest##*:}
+    awk -F, -v name="$name" -v c="$c" -v p="$pitch" 'NR > 1 {
+        t = $2; phi = atan2($20, $19)
+        n++; st += t; sp += phi; stt += t * t; stp += t * phi; so += $27
+        last = phi; z = $7; mz = $21 }
+        END { rate = (n * stp - st * sp) / (n * stt - st * st); pauli = so / n
+              q = (p != 0) ? 6.283185307179586 / p : 0; R = 2; N = sqrt(1 + R * R * q * q)
+              thomas = R * q * q / (N * N) * (R * q / N) / 2          # v = 1
+              printf "%-15s %+11.3e %+12.4e %+12.4e %8.3f %+12.4e %8.4f %+9.5f\n", name, last, rate * c * c, pauli * c * c, (pauli != 0 ? rate / pauli : 0), thomas, z, mz }' "$OUT/$name.csv"
 done

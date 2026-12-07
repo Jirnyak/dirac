@@ -115,15 +115,36 @@ inline Obs observe(const Grid& g, const Params& p, const Stencil& st, const doub
     return o;
 }
 
-// Weight of the negative-energy solutions of the free Dirac equation in Psi:
+// Quantities that are simple in momentum space (one Fourier transform for both).
+//
+// p_minus: weight of the negative-energy solutions of the free Dirac equation,
 //   P_minus = <Psi| (1 - K/E) / 2 |Psi> / <Psi|Psi>,   K = c hbar alpha.k + beta m c^2.
-// While it stays negligible the one-electron reading of Psi is safe.
-inline double negative_energy_weight(const Grid& g, const Params& p, const Fft& fft,
-                                     const Field4& psi, Field4& work) {
+//   While it stays negligible the one-electron reading of Psi is safe.
+//
+// mean_spin: the spin in the rest frame of every momentum component,
+//   <Psi| U^+ Sigma U |Psi>,  U(k) = (E + m c^2 + beta alpha.q) / sqrt(2E(E + m c^2)),  q = c hbar k
+//   (the free Foldy-Wouthuysen transformation). For a free positive-energy
+//   packet built on the spinor chi it equals chi^+ sigma chi exactly and does
+//   not change in time. The plain <Sigma> does not have this property: it
+//   also contains p (p.s) c^2 / E(E + m c^2), which moves its direction
+//   whenever the momentum distribution is anisotropic. To ask "did the spin
+//   turn" use mean_spin.
+//
+// soc_factor: < 2 m^2 c^4 / (E (E + m c^2)) >, the factor by which the exact
+//   spin-orbit coefficient c^2 / (2 E (E + m c^2)) falls below the Pauli value
+//   1 / (4 m^2 c^2) for the momenta present in the state. It is 1 for a slow
+//   electron and 2 / (gamma (gamma + 1)) for speed v.
+struct KObs {
+    double p_minus;
+    double mean_spin[3];
+    double soc_factor;
+};
+
+inline KObs observe_k(const Grid& g, const Params& p, const Fft& fft, const Field4& psi, Field4& work) {
     field4_copy(g.N, psi, work);
     fft_field4(g, fft, work, false);
     const double mc2 = rest_energy(p);
-    double total = 0.0, signed_sum = 0.0;
+    double total = 0.0, signed_sum = 0.0, spin[3] = {}, factor = 0.0;
     for (int iz = 0; iz < g.n[2]; ++iz) {
         for (int iy = 0; iy < g.n[1]; ++iy) {
             for (int ix = 0; ix < g.n[0]; ++ix) {
@@ -133,18 +154,139 @@ inline double negative_energy_weight(const Grid& g, const Params& p, const Fft& 
                 kinetic_vector(g, p, nullptr, j, q);
                 const double E = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + mc2 * mc2);
                 const cplx a = work.c[0][i], b = work.c[1][i], u = work.c[2][i], v = work.c[3][i];
-                cplx su, sv;
-                sigma_dot(q, u, v, su, sv);
+                cplx su, sv, sa, sb;
+                sigma_dot(q, u, v, su, sv);  // (sigma.q) lower
+                sigma_dot(q, a, b, sa, sb);  // (sigma.q) upper
                 // Psi^+ K Psi = mc^2 (|upper|^2 - |lower|^2) + 2 Re(upper^+ (sigma.q) lower)
                 const double up = norm2(a) + norm2(b);
                 const double lo = norm2(u) + norm2(v);
                 const double cross = (conj(a) * su).re + (conj(b) * sv).re;
                 total += up + lo;
+                factor += (up + lo) * 2.0 * mc2 * mc2 / (E * (E + mc2));
                 signed_sum += (mc2 * (up - lo) + 2.0 * cross) / E;
+                // U Psi = ((E + mc^2) upper + (sigma.q) lower, (E + mc^2) lower - (sigma.q) upper) / n
+                const double w = 1.0 / (2.0 * E * (E + mc2));
+                const cplx f[4] = {(E + mc2) * a + su, (E + mc2) * b + sv, (E + mc2) * u - sa, (E + mc2) * v - sb};
+                const cplx f01 = conj(f[0]) * f[1], f23 = conj(f[2]) * f[3];
+                spin[0] += w * 2.0 * (f01.re + f23.re);
+                spin[1] += w * 2.0 * (f01.im + f23.im);
+                spin[2] += w * (norm2(f[0]) - norm2(f[1]) + norm2(f[2]) - norm2(f[3]));
             }
         }
     }
-    return 0.5 * (1.0 - signed_sum / total);
+    KObs o{};
+    o.p_minus = 0.5 * (1.0 - signed_sum / total);
+    o.soc_factor = factor / total;
+    for (int d = 0; d < 3; ++d) {
+        o.mean_spin[d] = spin[d] / total;
+    }
+    return o;
+}
+
+inline double negative_energy_weight(const Grid& g, const Params& p, const Fft& fft,
+                                     const Field4& psi, Field4& work) {
+    return observe_k(g, p, fft, psi, work).p_minus;
+}
+
+// <Psi| w(r) x p |Psi> / <Psi|Psi> for a real vector field w given on the grid
+// as three arrays; p = -i hbar grad, taken exactly (by Fourier transform).
+// Needs two scratch fields. Two uses:
+//
+//   w = r - origin  (position_field)
+//       orbital angular momentum L about that point. The Dirac equation
+//       conserves neither L nor the spin, only J = L + (hbar/2) Sigma: all of J
+//       when V is spherically symmetric about the origin, J_z when V is
+//       symmetric about the z axis through it. Any spin gained in such a
+//       potential is orbital angular momentum lost.
+//
+//   w = grad V  (gradient_field)
+//       the first-order (Pauli) spin-orbit term is
+//       (hbar / 4 m^2 c^2) sigma.(grad V x p) = (hbar/2) sigma.Omega, so
+//       Omega = <grad V x p> / (2 m^2 c^2) is the rate at which Pauli theory
+//       says the spin turns. Comparing it with the turn actually found shows
+//       how far the full equation departs from that first order.
+inline void cross_momentum(const Grid& g, const Params& p, const Fft& fft, const Field4& psi,
+                           const double* const w[3], Field4& fk, Field4& df, double out[3]) {
+    field4_copy(g.N, psi, fk);
+    fft_field4(g, fft, fk, false);
+    double m[3][3] = {};  // m[b][c] = sum of w_b Im(Psi^+ d_c Psi)
+    for (int c = 0; c < 3; ++c) {
+        if (g.n[c] == 1) {
+            continue;
+        }
+        for (int iz = 0; iz < g.n[2]; ++iz) {
+            for (int iy = 0; iy < g.n[1]; ++iy) {
+                for (int ix = 0; ix < g.n[0]; ++ix) {
+                    const long i = ix + g.stride[1] * iy + g.stride[2] * iz;
+                    const int j[3] = {ix, iy, iz};
+                    const double k = (2 * j[c] == g.n[c]) ? 0.0 : wavenumber(g, c, j[c]);
+                    for (int a = 0; a < 4; ++a) {
+                        df.c[a][i] = cplx{-k * fk.c[a][i].im, k * fk.c[a][i].re};  // i k F
+                    }
+                }
+            }
+        }
+        fft_field4(g, fft, df, true);
+        for (long i = 0; i < g.N; ++i) {
+            double s = 0.0;
+            for (int a = 0; a < 4; ++a) {
+                s += (conj(psi.c[a][i]) * df.c[a][i]).im;
+            }
+            for (int b = 0; b < 3; ++b) {
+                m[b][c] += w[b][i] * s;
+            }
+        }
+    }
+    double norm = 0.0;
+    for (int a = 0; a < 4; ++a) {
+        for (long i = 0; i < g.N; ++i) {
+            norm += norm2(psi.c[a][i]);
+        }
+    }
+    // <w_b p_c> = hbar * sum w_b Im(Psi^+ d_c Psi)
+    out[0] = p.hbar * (m[1][2] - m[2][1]) / norm;
+    out[1] = p.hbar * (m[2][0] - m[0][2]) / norm;
+    out[2] = p.hbar * (m[0][1] - m[1][0]) / norm;
+}
+
+// w = r - origin, the shortest way round the periodic box. Meaningful for a
+// state that does not reach the far side of the box.
+inline void position_field(const Grid& g, const double origin[3], double* const w[3]) {
+    for (int iz = 0; iz < g.n[2]; ++iz) {
+        for (int iy = 0; iy < g.n[1]; ++iy) {
+            for (int ix = 0; ix < g.n[0]; ++ix) {
+                const long i = ix + g.stride[1] * iy + g.stride[2] * iz;
+                const int j[3] = {ix, iy, iz};
+                for (int b = 0; b < 3; ++b) {
+                    w[b][i] = wrap(g, b, coord(g, b, j[b]) - origin[b]);
+                }
+            }
+        }
+    }
+}
+
+// w = grad V, by Fourier transform; scratch holds one complex field.
+inline void gradient_field(const Grid& g, const Fft& fft, const double* V, cplx* scratch, double* const w[3]) {
+    for (int c = 0; c < 3; ++c) {
+        for (long i = 0; i < g.N; ++i) {
+            scratch[i] = cplx{V[i], 0.0};
+        }
+        fft_field(g, fft, scratch, false);
+        for (int iz = 0; iz < g.n[2]; ++iz) {
+            for (int iy = 0; iy < g.n[1]; ++iy) {
+                for (int ix = 0; ix < g.n[0]; ++ix) {
+                    const long i = ix + g.stride[1] * iy + g.stride[2] * iz;
+                    const int j[3] = {ix, iy, iz};
+                    const double k = (g.n[c] == 1 || 2 * j[c] == g.n[c]) ? 0.0 : wavenumber(g, c, j[c]);
+                    scratch[i] = cplx{-k * scratch[i].im, k * scratch[i].re};
+                }
+            }
+        }
+        fft_field(g, fft, scratch, true);
+        for (long i = 0; i < g.N; ++i) {
+            w[c][i] = scratch[i].re;
+        }
+    }
 }
 
 // A slab lo <= x_axis < hi of the box, used as a detector: how much of the

@@ -25,6 +25,7 @@ struct Config {
     bool use_rk4 = false;
     int fd_order = 6;
     double dt = 0.0;  // 0: choose automatically
+    double origin[3] = {0.0, 0.0, 0.0};  // reference point of the orbital angular momentum
     long steps = 1000;
     long every = 100;
     bool has_probe = false;
@@ -49,6 +50,8 @@ void print_help() {
         "           --k0 KX KY KZ       mean wavevector                        [0 0 0]\n"
         "           --spin SX SY SZ     spin direction                         [0 0 1]\n"
         "           --packet KIND       positive | naive                       [positive]\n"
+        "           --vortex M          ring current: orbital momentum M hbar about the z axis\n"
+        "                               through the centre (M = 1, -1: p-like state)   [0]\n"
         "           --cigar AX AY AZ    elongate the packet along this direction; then\n"
         "                               --sigma means: width along, width across, unused\n"
         "time       --stepper KIND      split | rk4                            [split]\n"
@@ -56,6 +59,7 @@ void print_help() {
         "           --dt DT             time step                              [automatic]\n"
         "           --steps N  --every K   number of steps, output stride      [1000 100]\n"
         "detector   --probe AXIS LO HI  slab LO <= coordinate along AXIS < HI\n"
+        "           --origin X Y Z      point about which the orbital momentum is taken [0 0 0]\n"
         "output     --series FILE       time series as CSV                     [stdout]\n"
         "           --snap FILE         final rho, current, spin density, V on the grid (CSV)\n"
         "\n"
@@ -154,6 +158,8 @@ bool parse(int argc, char** argv, Config& c) {
             vec3(argc, argv, i, c.pk.k0);
         } else if (is("--spin")) {
             vec3(argc, argv, i, c.pk.spin);
+        } else if (is("--vortex")) {
+            c.pk.vortex = static_cast<int>(num(argc, argv, i));
         } else if (is("--cigar")) {
             vec3(argc, argv, i, c.pk.axis);
         } else if (is("--packet")) {
@@ -183,6 +189,8 @@ bool parse(int argc, char** argv, Config& c) {
             c.probe.axis = v[0] - 'x';
             c.probe.lo = num(argc, argv, i);
             c.probe.hi = num(argc, argv, i);
+        } else if (is("--origin")) {
+            vec3(argc, argv, i, c.origin);
         } else if (is("--series")) {
             c.series_path = word(argc, argv, i);
         } else if (is("--snap")) {
@@ -234,6 +242,7 @@ int main(int argc, char** argv) {
     Fft fft = fft_alloc(g);
     Field4 psi = field4_alloc(g.N);
     Field4 work = field4_alloc(g.N);
+    Field4 work2 = field4_alloc(g.N);
     Rk4Work rk{};
     if (cfg.use_rk4) {
         rk = rk4_alloc(g.N);
@@ -247,6 +256,19 @@ int main(int argc, char** argv) {
         potential_add(g, cfg.pot[k], V);
     }
     packet_init(g, par, fft, cfg.pk, psi);
+
+    // vector fields for the two "w x p" observables: position and grad V
+    double* field[6];
+    for (int k = 0; k < 6; ++k) {
+        field[k] = static_cast<double*>(std::calloc(static_cast<std::size_t>(g.N), sizeof(double)));
+        if (field[k] == nullptr) {
+            fail("out of memory");
+        }
+    }
+    double* const pos_w[3] = {field[0], field[1], field[2]};
+    double* const grad_w[3] = {field[3], field[4], field[5]};
+    position_field(g, cfg.origin, pos_w);
+    gradient_field(g, fft, V, work.c[0], grad_w);
 
     double max_abs_V = 0.0;
     for (long i = 0; i < g.N; ++i) {
@@ -310,7 +332,11 @@ int main(int argc, char** argv) {
                      2.0 * mc2 * dt / par.hbar);
     }
 
-    std::fprintf(out, "step,t,norm,energy,x,y,z,wx,wy,wz,vx,vy,vz,sx,sy,sz,lower,p_minus");
+    // sx,sy,sz: <Sigma>; mx,my,mz: mean spin (use this one to follow spin rotation);
+    // lx,ly,lz: orbital angular momentum about --origin;
+    // ox,oy,oz: spin precession rate that first-order (Pauli) theory predicts, <grad V x p> / 2 m^2 c^2;
+    // soc_factor: relativistic reduction of the spin-orbit coefficient for the momenta present
+    std::fprintf(out, "step,t,norm,energy,x,y,z,wx,wy,wz,vx,vy,vz,sx,sy,sz,lower,p_minus,mx,my,mz,lx,ly,lz,ox,oy,oz,soc_factor");
     if (cfg.has_probe) {
         std::fprintf(out, ",probe_norm,probe_sx,probe_sy,probe_sz,flux_lo,flux_hi");
     }
@@ -319,12 +345,19 @@ int main(int argc, char** argv) {
     for (long s = 0; s <= cfg.steps; ++s) {
         if (s % cfg.every == 0 || s == cfg.steps) {
             const Obs o = observe(g, par, st, V, psi, work);
-            const double pm = negative_energy_weight(g, par, fft, psi, work);
+            const KObs k = observe_k(g, par, fft, psi, work);
+            double L[3], om[3];
+            cross_momentum(g, par, fft, psi, pos_w, work, work2, L);
+            cross_momentum(g, par, fft, psi, grad_w, work, work2, om);
+            for (int d = 0; d < 3; ++d) {
+                om[d] /= 2.0 * par.m * par.m * par.c * par.c;
+            }
             std::fprintf(out, "%ld,%.10g,%.15g,%.12g,%.10g,%.10g,%.10g,%.10g,%.10g,%.10g,"
-                              "%.10g,%.10g,%.10g,%.10g,%.10g,%.10g,%.6e,%.6e",
+                              "%.10g,%.10g,%.10g,%.10g,%.10g,%.10g,%.6e,%.6e,%.12g,%.12g,%.12g,%.12g,%.12g,%.12g,%.12g,%.12g,%.12g,%.12g",
                          s, dt * static_cast<double>(s), o.norm, o.energy,
                          o.pos[0], o.pos[1], o.pos[2], o.width[0], o.width[1], o.width[2],
-                         o.vel[0], o.vel[1], o.vel[2], o.spin[0], o.spin[1], o.spin[2], o.lower, pm);
+                         o.vel[0], o.vel[1], o.vel[2], o.spin[0], o.spin[1], o.spin[2], o.lower, k.p_minus,
+                         k.mean_spin[0], k.mean_spin[1], k.mean_spin[2], L[0], L[1], L[2], om[0], om[1], om[2], k.soc_factor);
             if (cfg.has_probe) {
                 const ProbeObs q = observe_probe(g, par, cfg.probe, psi);
                 std::fprintf(out, ",%.10g,%.10g,%.10g,%.10g,%.10g,%.10g",
@@ -350,7 +383,11 @@ int main(int argc, char** argv) {
     if (cfg.use_rk4) {
         rk4_free(rk);
     }
+    for (int k = 0; k < 6; ++k) {
+        std::free(field[k]);
+    }
     std::free(V);
+    field4_free(work2);
     field4_free(work);
     field4_free(psi);
     fft_free(fft);

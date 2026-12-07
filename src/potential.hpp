@@ -23,7 +23,7 @@ struct PotShape {
 };
 
 // ------------------------------------------------------------------ shapes
-// All three are Gaussian in the distance d to "something":
+// The first three are Gaussian in the distance d to "something":
 //   V = V0 exp(-d^2 / (2 w^2)),   V0 < 0 attracts.
 
 // d = distance to the point (x0, y0, z0): a well or a barrier.
@@ -100,6 +100,23 @@ inline const char* check_slab(const Grid& g, const double* p) {
     return nullptr;
 }
 
+// Attraction to a point charge with a softened core:
+//   V = -Z / sqrt(d^2 + a^2),  d = distance to (x0, y0, z0).
+// For a -> 0 this is the Coulomb potential of a nucleus; unlike the Gaussian
+// well its gradient keeps growing towards the centre. The 1/d tail is cut at
+// the edge of the periodic box, so keep the state well inside.
+inline double shape_coulomb(const Grid& g, const double x[3], const double* p) {
+    double d2 = 0.0;
+    for (int d = 0; d < 3; ++d) {
+        const double dx = wrap(g, d, x[d] - p[2 + d]);
+        d2 += dx * dx;
+    }
+    return -p[0] / std::sqrt(d2 + p[1] * p[1]);
+}
+inline const char* check_coulomb(const Grid&, const double* p) {
+    return (p[1] > 0.0) ? nullptr : "a must be positive";
+}
+
 inline const PotShape kShapes[] = {
     {"gauss", "well or barrier around a point", 5,
      {"V0", "w", "x0", "y0", "z0"}, {0.0, 1.0, 0.0, 0.0, 0.0}, shape_gauss, check_gauss},
@@ -108,6 +125,8 @@ inline const PotShape kShapes[] = {
     {"helix", "helical channel winding around an axis", 8,
      {"V0", "w", "axis", "R", "pitch", "x0", "y0", "z0"}, {0.0, 1.0, 2.0, 1.0, 1.0, 0.0, 0.0, 0.0},
      shape_helix, check_helix},
+    {"coulomb", "point charge with a softened core, -Z / sqrt(d^2 + a^2)", 5,
+     {"Z", "a", "x0", "y0", "z0"}, {1.0, 0.1, 0.0, 0.0, 0.0}, shape_coulomb, check_coulomb},
     {"slab", "plateau across an axis; its edges are layers of axial field", 5,
      {"V0", "w", "axis", "s0", "len"}, {0.0, 1.0, 2.0, 0.0, 1.0}, shape_slab, check_slab},
 };
