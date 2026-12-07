@@ -38,12 +38,11 @@ for c in 20 7.0711 5 4; do core 0.1 "$c" 512 12; done
 for c in 20 7.0711 5; do core 0.05 "$c" 512 12; done
 wait
 
-# columns of the series: t=2, mean spin mx=19 my=20, first-order (Pauli) rate oz=27
+# turn_z: angle by which the mean spin has turned about z; first_z: time integral of the first-order rate
 printf '%-6s %8s %7s %11s %13s %8s\n' core c 'Z/c' 'turn*c^2' '1st order*c^2' ratio
 for f in 0.2:20 0.2:10 0.2:7.0711 0.2:5 0.2:4 0.2:3 0.1:20 0.1:7.0711 0.1:5 0.1:4 0.05:20 0.05:7.0711 0.05:5; do
     a=${f%%:*}; c=${f##*:}
-    awk -F, -v a="$a" -v c="$c" 'NR == 2 { px = $19; py = $20; t0 = $2; o0 = $27 }
-        NR > 2 { phi += atan2(px * $20 - py * $19, px * $19 + py * $20); px = $19; py = $20
-                 first += 0.5 * (o0 + $27) * ($2 - t0); t0 = $2; o0 = $27 }
-        END { printf "%-6s %8s %7.3f %11.5f %13.5f %8.4f\n", a, c, 2 / c, phi * c * c, first * c * c, phi / first }' "$OUT/core_a${a}_c$c.csv"
+    awk -F, -v a="$a" -v c="$c" 'NR == 1 { for (i = 1; i <= NF; i++) col[$i] = i; next }
+        END { turn = $col["turn_z"]; first = $col["first_z"]
+              printf "%-6s %8s %7.3f %11.5f %13.5f %8.4f\n", a, c, 2 / c, turn * c * c, first * c * c, turn / first }' "$OUT/core_a${a}_c$c.csv"
 done

@@ -53,18 +53,22 @@ guide  helix_c10_up    10 helix  2  16     1.5  -4  0 0 1
 guide  helix_c10_down  10 helix  2  16     1.5  -4  0 0 -1
 wait
 
-# columns of the series: t=2 x=5 y=6 z=7, mean spin mx=19 my=20 mz=21, Pauli rate about z oz=27
-# rate:       slope of the angle by which the mean spin has turned about z (least squares)
-# Pauli rate: time average of the first-order prediction for the same wave function
-printf '%-15s %11s %12s %12s %8s %12s %8s %9s\n' run 'phi(T)' 'rate*c^2' 'Pauli*c^2' ratio 'Thomas*c^2' 'z(T)' 'mz(T)'
-for f in helix_c05:5:16 helix_c10:10:16 helix_c20:20:16 left_c10:10:-16 tube_c10:10:0 narrow_c10:10:16 tight_c10:10:8 helix_c10_up:10:16 helix_c10_down:10:16; do
+# turn_z: angle by which the mean spin has turned about the helix axis
+# first_z: time integral of the first-order (Pauli) rate for the same wave function
+# Thomas: the estimate v^3 kappa (R q / N) / 2 quoted above, for v = 1, times the duration
+printf '%-12s %12s %14s %8s %12s %8s\n' run 'turn*c^2' '1st order*c^2' ratio 'Thomas*c^2' 'z(T)'
+for f in helix_c05:5:16 helix_c10:10:16 helix_c20:20:16 left_c10:10:-16 tube_c10:10:0 narrow_c10:10:16 tight_c10:10:8; do
     name=${f%%:*}; rest=${f#*:}; c=${rest%%:*}; pitch=${rest##*:}
-    awk -F, -v name="$name" -v c="$c" -v p="$pitch" 'NR > 1 {
-        t = $2; phi = atan2($20, $19)
-        n++; st += t; sp += phi; stt += t * t; stp += t * phi; so += $27
-        last = phi; z = $7; mz = $21 }
-        END { rate = (n * stp - st * sp) / (n * stt - st * st); pauli = so / n
+    awk -F, -v name="$name" -v c="$c" -v p="$pitch" -v T="$T" 'NR == 1 { for (i = 1; i <= NF; i++) col[$i] = i; next }
+        END { turn = $col["turn_z"] * c * c; first = $col["first_z"] * c * c
               q = (p != 0) ? 6.283185307179586 / p : 0; R = 2; N = sqrt(1 + R * R * q * q)
-              thomas = R * q * q / (N * N) * (R * q / N) / 2          # v = 1
-              printf "%-15s %+11.3e %+12.4e %+12.4e %8.3f %+12.4e %8.4f %+9.5f\n", name, last, rate * c * c, pauli * c * c, (pauli != 0 ? rate / pauli : 0), thomas, z, mz }' "$OUT/$name.csv"
+              thomas = R * q * q / (N * N) * (R * q / N) / 2 * T
+              ratio = (first > 1e-9 || first < -1e-9) ? sprintf("%8.4f", turn / first) : "       -"
+              printf "%-12s %+12.5f %+14.5f %s %+12.5f %8.4f\n", name, turn, first, ratio, thomas, $col["z"] }' "$OUT/$name.csv"
 done
+
+# spin along the axis: the same coupling makes one spin travel faster than the other
+paste -d, "$OUT/helix_c10_up.csv" "$OUT/helix_c10_down.csv" | awk -F, '
+    NR == 1 { n = NF / 2; for (i = 1; i <= n; i++) col[$i] = i; next }
+    END { printf "spin along the axis, c = 10: path of spin up %.5f, of spin down %.5f, difference %+.4e\n",
+                 $col["z"], $(n + col["z"]), $col["z"] - $(n + col["z"]) }'

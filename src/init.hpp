@@ -21,7 +21,8 @@ namespace dirac {
 //     part and no Zitterbewegung.
 //
 // If `axis` is a non-zero vector the envelope is instead a cigar pointing along
-// it: rms width sigma[0] along the axis and sigma[1] across it. That is the
+// it, with rms width `along` in that direction and `across` in the two others
+// (sigma is then not used). That is the
 // shape to launch into a channel that is not parallel to a box axis.
 //
 // vortex = M multiplies the envelope by ((x - x0) + i (y - y0))^M (the complex
@@ -35,6 +36,8 @@ struct Packet {
     double spin[3];
     bool positive;
     double axis[3] = {0.0, 0.0, 0.0};
+    double along = 0.0;
+    double across = 0.0;
     int vortex = 0;
 };
 
@@ -44,6 +47,9 @@ inline void normalize(const Grid& g, Field4& psi) {
         for (long i = 0; i < g.N; ++i) {
             sum += norm2(psi.c[a][i]);
         }
+    }
+    if (!(sum > 0.0)) {
+        fail("the wave packet is identically zero on this grid");
     }
     const double s = 1.0 / std::sqrt(sum * g.dV);
     for (int a = 0; a < 4; ++a) {
@@ -67,10 +73,16 @@ inline void packet_init(const Grid& g, const Params& p, const Fft& fft, const Pa
     const double axis_norm = std::sqrt(pk.axis[0] * pk.axis[0] + pk.axis[1] * pk.axis[1] + pk.axis[2] * pk.axis[2]);
     const bool cigar = axis_norm > 0.0;
     const double axis_len = cigar ? axis_norm : 1.0;
+    if (cigar && !(pk.along > 0.0 && pk.across > 0.0)) {
+        fail("packet: a cigar needs a positive length and width");
+    }
+    if (pk.vortex != 0 && (g.n[0] == 1 || g.n[1] == 1)) {
+        fail("packet: a ring current (vortex) needs the x and y axes");
+    }
     for (int d = 0; d < 3; ++d) {
-        const bool used = cigar ? (d < 2) : (g.n[d] > 1);
+        const bool used = !cigar && g.n[d] > 1;
         if (used && !(pk.sigma[d] > 0.0)) {
-            fail("packet: every width in use must be positive");
+            fail("packet: sigma must be positive on every active axis");
         }
     }
 
@@ -81,7 +93,7 @@ inline void packet_init(const Grid& g, const Params& p, const Fft& fft, const Pa
                 const int j[3] = {ix, iy, iz};
                 double expo = 0.0;
                 double ph = 0.0;
-                double along = 0.0, dist2 = 0.0;
+                double s_par = 0.0, dist2 = 0.0;
                 double off[3] = {0.0, 0.0, 0.0};
                 for (int d = 0; d < 3; ++d) {
                     if (g.n[d] == 1) {
@@ -91,15 +103,15 @@ inline void packet_init(const Grid& g, const Params& p, const Fft& fft, const Pa
                     ph += pk.k0[d] * dx;
                     off[d] = dx;
                     if (cigar) {
-                        along += dx * pk.axis[d] / axis_len;
+                        s_par += dx * pk.axis[d] / axis_len;
                         dist2 += dx * dx;
                     } else {
                         expo -= dx * dx / (4.0 * pk.sigma[d] * pk.sigma[d]);
                     }
                 }
                 if (cigar) {
-                    expo = -along * along / (4.0 * pk.sigma[0] * pk.sigma[0])
-                           - (dist2 - along * along) / (4.0 * pk.sigma[1] * pk.sigma[1]);
+                    expo = -s_par * s_par / (4.0 * pk.along * pk.along)
+                           - (dist2 - s_par * s_par) / (4.0 * pk.across * pk.across);
                 }
                 cplx env = std::exp(expo) * expi(ph);
                 for (int m = 0; m < std::abs(pk.vortex); ++m) {

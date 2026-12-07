@@ -5,6 +5,7 @@
 
 #include "core.hpp"
 #include "fft.hpp"
+#include "filter.hpp"
 #include "init.hpp"
 #include "observe.hpp"
 #include "potential.hpp"
@@ -181,6 +182,10 @@ void sim_free(Sim& s) {
     field4_free(s.work);
     field4_free(s.psi);
     fft_free(s.fft);
+}
+// energy counted from m c^2: exact kinetic part plus <V>
+double energy(Sim& s) {
+    return observe_k(s.g, s.p, s.fft, s.psi, s.work).kinetic + observe(s.g, s.p, s.V, s.psi).potential;
 }
 
 const Params kReal = {1.0, 1.0, kSpeedOfLightAu};
@@ -401,13 +406,12 @@ void test_rk4_free() {
 
 void test_free_packet() {
     section("4. Free positive-energy packet at c = 137.036 (exact evolution)");
-    const Stencil st = stencil_make(6);
     {
         Sim s = sim_make(1, 1, 1024, 1, 1, 160.0, kReal);
         const double sigma = 1.5, T = 8.0;
         const Packet pk = {{0, 0, 0}, {1, 1, sigma}, {0, 0, 0}, {0, 0, 1}, true};
         packet_init(s.g, s.p, s.fft, pk, s.psi);
-        const Obs o0 = observe(s.g, s.p, st, s.V, s.psi, s.work);
+        const Obs o0 = observe(s.g, s.p, s.V, s.psi);
         const double vg2 = k_average(s.g, s.p, s.fft, s.psi, s.work, [&](const double* q, double E) {
             const double v = s.p.c * q[2] / E;
             return v * v;
@@ -415,7 +419,7 @@ void test_free_packet() {
         below("standing: negative-energy weight P_minus",
               negative_energy_weight(s.g, s.p, s.fft, s.psi, s.work), 1e-14);
         free_propagate(s.g, s.p, s.fft, nullptr, T, s.psi);
-        const Obs o1 = observe(s.g, s.p, st, s.V, s.psi, s.work);
+        const Obs o1 = observe(s.g, s.p, s.V, s.psi);
         below("standing: mean velocity stays zero", o1.vel[2], 1e-11);
         below("standing: centre stays at z = 0", o1.pos[2], 1e-9);
         below("standing: <Sigma_z> - 1", o1.spin[2] - 1.0, 1e-12);
@@ -435,11 +439,11 @@ void test_free_packet() {
         Sim s = sim_make(1, 1, 2048, 1, 1, 160.0, p);
         const Packet pk = {{0, 0, -30.0}, {1, 1, 1.5}, {0, 0, k0}, {0, 0, 1}, true};
         packet_init(s.g, s.p, s.fft, pk, s.psi);
-        const Obs o0 = observe(s.g, s.p, st, s.V, s.psi, s.work);
+        const Obs o0 = observe(s.g, s.p, s.V, s.psi);
         const double vg = k_average(s.g, s.p, s.fft, s.psi, s.work,
                                     [&](const double* q, double E) { return s.p.c * q[2] / E; });
         free_propagate(s.g, s.p, s.fft, nullptr, T, s.psi);
-        const Obs o1 = observe(s.g, s.p, st, s.V, s.psi, s.work);
+        const Obs o1 = observe(s.g, s.p, s.V, s.psi);
         std::printf("       c = %.3f: <v> = %.6f = %.4f c\n", p.c, o0.vel[2], o0.vel[2] / p.c);
         below(strong ? "moving, p = 2mc: <c alpha_z> - <c^2 p / E>" : "moving, k0 = 2: <c alpha_z> - <c^2 p / E>",
               o0.vel[2] - vg, 1e-10);
@@ -454,9 +458,9 @@ void test_free_packet() {
         packet_init(s.g, s.p, s.fft, pk, s.psi);
         const double ref = k_average(s.g, s.p, s.fft, s.psi, s.work,
                                      [&](const double*, double E) { return rest_energy(s.p) / E; });
-        const Obs o0 = observe(s.g, s.p, st, s.V, s.psi, s.work);
+        const Obs o0 = observe(s.g, s.p, s.V, s.psi);
         free_propagate(s.g, s.p, s.fft, nullptr, 1.0, s.psi);
-        const Obs o1 = observe(s.g, s.p, st, s.V, s.psi, s.work);
+        const Obs o1 = observe(s.g, s.p, s.V, s.psi);
         std::printf("       <Sigma_z> = %.6f for p = 2mc across the spin\n", o0.spin[2]);
         below("transverse spin: <Sigma_z> - <m c^2 / E>", o0.spin[2] - ref, 1e-11);
         below("transverse spin: constant in time", o1.spin[2] - o0.spin[2], 1e-12);
@@ -465,7 +469,9 @@ void test_free_packet() {
     {
         // cigar-shaped packet along an oblique direction: widths along and across it
         Sim s = sim_make(32, 32, 32, 16.0, 16.0, 16.0, Params{1.0, 1.0, 10.0});
-        Packet pk = {{1.0, -0.5, 0.25}, {1.0, 0.7, 0}, {0, 0, 0}, {0, 0, 1}, false};
+        Packet pk = {{1.0, -0.5, 0.25}, {1, 1, 1}, {0, 0, 0}, {0, 0, 1}, false};
+        pk.along = 1.0;
+        pk.across = 0.7;
         const double ax[3] = {0.0, 0.6, 0.8};
         for (int d = 0; d < 3; ++d) pk.axis[d] = 3.0 * ax[d];  // length of the axis vector must not matter
         packet_init(s.g, s.p, s.fft, pk, s.psi);
@@ -481,8 +487,8 @@ void test_free_packet() {
                     along2 += rho * a * a;
                     across2 += rho * (dx[0] * dx[0] + dx[1] * dx[1] + dx[2] * dx[2] - a * a);
                 }
-        below("cigar packet: variance along its axis - sigma_along^2", along2 - 1.0, 1e-12);
-        below("cigar packet: variance across its axis - 2 sigma_across^2", across2 - 2.0 * 0.7 * 0.7, 1e-12);
+        below("cigar packet: variance along its axis - length^2", along2 - 1.0, 1e-12);
+        below("cigar packet: variance across its axis - 2 width^2", across2 - 2.0 * 0.7 * 0.7, 1e-12);
         sim_free(s);
     }
     {
@@ -494,7 +500,7 @@ void test_free_packet() {
         Packet pk = {{0, 0, 0}, {1.0, 0.8, 1.2}, {2.0, -1.0, 1.5}, {1, 2, -1}, true};
         packet_init(s.g, s.p, s.fft, pk, s.psi);
         const KObs k0 = observe_k(s.g, s.p, s.fft, s.psi, s.work);
-        const Obs o0 = observe(s.g, s.p, stencil_make(6), s.V, s.psi, s.work);
+        const Obs o0 = observe(s.g, s.p, s.V, s.psi);
         free_propagate(s.g, s.p, s.fft, nullptr, 0.7, s.psi);
         const KObs k1 = observe_k(s.g, s.p, s.fft, s.psi, s.work);
         double off = 0.0, drift = 0.0, sigma_off = 0.0;
@@ -571,12 +577,12 @@ void test_zitterbewegung() {
         double worst = 0.0, peak = 0.0;
         for (int n = 1; n <= per_period * periods; ++n) {
             split_step(s.g, s.p, s.fft, nullptr, s.V, s.psi, dt);
-            const Obs o = observe(s.g, s.p, st, s.V, s.psi, s.work);
+            const Obs o = observe(s.g, s.p, s.V, s.psi);
             const double ref = lower_ref(dt * n);
             worst = std::fmax(worst, std::fabs(o.lower - ref));
             peak = std::fmax(peak, ref);
         }
-        const Obs o = observe(s.g, s.p, st, s.V, s.psi, s.work);
+        const Obs o = observe(s.g, s.p, s.V, s.psi);
         std::printf("       lower-component weight oscillates between 0 and %.6e\n", peak);
         below("split: lower weight vs closed form, 3 periods (relative to peak)", worst / peak, 1e-9);
         below("split: norm - 1", o.norm - 1.0, 1e-12);
@@ -589,7 +595,7 @@ void test_zitterbewegung() {
         double worst = 0.0, peak = 0.0;
         for (int n = 1; n <= per_period * periods; ++n) {
             rk4_step(s.g, s.p, st, s.V, s.psi, dt, s.rk);
-            const Obs o = observe(s.g, s.p, st, s.V, s.psi, s.work);
+            const Obs o = observe(s.g, s.p, s.V, s.psi);
             const double ref = lower_ref(dt * n);
             worst = std::fmax(worst, std::fabs(o.lower - ref));
             peak = std::fmax(peak, ref);
@@ -621,7 +627,7 @@ void test_zitterbewegung() {
         double worst_par = 0.0, worst_perp = 0.0, peak_par = 0.0, peak_perp = 0.0;
         for (int n = 1; n <= per_period * periods; ++n) {
             split_step(m.g, m.p, m.fft, nullptr, m.V, m.psi, dt);
-            const Obs o = observe(m.g, m.p, st, m.V, m.psi, m.work);
+            const Obs o = observe(m.g, m.p, m.V, m.psi);
             const double t = dt * n;
             const double par = k_average(m.g, m.p, m.fft, psi0, m.work, [&](const double* q, double E) {
                 const double sn = std::sin(E * t / p.hbar);
@@ -705,7 +711,7 @@ void test_potential() {
             // convergence of the splitting itself
             const long n0 = 1000;
             packet_init(s.g, s.p, s.fft, pk, s.psi);
-            const Obs o0 = observe(s.g, s.p, st, s.V, s.psi, s.work);
+            const double e0 = energy(s);
             run_split(s, T / n0, n0);
             field4_copy(s.g.N, s.psi, a);
             packet_init(s.g, s.p, s.fft, pk, s.psi);
@@ -715,10 +721,10 @@ void test_potential() {
             packet_init(s.g, s.p, s.fft, pk, s.psi);
             run_split(s, T / (4 * n0), 4 * n0);
             const double d2 = l2_diff(s.g, b, s.psi);
-            const Obs o1 = observe(s.g, s.p, st, s.V, s.psi, s.work);
+            const Obs o1 = observe(s.g, s.p, s.V, s.psi);
             between("split: error falls by 2^2 when dt halves", d1 / d2, 3.7, 4.3);
             below("split: norm - 1 after 4000 steps", o1.norm - 1.0, 1e-11);
-            below("split: energy drift (relative to kinetic energy)", (o1.energy - o0.energy) / o0.energy, 1e-5);
+            below("split: energy drift (relative)", energy(s) / e0 - 1.0, 1e-5);
             below("split: P_minus after the collision",
                   negative_energy_weight(s.g, s.p, s.fft, s.psi, s.work), 1e-6);
         }
@@ -735,7 +741,7 @@ void test_potential() {
         diff[fine] = l2_diff(s.g, s.psi, a);
 
         if (fine) {
-            const Obs o = observe(s.g, s.p, st, s.V, s.psi, s.work);
+            const Obs o = observe(s.g, s.p, s.V, s.psi);
             below("rk4, x = 0.1: norm - 1", o.norm - 1.0, 1e-9);
         }
         field4_free(a);
@@ -808,9 +814,8 @@ void test_spin_symmetry_1d() {
         const Local b = local_densities(dn.psi.c[0][i], dn.psi.c[1][i], dn.psi.c[2][i], dn.psi.c[3][i]);
         worst = std::fmax(worst, std::fabs(a.rho - b.rho));
     }
-    const Stencil st = stencil_make(6);
-    const Obs ou = observe(up.g, p, st, up.V, up.psi, up.work);
-    const Obs od = observe(dn.g, p, st, dn.V, dn.psi, dn.work);
+    const Obs ou = observe(up.g, p, up.V, up.psi);
+    const Obs od = observe(dn.g, p, dn.V, dn.psi);
     below("rho_up(z) - rho_down(z) after scattering by a well", worst, 1e-13);
     below("<Sigma_z> - 1 for spin up", ou.spin[2] - 1.0, 1e-12);
     below("<Sigma_z> + 1 for spin down", od.spin[2] + 1.0, 1e-12);
@@ -889,7 +894,7 @@ double soc_run(double c, double spin, double phase, Field4* keep) {
     packet_init(s.g, s.p, s.fft, pk, s.psi);
     const long steps = static_cast<long>(std::ceil(kSocT / (phase * p.hbar / (2.0 * rest_energy(p)))));
     run_split(s, kSocT / static_cast<double>(steps), steps);
-    const Obs o = observe(s.g, s.p, stencil_make(6), s.V, s.psi, s.work);
+    const Obs o = observe(s.g, s.p, s.V, s.psi);
     if (keep != nullptr) {
         *keep = field4_alloc(s.g.N);
         field4_copy(s.g.N, s.psi, *keep);
@@ -907,7 +912,7 @@ void test_spin_orbit_2d() {
         Sim s = sim_make(64, 64, 1, 32.0, 32.0, 1, p);
         const Packet pk = {{kSocX0, 0, 0}, {kSocS0, kSocS0, 1}, {kSocK0, 0, 0}, {0, 0, 1}, true};
         packet_init(s.g, s.p, s.fft, pk, s.psi);
-        const Obs o = observe(s.g, s.p, stencil_make(6), s.V, s.psi, s.work);
+        const Obs o = observe(s.g, s.p, s.V, s.psi);
         const double ref = k_average(s.g, s.p, s.fft, s.psi, s.work, [&](const double* q, double E) {
             return -p.hbar * p.c * q[0] / (2.0 * E * (E + rest_energy(p)));
         });
@@ -1058,17 +1063,20 @@ void vectors_free(Vectors& v) {
     for (int k = 0; k < 6; ++k) std::free(v.a[k]);
     field4_free(v.scratch);
 }
-void orbital(Sim& s, Vectors& v, double L[3]) { cross_momentum(s.g, s.p, s.fft, s.psi, v.pos, s.work, v.scratch, L); }
+void orbital(Sim& s, Vectors& v, double L[3]) {
+    to_momentum(s.g, s.fft, s.psi, s.work);
+    cross_momentum(s.g, s.p, s.fft, s.psi, s.work, v.pos, v.scratch, L);
+}
 // spin precession rate of first-order theory, <grad V x p> / 2 m^2 c^2
 void pauli_rate(Sim& s, Vectors& v, double om[3]) {
-    cross_momentum(s.g, s.p, s.fft, s.psi, v.grad, s.work, v.scratch, om);
+    to_momentum(s.g, s.fft, s.psi, s.work);
+    cross_momentum(s.g, s.p, s.fft, s.psi, s.work, v.grad, v.scratch, om);
     for (int d = 0; d < 3; ++d) om[d] /= 2.0 * s.p.m * s.p.m * s.p.c * s.p.c;
 }
 
 void test_angular_momentum() {
     section("12. Orbital angular momentum, J = L + Sigma/2, and the Pauli spin-orbit field");
     const double zero[3] = {0, 0, 0};
-    const Stencil st = stencil_make(6);
     {
         // ring-current packets carry L_z = M; a displaced moving Gaussian carries r0 x k0
         Sim s = sim_make(64, 64, 1, 16.0, 16.0, 1, Params{1.0, 1.0, 10.0});
@@ -1099,9 +1107,9 @@ void test_angular_momentum() {
         below("displaced moving Gaussian: L - r0 x hbar k0", worst, 1e-10);
 
         // free flight of a naive packet: the spin oscillates (Zitterbewegung), J does not move
-        const Obs o0 = observe(s.g, s.p, st, s.V, s.psi, s.work);
+        const Obs o0 = observe(s.g, s.p, s.V, s.psi);
         free_propagate(s.g, s.p, s.fft, nullptr, 0.15, s.psi);
-        const Obs o1 = observe(s.g, s.p, st, s.V, s.psi, s.work);
+        const Obs o1 = observe(s.g, s.p, s.V, s.psi);
         orbital(s, v, L1);
         double dj = 0.0, ds = 0.0;
         for (int d = 0; d < 3; ++d) {
@@ -1124,10 +1132,10 @@ void test_angular_momentum() {
         packet_init(s.g, s.p, s.fft, pk, s.psi);
         double L0[3], L1[3];
         orbital(s, v, L0);
-        const Obs o0 = observe(s.g, s.p, st, s.V, s.psi, s.work);
+        const Obs o0 = observe(s.g, s.p, s.V, s.psi);
         run_split(s, 0.002, 1000);  // t = 2: the packet is on top of the well
         orbital(s, v, L1);
-        const Obs o1 = observe(s.g, s.p, st, s.V, s.psi, s.work);
+        const Obs o1 = observe(s.g, s.p, s.V, s.psi);
         std::printf("       round well, c = 10: L_z %.6f -> %.6f, Sigma_z/2 %.6f -> %.6f\n",
                     L0[2], L1[2], 0.5 * o0.spin[2], 0.5 * o1.spin[2]);
         between("round well: orbital momentum changes, |dL_z|", std::fabs(L1[2] - L0[2]), 1e-3, 1.0);
@@ -1157,22 +1165,118 @@ void test_angular_momentum() {
         packet_init(s.g, s.p, s.fft, pk, s.psi);
         const long steps = 6000, every = 50;
         const double dt = 3.0 / static_cast<double>(steps);
-        double integral = 0.0, prev = 0.0;
-        pauli_rate(s, v, om);
-        prev = om[2];
-        for (long n = 1; n <= steps; ++n) {
-            split_step(s.g, s.p, s.fft, nullptr, s.V, s.psi, dt);
+        TurnMeter meter{};
+        for (long n = 0; n <= steps; ++n) {
             if (n % every == 0) {
                 pauli_rate(s, v, om);
-                integral += 0.5 * (prev + om[2]) * dt * static_cast<double>(every);
-                prev = om[2];
+                turn_add(meter, dt * static_cast<double>(n), observe_k(s.g, s.p, s.fft, s.psi, s.work).mean_spin, om);
             }
+            if (n < steps) split_step(s.g, s.p, s.fft, nullptr, s.V, s.psi, dt);
         }
-        const KObs k = observe_k(s.g, s.p, s.fft, s.psi, s.work);
-        const double phi = std::atan2(k.mean_spin[1], k.mean_spin[0]);
-        std::printf("       spin turned by %.6e rad, Pauli theory %.6e rad\n", phi, integral);
-        between("ring current in a shallow well, c = 20: spin turn / Pauli", phi / integral, 0.97, 1.03);
+        std::printf("       spin turned by %.6e rad, first-order theory %.6e rad\n", meter.turn[2], meter.first[2]);
+        between("ring current in a shallow well, c = 20: turn / first order", meter.turn[2] / meter.first[2], 0.97, 1.03);
         vectors_free(v);
+        sim_free(s);
+    }
+    {
+        // the turn meter on a known motion: a tilted spin precessing about z at the rate
+        // 0.3 + 0.2 t for 20 time units (9.2 turns in all), then the same about x
+        TurnMeter mz{}, mx{};
+        for (int n = 0; n <= 400; ++n) {
+            const double t = 0.05 * n, angle = 0.3 * t + 0.1 * t * t;
+            const double sz[3] = {0.8 * std::cos(angle), 0.8 * std::sin(angle), 0.6};
+            const double rz[3] = {0.0, 0.0, 0.3 + 0.2 * t};
+            const double sx[3] = {0.6, 0.8 * std::cos(angle), 0.8 * std::sin(angle)};
+            const double rx[3] = {0.3 + 0.2 * t, 0.0, 0.0};
+            turn_add(mz, t, sz, rz);
+            turn_add(mx, t, sx, rx);
+        }
+        below("turn meter: angle about z followed through 9 turns", mz.turn[2] - 46.0, 1e-11);
+        below("turn meter: integral of the rate about z", mz.first[2] - 46.0, 1e-11);
+        below("turn meter: the same about x", std::fabs(mx.turn[0] - 46.0) + std::fabs(mx.first[0] - 46.0), 1e-11);
+    }
+}
+
+
+// ===================================================== energy, stationary states
+
+cplx overlap(const Grid& g, const Field4& a, const Field4& b) {
+    cplx s{0.0, 0.0};
+    for (int c = 0; c < 4; ++c)
+        for (long i = 0; i < g.N; ++i) s = s + conj(a.c[c][i]) * b.c[c][i];
+    return g.dV * s;
+}
+
+void test_energy_and_filter() {
+    section("13. Energy and stationary states");
+    {
+        // kinetic energy of a free packet and potential energy of a Gaussian in a Gaussian well
+        const Params p = {1.0, 1.0, 10.0};
+        Sim s = sim_make(64, 64, 1, 24.0, 24.0, 1, p);
+        const double V0 = -2.0, w = 1.5, sx = 1.2, sy = 0.9, x0 = 0.5, y0 = -0.3;
+        potential_add(s.g, term("gauss", {{"V0", V0}, {"w", w}}), s.V);
+        const Packet pk = {{x0, y0, 0}, {sx, sy, 1}, {1.5, -0.5, 0}, {0, 0, 1}, true};
+        packet_init(s.g, s.p, s.fft, pk, s.psi);
+        const double mc2 = rest_energy(p);
+        const double kin = k_average(s.g, s.p, s.fft, s.psi, s.work, [&](const double*, double E) { return E - mc2; });
+        below("kinetic energy - < E - mc^2 >", observe_k(s.g, s.p, s.fft, s.psi, s.work).kinetic - kin, 1e-12);
+        {
+            Packet naive = pk;
+            naive.positive = false;
+            packet_init(s.g, s.p, s.fft, naive, s.psi);
+            const double ax = w * w + sx * sx, ay = w * w + sy * sy;
+            const double ref = V0 * w * w / std::sqrt(ax * ay) * std::exp(-x0 * x0 / (2.0 * ax) - y0 * y0 / (2.0 * ay));
+            below("potential energy of a Gaussian packet in a Gaussian well - closed form",
+                  observe(s.g, s.p, s.V, s.psi).potential - ref, 1e-10);
+        }
+        sim_free(s);
+    }
+    {
+        // Energy filter: a ring-current packet in a round well is not stationary; its
+        // filtered part must be. For a stationary state |<Psi(0)|Psi(t)>| = 1 at all times.
+        const Params p = {1.0, 1.0, 5.0};
+        Sim s = sim_make(64, 64, 1, 16.0, 16.0, 1, p);
+        Field4 acc = field4_alloc(s.g.N), start = field4_alloc(s.g.N);
+        potential_add(s.g, term("gauss", {{"V0", -9.0}, {"w", 1.0}}), s.V);
+        const double sg = 1.0 / std::sqrt(6.0);
+        Packet pk = {{0, 0, 0}, {sg, sg, 1}, {0, 0, 0}, {0, 0, 1}, true};
+        pk.vortex = 1;
+        packet_init(s.g, s.p, s.fft, pk, s.psi);
+        const double dt = 0.4 * p.hbar / (2.0 * rest_energy(p) + 9.0);
+
+        field4_copy(s.g.N, s.psi, start);
+        const double w0 = observe(s.g, s.p, s.V, s.psi).width[0];
+        run_split(s, dt, 450);
+        const double raw_defect = 1.0 - std::sqrt(norm2(overlap(s.g, start, s.psi)));
+        const double raw_width = observe(s.g, s.p, s.V, s.psi).width[0] / w0 - 1.0;
+
+        field4_copy(s.g.N, start, s.psi);
+        double e_pass[2] = {};
+        for (int pass = 0; pass < 2; ++pass) {
+            const Filter flt = {energy(s), 1.5};
+            const long n = static_cast<long>(std::ceil(filter_duration(flt.tau) / dt));
+            filter_begin(s.g, acc);
+            for (long k = 0; k <= n; ++k) {
+                filter_add(s.g, s.p, flt, dt * static_cast<double>(k), (k == 0 || k == n) ? 0.5 * dt : dt, s.psi, acc);
+                if (k < n) split_step(s.g, s.p, s.fft, nullptr, s.V, s.psi, dt);
+            }
+            filter_end(s.g, acc, s.psi);
+            e_pass[pass] = energy(s);
+        }
+        field4_copy(s.g.N, s.psi, start);
+        const double w1 = observe(s.g, s.p, s.V, s.psi).width[0];
+        run_split(s, dt, 450);
+        const double defect = 1.0 - std::sqrt(norm2(overlap(s.g, start, s.psi)));
+        const double width = observe(s.g, s.p, s.V, s.psi).width[0] / w1 - 1.0;
+        std::printf("       energy after pass 1: %.8f, after pass 2: %.8f\n", e_pass[0], e_pass[1]);
+        std::printf("       1 - |<Psi(0)|Psi(t)>|: packet %.3e, filtered %.3e\n", raw_defect, defect);
+        between("the packet itself is not stationary: 1 - |overlap|", raw_defect, 1e-3, 1.0);
+        below("filtered state: 1 - |<Psi(0)|Psi(t)>| after the same time", defect, 1e-7);
+        below("filtered state: relative change of its width", width, 1e-6);
+        between("        against the packet's", std::fabs(raw_width), 1e-3, 10.0);
+        below("energy settled between the two passes", e_pass[1] - e_pass[0], 1e-3);
+        field4_free(acc);
+        field4_free(start);
         sim_free(s);
     }
 }
@@ -1192,6 +1296,7 @@ int main() {
     test_spin_orbit_2d();
     test_helix_geometry();
     test_angular_momentum();
+    test_energy_and_filter();
     std::printf("\n%s: %d of %d checks passed\n", g_failed == 0 ? "PASS" : "FAIL", g_checks - g_failed, g_checks);
     return g_failed == 0 ? 0 : 1;
 }

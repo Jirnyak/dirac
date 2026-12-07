@@ -37,7 +37,7 @@ squeeze() {
         pot="--pot tube V0=$V0 w=$w x0=$R"
     fi
     "$SIM" --n 64 64 128 --L 16 16 32 --c "$c" $pot \
-        --r0 "$R" 0 0 --cigar 0 "$ty" "$tz" --sigma 1.5 "$sig" 0 --k0 0 "$ty" "$tz" --spin 1 0 0 \
+        --r0 "$R" 0 0 --cigar 0 "$ty" "$tz" 1.5 "$sig" --k0 0 "$ty" "$tz" --spin 1 0 0 \
         --dt "$dt" --steps "$steps" --every "$every" --series "$OUT/$name.csv" 2> "$OUT/$name.log" &
 }
 
@@ -51,14 +51,13 @@ squeeze  w075_c07    7.0711   helix  0.75
 squeeze  w075_c14    14.1421  helix  0.75
 wait
 
-# columns of the series: t=2 x=5 y=6 z=7, <Sigma> sx=14 sy=15, p_minus=18,
-# mean spin mx=19 my=20, Pauli rate about z oz=27
-# phi: angle by which the mean spin has turned about z; Pauli: time integral of the Pauli rate
-printf '%-12s %8s %11s %11s %11s %8s %12s %8s\n' run c 'phi(T)' 'phi*c^2' 'Pauli*c^2' ratio 'Sigma:phi*c^2' 'z(T)'
+# turn_z: angle by which the mean spin has turned about the helix axis
+# first_z: time integral of the first-order (Pauli) rate for the same wave function
+printf '%-12s %8s %12s %14s %8s %8s\n' run c 'turn*c^2' '1st order*c^2' ratio 'z(T)'
 for f in w150_c10:10 w100_c10:10 w075_c10:10 w050_c10:10 tube075_c10:10 w075_c07:7.0711 w075_c14:14.1421; do
     name=${f%%:*}; c=${f##*:}
-    awk -F, -v name="$name" -v c="$c" 'NR == 2 { t0 = $2; o0 = $27 }
-        NR > 2 { pauli += 0.5 * (o0 + $27) * ($2 - t0); t0 = $2; o0 = $27 }
-        END { phi = atan2($20, $19); naive = atan2($15, $14)
-              printf "%-12s %8.4f %+11.3e %+11.4f %+11.4f %8.3f %+12.4f %8.4f\n", name, c, phi, phi * c * c, pauli * c * c, (pauli != 0 ? phi / pauli : 0), naive * c * c, $7 }' "$OUT/$name.csv"
+    awk -F, -v name="$name" -v c="$c" 'NR == 1 { for (i = 1; i <= NF; i++) col[$i] = i; next }
+        END { turn = $col["turn_z"]; first = $col["first_z"]
+              printf "%-12s %8.4f %+12.5f %+14.5f %8.4f %8.4f\n", name, c, turn * c * c, first * c * c,
+                     (first != 0 ? turn / first : 0), $col["z"] }' "$OUT/$name.csv"
 done

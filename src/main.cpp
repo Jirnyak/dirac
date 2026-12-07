@@ -2,6 +2,7 @@
 
 #include "core.hpp"
 #include "fft.hpp"
+#include "filter.hpp"
 #include "init.hpp"
 #include "observe.hpp"
 #include "potential.hpp"
@@ -24,7 +25,12 @@ struct Config {
     int npot = 0;
     bool use_rk4 = false;
     int fd_order = 6;
-    double dt = 0.0;  // 0: choose automatically
+    double dt = 0.0;  // 0: from the rule below with `phase`
+    double phase = 0.2;
+    double filter_tau = 0.0;  // 0: no stationary-state preparation
+    int filter_passes = 2;
+    bool has_filter_at = false;  // centre of the first pass given explicitly
+    double filter_at = 0.0;
     double origin[3] = {0.0, 0.0, 0.0};  // reference point of the orbital angular momentum
     long steps = 1000;
     long every = 100;
@@ -52,12 +58,18 @@ void print_help() {
         "           --packet KIND       positive | naive                       [positive]\n"
         "           --vortex M          ring current: orbital momentum M hbar about the z axis\n"
         "                               through the centre (M = 1, -1: p-like state)   [0]\n"
-        "           --cigar AX AY AZ    elongate the packet along this direction; then\n"
-        "                               --sigma means: width along, width across, unused\n"
+        "           --cigar AX AY AZ LENGTH WIDTH   instead of --sigma: a packet elongated along\n"
+        "                               (AX AY AZ), rms LENGTH along it and WIDTH across\n"
         "time       --stepper KIND      split | rk4                            [split]\n"
-        "           --fd ORDER          finite-difference order 2|4|6 (rk4, energy) [6]\n"
-        "           --dt DT             time step                              [automatic]\n"
+        "           --fd ORDER          finite-difference order 2|4|6 (rk4 only)     [6]\n"
+        "           --dt DT             time step; if absent it follows from --phase\n"
+        "           --phase X           radians per step of the fastest phase the integrator\n"
+        "                               treats approximately, (2mc^2 + max|V|) dt / hbar  [0.2]\n"
         "           --steps N  --every K   number of steps, output stride      [1000 100]\n"
+        "prepare    --filter TAU PASSES first turn the packet into a stationary state: keep\n"
+        "                               its part within hbar/TAU of its own mean energy,\n"
+        "                               PASSES times (each pass propagates for 8 TAU)\n"
+        "           --filter-at E       centre the first pass at energy E instead\n"
         "detector   --probe AXIS LO HI  slab LO <= coordinate along AXIS < HI\n"
         "           --origin X Y Z      point about which the orbital momentum is taken [0 0 0]\n"
         "output     --series FILE       time series as CSV                     [stdout]\n"
@@ -162,6 +174,8 @@ bool parse(int argc, char** argv, Config& c) {
             c.pk.vortex = static_cast<int>(num(argc, argv, i));
         } else if (is("--cigar")) {
             vec3(argc, argv, i, c.pk.axis);
+            c.pk.along = num(argc, argv, i);
+            c.pk.across = num(argc, argv, i);
         } else if (is("--packet")) {
             const char* v = word(argc, argv, i);
             if (std::strcmp(v, "positive") == 0) c.pk.positive = true;
@@ -176,6 +190,14 @@ bool parse(int argc, char** argv, Config& c) {
             else fail("--stepper: split | rk4");
         } else if (is("--fd")) {
             c.fd_order = static_cast<int>(num(argc, argv, i));
+        } else if (is("--phase")) {
+            c.phase = num(argc, argv, i);
+        } else if (is("--filter-at")) {
+            c.has_filter_at = true;
+            c.filter_at = num(argc, argv, i);
+        } else if (is("--filter")) {
+            c.filter_tau = num(argc, argv, i);
+            c.filter_passes = static_cast<int>(num(argc, argv, i));
         } else if (is("--dt")) {
             c.dt = num(argc, argv, i);
         } else if (is("--steps")) {
@@ -199,6 +221,15 @@ bool parse(int argc, char** argv, Config& c) {
             std::fprintf(stderr, "dirac: unknown option %s (try --help)\n", a);
             std::exit(2);
         }
+    }
+    if (!(c.par.c > 0.0 && c.par.m > 0.0 && c.par.hbar > 0.0)) {
+        fail("--c, --m and --hbar must be positive");
+    }
+    if (!(c.phase > 0.0) || c.dt < 0.0) {
+        fail("--phase must be positive and --dt must not be negative");
+    }
+    if (c.filter_tau < 0.0 || c.filter_passes < 1) {
+        fail("--filter: TAU must not be negative and PASSES must be at least 1");
     }
     if (c.steps < 0 || c.every < 1) {
         fail("--steps must be >= 0 and --every >= 1");
@@ -275,31 +306,14 @@ int main(int argc, char** argv) {
         max_abs_V = std::fmax(max_abs_V, std::fabs(V[i]));
     }
 
-    // Time step, when not given:
-    //   split, V = 0   the step is exact for any dt; take 1/200 of the
-    //                  spreading time 2 m sigma^2 / hbar of the packet.
-    //   split, V != 0  the splitting error grows as (2 m c^2 dt / hbar)^2 and
-    //                  the spin-dependent 1/c^2 effects need that phase
-    //                  resolved; take it equal to 0.2.
-    //   rk4            0.1 of hbar over the largest energy on the grid.
+    // Time step. One rule for both integrators: the fastest phase that the
+    // integrator treats approximately advances by `phase` radians per step,
+    //   split   dt = phase * hbar / (2 m c^2 + max|V|)   (the splitting error grows as phase^2;
+    //           with V = 0 the step is exact and any --dt may be given)
+    //   rk4     dt = phase * hbar / E_bound              (damping x^6 / 72 per step at x = phase)
     const double e_rk4 = rk4_energy_bound(g, par, st, max_abs_V);
-    const bool free_split = !cfg.use_rk4 && max_abs_V == 0.0;
-    double dt = cfg.dt;
-    if (!(dt > 0.0)) {
-        if (cfg.use_rk4) {
-            dt = 0.1 * par.hbar / e_rk4;
-        } else if (free_split) {
-            double s_min = 0.0;
-            for (int d = 0; d < 3; ++d) {
-                if (g.n[d] > 1 && (s_min == 0.0 || cfg.pk.sigma[d] < s_min)) {
-                    s_min = cfg.pk.sigma[d];
-                }
-            }
-            dt = 2.0 * par.m * s_min * s_min / par.hbar / 200.0;
-        } else {
-            dt = 0.2 * par.hbar / (2.0 * mc2 + max_abs_V);
-        }
-    }
+    const double e_fast = cfg.use_rk4 ? e_rk4 : 2.0 * mc2 + max_abs_V;
+    const double dt = (cfg.dt > 0.0) ? cfg.dt : cfg.phase * par.hbar / e_fast;
 
     std::FILE* out = stdout;
     if (cfg.series_path != nullptr) {
@@ -325,39 +339,84 @@ int main(int argc, char** argv) {
         if (x >= kRk4StabilityLimit) {
             fail("rk4: time step is beyond the stability limit");
         }
-    } else if (free_split) {
-        std::fprintf(stderr, "# split: V = 0, the step is exact for any dt\n");
+    } else if (max_abs_V == 0.0) {
+        std::fprintf(stderr, "# split: V = 0, the step is exact for any dt; give --dt to cover the time span you want\n");
     } else {
-        std::fprintf(stderr, "# split: 2 m c^2 dt / hbar = %.3g (splitting error ~ its square; 0.4 gives ~0.1%% on 1/c^2 effects)\n",
-                     2.0 * mc2 * dt / par.hbar);
+        std::fprintf(stderr, "# split: (2 m c^2 + max|V|) dt / hbar = %.3g; the splitting error grows as its square\n",
+                     e_fast * dt / par.hbar);
     }
 
-    // sx,sy,sz: <Sigma>; mx,my,mz: mean spin (use this one to follow spin rotation);
-    // lx,ly,lz: orbital angular momentum about --origin;
-    // ox,oy,oz: spin precession rate that first-order (Pauli) theory predicts, <grad V x p> / 2 m^2 c^2;
-    // soc_factor: relativistic reduction of the spin-orbit coefficient for the momenta present
-    std::fprintf(out, "step,t,norm,energy,x,y,z,wx,wy,wz,vx,vy,vz,sx,sy,sz,lower,p_minus,mx,my,mz,lx,ly,lz,ox,oy,oz,soc_factor");
+    auto advance = [&]() {
+        if (cfg.use_rk4) {
+            rk4_step(g, par, st, V, psi, dt, rk);
+        } else {
+            split_step(g, par, fft, nullptr, V, psi, dt);
+        }
+    };
+
+    // Optional preparation: replace the packet by its stationary part (filter.hpp).
+    // Each pass centres the filter on the mean energy of the current state
+    // (the first one on --filter-at if that is given).
+    for (int pass = 1; pass <= cfg.filter_passes && cfg.filter_tau > 0.0; ++pass) {
+        const double own = observe_k(g, par, fft, psi, work).kinetic + observe(g, par, V, psi).potential;
+        const Filter flt = {(pass == 1 && cfg.has_filter_at) ? cfg.filter_at : own, cfg.filter_tau};
+        const long n = static_cast<long>(std::ceil(filter_duration(flt.tau) / dt));
+        filter_begin(g, work2);
+        for (long s = 0; s <= n; ++s) {
+            filter_add(g, par, flt, dt * static_cast<double>(s), (s == 0 || s == n) ? 0.5 * dt : dt, psi, work2);
+            if (s < n) {
+                advance();
+            }
+        }
+        filter_end(g, work2, psi);
+        std::fprintf(stderr, "# filter pass %d: centred at E = %.10g, window hbar/tau = %.4g, new E = %.10g\n",
+                     pass, flt.E, par.hbar / flt.tau,
+                     observe_k(g, par, fft, psi, work).kinetic + observe(g, par, V, psi).potential);
+    }
+
+    // Columns of the time series.
+    //   energy = kinetic + potential (zero at m c^2)      x..wz: mean position and rms widths
+    //   vx..vz: <c alpha>                                  sx..sz: <Sigma>
+    //   mx..mz: mean spin (use this one to follow a spin rotation)
+    //   lx..lz: orbital angular momentum about --origin
+    //   rate_*:  spin precession rate of first-order (Pauli) theory, <grad V x p> / 2 m^2 c^2
+    //   turn_*:  angle by which the mean spin has turned about each axis since the start
+    //   first_*: time integral of rate_*; turn / first compares the full equation with first order
+    //   soc_factor: relativistic reduction of the spin-orbit coefficient for the momenta present
+    //   lower: weight of the lower components         p_minus: weight of negative-energy solutions
+    // turn_* and first_* are accumulated from one output row to the next.
+    std::fprintf(out, "step,t,norm,energy,kinetic,potential,x,y,z,wx,wy,wz,vx,vy,vz,sx,sy,sz,mx,my,mz,lx,ly,lz,"
+                      "rate_x,rate_y,rate_z,turn_x,turn_y,turn_z,first_x,first_y,first_z,soc_factor,lower,p_minus");
     if (cfg.has_probe) {
         std::fprintf(out, ",probe_norm,probe_sx,probe_sy,probe_sz,flux_lo,flux_hi");
     }
     std::fprintf(out, "\n");
 
+    TurnMeter meter{};
     for (long s = 0; s <= cfg.steps; ++s) {
         if (s % cfg.every == 0 || s == cfg.steps) {
-            const Obs o = observe(g, par, st, V, psi, work);
-            const KObs k = observe_k(g, par, fft, psi, work);
-            double L[3], om[3];
-            cross_momentum(g, par, fft, psi, pos_w, work, work2, L);
-            cross_momentum(g, par, fft, psi, grad_w, work, work2, om);
+            const double t = dt * static_cast<double>(s);
+            const Obs o = observe(g, par, V, psi);
+            to_momentum(g, fft, psi, work);
+            const KObs k = observe_k(g, par, work);
+            double L[3], rate[3];
+            cross_momentum(g, par, fft, psi, work, pos_w, work2, L);
+            cross_momentum(g, par, fft, psi, work, grad_w, work2, rate);
             for (int d = 0; d < 3; ++d) {
-                om[d] /= 2.0 * par.m * par.m * par.c * par.c;
+                rate[d] /= 2.0 * par.m * par.m * par.c * par.c;
             }
-            std::fprintf(out, "%ld,%.10g,%.15g,%.12g,%.10g,%.10g,%.10g,%.10g,%.10g,%.10g,"
-                              "%.10g,%.10g,%.10g,%.10g,%.10g,%.10g,%.6e,%.6e,%.12g,%.12g,%.12g,%.12g,%.12g,%.12g,%.12g,%.12g,%.12g,%.12g",
-                         s, dt * static_cast<double>(s), o.norm, o.energy,
-                         o.pos[0], o.pos[1], o.pos[2], o.width[0], o.width[1], o.width[2],
-                         o.vel[0], o.vel[1], o.vel[2], o.spin[0], o.spin[1], o.spin[2], o.lower, k.p_minus,
-                         k.mean_spin[0], k.mean_spin[1], k.mean_spin[2], L[0], L[1], L[2], om[0], om[1], om[2], k.soc_factor);
+            turn_add(meter, t, k.mean_spin, rate);
+            const double row[] = {
+                t, o.norm, k.kinetic + o.potential, k.kinetic, o.potential,
+                o.pos[0], o.pos[1], o.pos[2], o.width[0], o.width[1], o.width[2],
+                o.vel[0], o.vel[1], o.vel[2], o.spin[0], o.spin[1], o.spin[2],
+                k.mean_spin[0], k.mean_spin[1], k.mean_spin[2], L[0], L[1], L[2],
+                rate[0], rate[1], rate[2], meter.turn[0], meter.turn[1], meter.turn[2],
+                meter.first[0], meter.first[1], meter.first[2], k.soc_factor, o.lower, k.p_minus};
+            std::fprintf(out, "%ld", s);
+            for (double value : row) {
+                std::fprintf(out, ",%.13g", value);
+            }
             if (cfg.has_probe) {
                 const ProbeObs q = observe_probe(g, par, cfg.probe, psi);
                 std::fprintf(out, ",%.10g,%.10g,%.10g,%.10g,%.10g,%.10g",
@@ -366,11 +425,7 @@ int main(int argc, char** argv) {
             std::fprintf(out, "\n");
         }
         if (s < cfg.steps) {
-            if (cfg.use_rk4) {
-                rk4_step(g, par, st, V, psi, dt, rk);
-            } else {
-                split_step(g, par, fft, nullptr, V, psi, dt);
-            }
+            advance();
         }
     }
 
