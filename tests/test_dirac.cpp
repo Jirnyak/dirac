@@ -1,0 +1,996 @@
+// Checks of the simulator against references that do not share its code:
+// explicit 4x4 matrices, closed-form sums over the momentum distribution,
+// a Taylor-series matrix exponential, and two integrators against each other.
+// Every line prints the measured number next to its limit.
+
+#include "core.hpp"
+#include "fft.hpp"
+#include "init.hpp"
+#include "observe.hpp"
+#include "potential.hpp"
+#include "rhs.hpp"
+#include "rk4.hpp"
+#include "split.hpp"
+
+#include <complex>
+#include <initializer_list>
+
+using namespace dirac;
+typedef std::complex<double> zc;
+
+namespace {
+
+int g_checks = 0;
+int g_failed = 0;
+
+void report(bool ok, const char* name, double value, const char* rel, double limit) {
+    ++g_checks;
+    if (!ok) ++g_failed;
+    std::printf("  %s %-66s %+.6e %s %.3e\n", ok ? "ok  " : "FAIL", name, value, rel, limit);
+}
+void below(const char* name, double value, double limit) {
+    report(std::isfinite(value) && std::fabs(value) < limit, name, value, "|.| <", limit);
+}
+void between(const char* name, double value, double lo, double hi) {
+    report(std::isfinite(value) && value > lo && value < hi, name, value, "in", lo);
+    std::printf("       %-66s %14s .. %.3e\n", "", "", hi);
+}
+void section(const char* title) { std::printf("\n%s\n", title); }
+
+zc Z(cplx a) { return zc(a.re, a.im); }
+
+double rnd() {  // deterministic numbers in (-1, 1)
+    static unsigned long long s = 0x9E3779B97F4A7C15ULL;
+    s = s * 6364136223846793005ULL + 1442695040888963407ULL;
+    return static_cast<double>(s >> 11) / 4503599627370496.0 - 1.0;
+}
+
+void fill_random(const Grid& g, Field4& f) {
+    for (int a = 0; a < 4; ++a)
+        for (long i = 0; i < g.N; ++i) f.c[a][i] = cplx{rnd(), rnd()};
+}
+
+double l2_diff(const Grid& g, const Field4& a, const Field4& b) {
+    double s = 0.0;
+    for (int c = 0; c < 4; ++c)
+        for (long i = 0; i < g.N; ++i) s += norm2(a.c[c][i] - b.c[c][i]);
+    return std::sqrt(s * g.dV);
+}
+
+// ------------------------------------------------- reference 4x4 matrices
+
+struct Mat4 {
+    zc m[4][4];
+};
+Mat4 A[3], B, S[3], One;  // alpha_i, beta, Sigma_i, identity
+
+void build_matrices() {
+    const zc I(0.0, 1.0);
+    const zc pauli[3][2][2] = {{{0.0, 1.0}, {1.0, 0.0}}, {{0.0, -I}, {I, 0.0}}, {{1.0, 0.0}, {0.0, -1.0}}};
+    for (int d = 0; d < 3; ++d)
+        for (int r = 0; r < 2; ++r)
+            for (int c = 0; c < 2; ++c) {
+                A[d].m[r][c + 2] = pauli[d][r][c];
+                A[d].m[r + 2][c] = pauli[d][r][c];
+                S[d].m[r][c] = pauli[d][r][c];
+                S[d].m[r + 2][c + 2] = pauli[d][r][c];
+            }
+    for (int r = 0; r < 4; ++r) {
+        One.m[r][r] = 1.0;
+        B.m[r][r] = (r < 2) ? 1.0 : -1.0;
+    }
+}
+Mat4 mul(const Mat4& a, const Mat4& b) {
+    Mat4 r;
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j)
+            for (int k = 0; k < 4; ++k) r.m[i][j] += a.m[i][k] * b.m[k][j];
+    return r;
+}
+// largest entry of  a b + b a - 2 s 1
+double anticommutator_defect(const Mat4& a, const Mat4& b, double s) {
+    const Mat4 ab = mul(a, b), ba = mul(b, a);
+    double worst = 0.0;
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j)
+            worst = std::fmax(worst, std::abs(ab.m[i][j] + ba.m[i][j] - 2.0 * s * One.m[i][j]));
+    return worst;
+}
+void apply(const Mat4& M, const zc in[4], zc out[4]) {
+    for (int i = 0; i < 4; ++i) {
+        out[i] = 0.0;
+        for (int k = 0; k < 4; ++k) out[i] += M.m[i][k] * in[k];
+    }
+}
+zc expect(const Mat4& M, const zc psi[4]) {
+    zc t[4];
+    apply(M, psi, t);
+    zc s = 0.0;
+    for (int i = 0; i < 4; ++i) s += std::conj(psi[i]) * t[i];
+    return s;
+}
+
+// Textbook difference quotients, written independently of stencil_make().
+zc ref_derivative(const Grid& g, const cplx* f, const int j[3], int ax, int order) {
+    auto at = [&](int s) {
+        int k[3] = {j[0], j[1], j[2]};
+        k[ax] = ((k[ax] + s) % g.n[ax] + g.n[ax]) % g.n[ax];
+        return Z(f[k[0] + g.stride[1] * k[1] + g.stride[2] * k[2]]);
+    };
+    const double h = g.h[ax];
+    if (order == 2) return (at(1) - at(-1)) / (2.0 * h);
+    if (order == 4) return (-at(2) + 8.0 * at(1) - 8.0 * at(-1) + at(-2)) / (12.0 * h);
+    return (at(3) - 9.0 * at(2) + 45.0 * at(1) - 45.0 * at(-1) + 9.0 * at(-2) - at(-3)) / (60.0 * h);
+}
+
+// c hbar k at a Fourier index, written independently of kinetic_vector().
+void ref_q(const Grid& g, const Params& p, const int j[3], double q[3]) {
+    for (int d = 0; d < 3; ++d) {
+        int mode = (j[d] <= g.n[d] / 2) ? j[d] : j[d] - g.n[d];
+        if (g.n[d] > 1 && 2 * j[d] == g.n[d]) mode = 0;
+        q[d] = (g.n[d] > 1) ? p.c * p.hbar * 2.0 * kPi * mode / g.L[d] : 0.0;
+    }
+}
+
+// Average of fn(q, E) over the momentum distribution of psi.
+template <class F>
+double k_average(const Grid& g, const Params& p, const Fft& fft, const Field4& psi, Field4& work, F fn) {
+    field4_copy(g.N, psi, work);
+    fft_field4(g, fft, work, false);
+    const double mc2 = rest_energy(p);
+    double num = 0.0, den = 0.0;
+    for (int iz = 0; iz < g.n[2]; ++iz)
+        for (int iy = 0; iy < g.n[1]; ++iy)
+            for (int ix = 0; ix < g.n[0]; ++ix) {
+                const long i = ix + g.stride[1] * iy + g.stride[2] * iz;
+                const int j[3] = {ix, iy, iz};
+                double q[3];
+                ref_q(g, p, j, q);
+                const double E = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + mc2 * mc2);
+                const double w = norm2(work.c[0][i]) + norm2(work.c[1][i]) + norm2(work.c[2][i]) + norm2(work.c[3][i]);
+                num += w * fn(q, E);
+                den += w;
+            }
+    return num / den;
+}
+
+struct Sim {  // everything one run needs, allocated once
+    Grid g;
+    Params p;
+    Fft fft;
+    Field4 psi, work;
+    Rk4Work rk;
+    double* V;
+};
+Sim sim_make(int nx, int ny, int nz, double Lx, double Ly, double Lz, Params p) {
+    const int n[3] = {nx, ny, nz};
+    const double L[3] = {Lx, Ly, Lz};
+    Sim s{};
+    s.g = grid_make(n, L);
+    s.p = p;
+    s.fft = fft_alloc(s.g);
+    s.psi = field4_alloc(s.g.N);
+    s.work = field4_alloc(s.g.N);
+    s.rk = rk4_alloc(s.g.N);
+    s.V = static_cast<double*>(std::calloc(static_cast<std::size_t>(s.g.N), sizeof(double)));
+    return s;
+}
+void sim_free(Sim& s) {
+    std::free(s.V);
+    rk4_free(s.rk);
+    field4_free(s.work);
+    field4_free(s.psi);
+    fft_free(s.fft);
+}
+
+const Params kReal = {1.0, 1.0, kSpeedOfLightAu};
+
+// A potential term built by name, the way the command line builds it.
+struct KV {
+    const char* key;
+    double value;
+};
+PotTerm term(const char* shape, std::initializer_list<KV> kv) {
+    PotTerm t = pot_term(shape);
+    for (const KV& e : kv) {
+        if (!pot_set(t, e.key, e.value)) {
+            std::printf("test: shape %s has no parameter %s\n", shape, e.key);
+            std::exit(1);
+        }
+    }
+    return t;
+}
+
+// ================================================================ algebra
+
+void test_algebra() {
+    section("1. Algebra: the hand-written kernels against explicit 4x4 matrices");
+    build_matrices();
+
+    double worst = 0.0;
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) worst = std::fmax(worst, anticommutator_defect(A[i], A[j], i == j ? 1.0 : 0.0));
+        worst = std::fmax(worst, anticommutator_defect(A[i], B, 0.0));
+    }
+    worst = std::fmax(worst, anticommutator_defect(B, B, 1.0));
+    below("reference alpha, beta obey the Clifford relations", worst, 1e-15);
+
+    // local densities
+    worst = 0.0;
+    for (int trial = 0; trial < 200; ++trial) {
+        cplx s[4];
+        zc z[4];
+        for (int a = 0; a < 4; ++a) {
+            s[a] = cplx{rnd(), rnd()};
+            z[a] = Z(s[a]);
+        }
+        const Local q = local_densities(s[0], s[1], s[2], s[3]);
+        worst = std::fmax(worst, std::abs(q.rho - expect(One, z)));
+        for (int d = 0; d < 3; ++d) {
+            worst = std::fmax(worst, std::abs(q.j[d] - expect(A[d], z)));
+            worst = std::fmax(worst, std::abs(q.s[d] - expect(S[d], z)));
+        }
+    }
+    below("rho, current, spin density = Psi^+ M Psi", worst, 1e-13);
+
+    // right-hand side on a random 3D field with a random potential
+    Sim s = sim_make(8, 16, 8, 5.0, 9.0, 7.0, Params{0.7, 1.3, 3.0});
+    Field4 out = field4_alloc(s.g.N);
+    fill_random(s.g, s.psi);
+    for (long i = 0; i < s.g.N; ++i) s.V[i] = 2.0 * rnd();
+    const double mc2 = rest_energy(s.p);
+    for (int order = 2; order <= 6; order += 2) {
+        dirac_rhs(s.g, s.p, stencil_make(order), s.V, s.psi, out);
+        worst = 0.0;
+        for (int iz = 0; iz < s.g.n[2]; ++iz)
+            for (int iy = 0; iy < s.g.n[1]; ++iy)
+                for (int ix = 0; ix < s.g.n[0]; ++ix) {
+                    const long i = ix + s.g.stride[1] * iy + s.g.stride[2] * iz;
+                    const int j[3] = {ix, iy, iz};
+                    zc psi[4], ref[4], t[4];
+                    for (int a = 0; a < 4; ++a) psi[a] = Z(s.psi.c[a][i]);
+                    apply(B, psi, t);  // (V + (beta - 1) m c^2) psi
+                    for (int a = 0; a < 4; ++a)
+                        ref[a] = -zc(0.0, 1.0) / s.p.hbar * (s.V[i] * psi[a] + mc2 * (t[a] - psi[a]));
+                    for (int d = 0; d < 3; ++d) {
+                        zc grad[4];
+                        for (int a = 0; a < 4; ++a) grad[a] = ref_derivative(s.g, s.psi.c[a], j, d, order);
+                        apply(A[d], grad, t);
+                        for (int a = 0; a < 4; ++a) ref[a] -= s.p.c * t[a];
+                    }
+                    for (int a = 0; a < 4; ++a) worst = std::fmax(worst, std::abs(Z(out.c[a][i]) - ref[a]));
+                }
+        char name[96];
+        std::snprintf(name, sizeof name, "dirac_rhs = -c alpha.grad - (i/hbar)(V + (beta-1)mc^2), order %d", order);
+        below(name, worst, 1e-11);
+    }
+
+    // free propagator against a Taylor series of exp(-i (K - mc^2) t / hbar)
+    fill_random(s.g, s.psi);
+    field4_copy(s.g.N, s.psi, out);
+    const double t = 0.05;
+    free_k_step(s.g, s.p, nullptr, t, out);
+    worst = 0.0;
+    for (int iz = 0; iz < s.g.n[2]; ++iz)
+        for (int iy = 0; iy < s.g.n[1]; ++iy)
+            for (int ix = 0; ix < s.g.n[0]; ++ix) {
+                const long i = ix + s.g.stride[1] * iy + s.g.stride[2] * iz;
+                const int j[3] = {ix, iy, iz};
+                double q[3];
+                ref_q(s.g, s.p, j, q);
+                Mat4 K;
+                for (int r = 0; r < 4; ++r)
+                    for (int c = 0; c < 4; ++c)
+                        K.m[r][c] = q[0] * A[0].m[r][c] + q[1] * A[1].m[r][c] + q[2] * A[2].m[r][c]
+                                    + mc2 * (B.m[r][c] - One.m[r][c]);
+                zc term[4], sum[4], tmp[4];
+                for (int a = 0; a < 4; ++a) sum[a] = term[a] = Z(s.psi.c[a][i]);
+                for (int n = 1; n < 80; ++n) {
+                    apply(K, term, tmp);
+                    for (int a = 0; a < 4; ++a) {
+                        term[a] = tmp[a] * zc(0.0, -t / s.p.hbar) / static_cast<double>(n);
+                        sum[a] += term[a];
+                    }
+                }
+                for (int a = 0; a < 4; ++a) worst = std::fmax(worst, std::abs(Z(out.c[a][i]) - sum[a]));
+            }
+    below("free_k_step = exp(-i (c hbar alpha.k + (beta-1)mc^2) t/hbar)", worst, 1e-12);
+
+    field4_free(out);
+    sim_free(s);
+}
+
+// ============================================================ stencil, FFT
+
+void test_discretisation() {
+    section("2. Discretisation: stencil accuracy and Fourier conventions");
+    for (int order = 2; order <= 6; order += 2) {
+        const Stencil st = stencil_make(order);
+        const double e1 = std::fabs(stencil_symbol(st, 1.0, 0.2) - 1.0);
+        const double e2 = std::fabs(stencil_symbol(st, 1.0, 0.1) - 1.0);
+        char name[96];
+        std::snprintf(name, sizeof name, "order-%d stencil: error falls by 2^%d when h halves", order, order);
+        const double expect_ratio = std::pow(2.0, order);
+        between(name, e1 / e2, 0.93 * expect_ratio, 1.03 * expect_ratio);
+    }
+
+    // a single plane wave must land on its own Fourier index
+    Sim s = sim_make(8, 16, 8, 3.0, 4.0, 5.0, kReal);
+    const int mode[3] = {2, 5, 7};  // 7 is -1 on an 8-point axis
+    for (int iz = 0; iz < 8; ++iz)
+        for (int iy = 0; iy < 16; ++iy)
+            for (int ix = 0; ix < 8; ++ix) {
+                const double ph = 2.0 * kPi * (mode[0] * ix / 8.0 + mode[1] * iy / 16.0 + mode[2] * iz / 8.0);
+                s.psi.c[0][ix + 8 * iy + 128 * iz] = expi(ph);
+            }
+    fft_field(s.g, s.fft, s.psi.c[0], false);
+    const long hit = mode[0] + 8 * mode[1] + 128 * mode[2];
+    double leak = 0.0;
+    for (long i = 0; i < s.g.N; ++i)
+        if (i != hit) leak = std::fmax(leak, std::sqrt(norm2(s.psi.c[0][i])));
+    below("plane wave: amplitude at its index minus N", s.psi.c[0][hit].re - static_cast<double>(s.g.N), 1e-9);
+    below("plane wave: leakage to other indices", leak, 1e-9);
+
+    fill_random(s.g, s.psi);
+    field4_copy(s.g.N, s.psi, s.work);
+    double r2 = 0.0, k2 = 0.0;
+    for (long i = 0; i < s.g.N; ++i) r2 += norm2(s.work.c[1][i]);
+    fft_field(s.g, s.fft, s.work.c[1], false);
+    for (long i = 0; i < s.g.N; ++i) k2 += norm2(s.work.c[1][i]);
+    fft_field(s.g, s.fft, s.work.c[1], true);
+    double worst = 0.0;
+    for (long i = 0; i < s.g.N; ++i) worst = std::fmax(worst, std::sqrt(norm2(s.work.c[1][i] - s.psi.c[1][i])));
+    below("FFT forward + inverse returns the field", worst, 1e-13);
+    below("Parseval: sum |F|^2 / N - sum |f|^2 (relative)", k2 / static_cast<double>(s.g.N) / r2 - 1.0, 1e-13);
+    sim_free(s);
+}
+
+// ====================================================== RK4 on a free packet
+
+// RK4 with finite differences against the exact solution of the same
+// finite-difference equations (free_propagate with the stencil's symbol).
+// The error must be the one RK4 theory gives: only the negative-energy part
+// (amplitude sqrt(P_minus), frequency ~ 2mc^2/hbar) is fast, and each step
+// shifts its phase by x^5/120 with x = 2 m c^2 dt / hbar.
+struct Rk4Error {
+    double measured;
+    double predicted;
+};
+Rk4Error rk4_error(Sim& s, const Packet& pk, int order, double x, int steps) {
+    const Stencil st = stencil_make(order);
+    const double dt = x * s.p.hbar / (2.0 * rest_energy(s.p));
+    packet_init(s.g, s.p, s.fft, pk, s.psi);
+    const double pm = negative_energy_weight(s.g, s.p, s.fft, s.psi, s.work);
+    field4_copy(s.g.N, s.psi, s.work);
+    for (int n = 0; n < steps; ++n) rk4_step(s.g, s.p, st, s.V, s.psi, dt, s.rk);
+    free_propagate(s.g, s.p, s.fft, &st, dt * steps, s.work);
+    return {l2_diff(s.g, s.psi, s.work), std::sqrt(pm) * steps * std::pow(x, 5) / 120.0};
+}
+
+void test_rk4_free() {
+    section("3. RK4 + finite differences against the exact finite-difference solution");
+    {
+        Sim s = sim_make(1, 1, 256, 1, 1, 40.0, kReal);
+        const Packet pk = {{0, 0, 0}, {1, 1, 1.5}, {0, 0, 0}, {0, 0, 1}, false};
+        const Rk4Error e1 = rk4_error(s, pk, 6, 0.2, 200);
+        const Rk4Error e2 = rk4_error(s, pk, 6, 0.1, 400);
+        std::printf("       1D, c = 137.036: error %.3e, predicted %.3e\n", e2.measured, e2.predicted);
+        between("1D, naive packet, x = 0.1: error / predicted", e2.measured / e2.predicted, 0.9, 1.1);
+        between("1D: error falls by 2^4 when dt halves", e1.measured / e2.measured, 15.0, 17.0);
+        sim_free(s);
+    }
+    {
+        Sim s = sim_make(32, 32, 1, 16.0, 16.0, 1, Params{1.0, 1.0, 10.0});
+        const Packet pk = {{1, -2, 0}, {1.2, 1.2, 1}, {1.5, -1.0, 0}, {1, 0, 1}, false};
+        const Rk4Error e = rk4_error(s, pk, 4, 0.05, 200);
+        std::printf("       2D, c = 10: error %.3e, predicted %.3e\n", e.measured, e.predicted);
+        between("2D, oblique naive packet, tilted spin: error / predicted", e.measured / e.predicted, 0.8, 1.25);
+        sim_free(s);
+    }
+    {
+        Sim s = sim_make(16, 16, 16, 12.0, 12.0, 12.0, Params{1.0, 1.0, 10.0});
+        const Packet pk = {{0, 1, -1}, {1.2, 1.2, 1.2}, {1.0, 0.5, -0.7}, {1, 1, 0}, false};
+        const Rk4Error e = rk4_error(s, pk, 6, 0.05, 200);
+        std::printf("       3D, c = 10: error %.3e, predicted %.3e\n", e.measured, e.predicted);
+        between("3D, oblique naive packet, spin (1,1,0): error / predicted", e.measured / e.predicted, 0.8, 1.25);
+        sim_free(s);
+    }
+}
+
+// =================================================== free positive packets
+
+void test_free_packet() {
+    section("4. Free positive-energy packet at c = 137.036 (exact evolution)");
+    const Stencil st = stencil_make(6);
+    {
+        Sim s = sim_make(1, 1, 1024, 1, 1, 160.0, kReal);
+        const double sigma = 1.5, T = 8.0;
+        const Packet pk = {{0, 0, 0}, {1, 1, sigma}, {0, 0, 0}, {0, 0, 1}, true};
+        packet_init(s.g, s.p, s.fft, pk, s.psi);
+        const Obs o0 = observe(s.g, s.p, st, s.V, s.psi, s.work);
+        const double vg2 = k_average(s.g, s.p, s.fft, s.psi, s.work, [&](const double* q, double E) {
+            const double v = s.p.c * q[2] / E;
+            return v * v;
+        });
+        below("standing: negative-energy weight P_minus",
+              negative_energy_weight(s.g, s.p, s.fft, s.psi, s.work), 1e-14);
+        free_propagate(s.g, s.p, s.fft, nullptr, T, s.psi);
+        const Obs o1 = observe(s.g, s.p, st, s.V, s.psi, s.work);
+        below("standing: mean velocity stays zero", o1.vel[2], 1e-11);
+        below("standing: centre stays at z = 0", o1.pos[2], 1e-9);
+        below("standing: <Sigma_z> - 1", o1.spin[2] - 1.0, 1e-12);
+        // exact law for a packet at rest: width^2(T) = width^2(0) + T^2 <v_group^2>
+        below("standing: width^2(T) - width^2(0) - T^2 <v_g^2>  (relative)",
+              (o1.width[2] * o1.width[2] - o0.width[2] * o0.width[2]) / (T * T * vg2) - 1.0, 1e-9);
+        const double w_schr = sigma * std::sqrt(1.0 + std::pow(s.p.hbar * T / (2.0 * s.p.m * sigma * sigma), 2));
+        std::printf("       width(T): Dirac %.9f, Schrodinger formula %.9f\n", o1.width[2], w_schr);
+        between("standing: Dirac width / Schrodinger width - 1", o1.width[2] / w_schr - 1.0, -1e-4, 0.0);
+        sim_free(s);
+    }
+    for (int strong = 0; strong < 2; ++strong) {
+        // moving packet: weakly relativistic (c = 137, k0 = 2) and strongly (c = 10, p = 2 m c)
+        const Params p = strong ? Params{1.0, 1.0, 10.0} : kReal;
+        const double k0 = strong ? 20.0 : 2.0;
+        const double T = strong ? 4.0 : 10.0;
+        Sim s = sim_make(1, 1, 2048, 1, 1, 160.0, p);
+        const Packet pk = {{0, 0, -30.0}, {1, 1, 1.5}, {0, 0, k0}, {0, 0, 1}, true};
+        packet_init(s.g, s.p, s.fft, pk, s.psi);
+        const Obs o0 = observe(s.g, s.p, st, s.V, s.psi, s.work);
+        const double vg = k_average(s.g, s.p, s.fft, s.psi, s.work,
+                                    [&](const double* q, double E) { return s.p.c * q[2] / E; });
+        free_propagate(s.g, s.p, s.fft, nullptr, T, s.psi);
+        const Obs o1 = observe(s.g, s.p, st, s.V, s.psi, s.work);
+        std::printf("       c = %.3f: <v> = %.6f = %.4f c\n", p.c, o0.vel[2], o0.vel[2] / p.c);
+        below(strong ? "moving, p = 2mc: <c alpha_z> - <c^2 p / E>" : "moving, k0 = 2: <c alpha_z> - <c^2 p / E>",
+              o0.vel[2] - vg, 1e-10);
+        below("        displacement - <v> T", wrap(s.g, 2, o1.pos[2] - o0.pos[2]) - vg * T, 1e-8);
+        between("        <v> / c", o1.vel[2] / p.c, 0.0, 1.0);
+        sim_free(s);
+    }
+    {
+        // motion along x with spin along z: the Dirac spin is reduced to <m c^2 / E>
+        Sim s = sim_make(1024, 1, 1, 80.0, 1, 1, Params{1.0, 1.0, 10.0});
+        const Packet pk = {{0, 0, 0}, {1.5, 1, 1}, {20.0, 0, 0}, {0, 0, 1}, true};
+        packet_init(s.g, s.p, s.fft, pk, s.psi);
+        const double ref = k_average(s.g, s.p, s.fft, s.psi, s.work,
+                                     [&](const double*, double E) { return rest_energy(s.p) / E; });
+        const Obs o0 = observe(s.g, s.p, st, s.V, s.psi, s.work);
+        free_propagate(s.g, s.p, s.fft, nullptr, 1.0, s.psi);
+        const Obs o1 = observe(s.g, s.p, st, s.V, s.psi, s.work);
+        std::printf("       <Sigma_z> = %.6f for p = 2mc across the spin\n", o0.spin[2]);
+        below("transverse spin: <Sigma_z> - <m c^2 / E>", o0.spin[2] - ref, 1e-11);
+        below("transverse spin: constant in time", o1.spin[2] - o0.spin[2], 1e-12);
+        sim_free(s);
+    }
+    {
+        // cigar-shaped packet along an oblique direction: widths along and across it
+        Sim s = sim_make(32, 32, 32, 16.0, 16.0, 16.0, Params{1.0, 1.0, 10.0});
+        Packet pk = {{1.0, -0.5, 0.25}, {1.0, 0.7, 0}, {0, 0, 0}, {0, 0, 1}, false};
+        const double ax[3] = {0.0, 0.6, 0.8};
+        for (int d = 0; d < 3; ++d) pk.axis[d] = 3.0 * ax[d];  // length of the axis vector must not matter
+        packet_init(s.g, s.p, s.fft, pk, s.psi);
+        double along2 = 0.0, across2 = 0.0;
+        for (int iz = 0; iz < 32; ++iz)
+            for (int iy = 0; iy < 32; ++iy)
+                for (int ix = 0; ix < 32; ++ix) {
+                    const long i = ix + 32 * iy + 1024 * iz;
+                    const double dx[3] = {wrap(s.g, 0, coord(s.g, 0, ix) - 1.0), wrap(s.g, 1, coord(s.g, 1, iy) + 0.5),
+                                          wrap(s.g, 2, coord(s.g, 2, iz) - 0.25)};
+                    const double a = dx[0] * ax[0] + dx[1] * ax[1] + dx[2] * ax[2];
+                    const double rho = norm2(s.psi.c[0][i]) * s.g.dV;
+                    along2 += rho * a * a;
+                    across2 += rho * (dx[0] * dx[0] + dx[1] * dx[1] + dx[2] * dx[2] - a * a);
+                }
+        below("cigar packet: variance along its axis - sigma_along^2", along2 - 1.0, 1e-12);
+        below("cigar packet: variance across its axis - 2 sigma_across^2", across2 - 2.0 * 0.7 * 0.7, 1e-12);
+        sim_free(s);
+    }
+}
+
+// ============================================================ Zitterbewegung
+
+void test_zitterbewegung() {
+    section("5. Negative-energy sector and Zitterbewegung at c = 137.036");
+    const Params p = kReal;
+    const double mc2 = rest_energy(p);
+    const double sigma = 1.5;
+    const double T_zb = kPi * p.hbar / mc2;
+    const Stencil st = stencil_make(6);
+    Sim s = sim_make(1, 1, 256, 1, 1, 40.0, p);
+    Field4 psi0 = field4_alloc(s.g.N);
+
+    // naive packet at rest
+    const Packet rest = {{0, 0, 0}, {1, 1, sigma}, {0, 0, 0}, {0, 0, 1}, false};
+    packet_init(s.g, s.p, s.fft, rest, psi0);
+    const double pm_ref = k_average(s.g, s.p, s.fft, psi0, s.work,
+                                    [&](const double*, double E) { return (E - mc2) / (2.0 * E); });
+    const double pm0 = negative_energy_weight(s.g, s.p, s.fft, psi0, s.work);
+    const double compton = p.hbar / (p.m * p.c);
+    std::printf("       P_minus = %.6e, (Compton length / 4 sigma)^2 = %.6e, ZB period = %.4e\n",
+                pm0, std::pow(compton / (4.0 * sigma), 2), T_zb);
+    below("naive packet: P_minus - <(E - mc^2) / 2E>  (relative)", pm0 / pm_ref - 1.0, 1e-9);
+    below("naive packet: P_minus / (Compton / 4 sigma)^2 - 1", pm0 / std::pow(compton / (4.0 * sigma), 2) - 1.0, 1e-4);
+
+    // lower-component weight must follow  < (q/E)^2 sin^2(E t / hbar) >
+    auto lower_ref = [&](double t) {
+        return k_average(s.g, s.p, s.fft, psi0, s.work, [&](const double* q, double E) {
+            const double sn = std::sin(E * t / p.hbar);
+            return q[2] * q[2] / (E * E) * sn * sn;
+        });
+    };
+    const int per_period = 64, periods = 3;
+    {
+        field4_copy(s.g.N, psi0, s.psi);
+        const double dt = T_zb / per_period;
+        double worst = 0.0, peak = 0.0;
+        for (int n = 1; n <= per_period * periods; ++n) {
+            split_step(s.g, s.p, s.fft, nullptr, s.V, s.psi, dt);
+            const Obs o = observe(s.g, s.p, st, s.V, s.psi, s.work);
+            const double ref = lower_ref(dt * n);
+            worst = std::fmax(worst, std::fabs(o.lower - ref));
+            peak = std::fmax(peak, ref);
+        }
+        const Obs o = observe(s.g, s.p, st, s.V, s.psi, s.work);
+        std::printf("       lower-component weight oscillates between 0 and %.6e\n", peak);
+        below("split: lower weight vs closed form, 3 periods (relative to peak)", worst / peak, 1e-9);
+        below("split: norm - 1", o.norm - 1.0, 1e-12);
+        below("split: P_minus conserved (relative)",
+              negative_energy_weight(s.g, s.p, s.fft, s.psi, s.work) / pm0 - 1.0, 1e-9);
+    }
+    {
+        field4_copy(s.g.N, psi0, s.psi);
+        const double dt = T_zb / per_period;  // x = 2 mc^2 dt / hbar = 2 pi / 64 ~ 0.098
+        double worst = 0.0, peak = 0.0;
+        for (int n = 1; n <= per_period * periods; ++n) {
+            rk4_step(s.g, s.p, st, s.V, s.psi, dt, s.rk);
+            const Obs o = observe(s.g, s.p, st, s.V, s.psi, s.work);
+            const double ref = lower_ref(dt * n);
+            worst = std::fmax(worst, std::fabs(o.lower - ref));
+            peak = std::fmax(peak, ref);
+        }
+        below("rk4, x = 0.1: lower weight vs closed form (relative to peak)", worst / peak, 1e-4);
+    }
+    {
+        // RK4 near its stability limit removes the negative-energy part at the predicted rate
+        field4_copy(s.g.N, psi0, s.psi);
+        const double x = 0.7, dt = x * p.hbar / (2.0 * mc2);
+        const int steps = 600;
+        for (int n = 0; n < steps; ++n) rk4_step(s.g, s.p, st, s.V, s.psi, dt, s.rk);
+        const double kept = negative_energy_weight(s.g, s.p, s.fft, s.psi, s.work) / pm0;
+        const double predicted = std::pow(1.0 - rk4_loss_per_step(x), steps);
+        std::printf("       rk4 at x = 0.7, 600 steps: P_minus kept %.4f, predicted %.4f\n", kept, predicted);
+        below("rk4, x = 0.7: damping of P_minus vs (1 - x^6/72 + x^8/576)^n", kept / predicted - 1.0, 0.02);
+    }
+
+    // velocity of a naive packet: forward part and the part across the spin
+    //   <v>(t) = c < 2 sin^2(Et/hbar) mc^2 q / E^2 + sin(2Et/hbar) (q x s) / E >
+    for (int along_x = 0; along_x < 2; ++along_x) {
+        Sim m = along_x ? sim_make(256, 1, 1, 40.0, 1, 1, p) : sim_make(1, 1, 256, 1, 1, 40.0, p);
+        const int ax = along_x ? 0 : 2;
+        Packet pk = {{0, 0, 0}, {sigma, 1, sigma}, {0, 0, 0}, {0, 0, 1}, false};
+        pk.k0[ax] = 2.0;
+        packet_init(m.g, m.p, m.fft, pk, m.psi);
+        field4_copy(m.g.N, m.psi, psi0);
+        const double dt = T_zb / per_period;
+        double worst_par = 0.0, worst_perp = 0.0, peak_par = 0.0, peak_perp = 0.0;
+        for (int n = 1; n <= per_period * periods; ++n) {
+            split_step(m.g, m.p, m.fft, nullptr, m.V, m.psi, dt);
+            const Obs o = observe(m.g, m.p, st, m.V, m.psi, m.work);
+            const double t = dt * n;
+            const double par = k_average(m.g, m.p, m.fft, psi0, m.work, [&](const double* q, double E) {
+                const double sn = std::sin(E * t / p.hbar);
+                return p.c * 2.0 * sn * sn * mc2 * q[ax] / (E * E);
+            });
+            // (q x s)_y with s = z:  -q_x
+            const double perp = k_average(m.g, m.p, m.fft, psi0, m.work, [&](const double* q, double E) {
+                return -p.c * std::sin(2.0 * E * t / p.hbar) * q[0] / E;
+            });
+            worst_par = std::fmax(worst_par, std::fabs(o.vel[ax] - par));
+            worst_perp = std::fmax(worst_perp, std::fabs(o.vel[1] - perp));
+            peak_par = std::fmax(peak_par, std::fabs(par));
+            peak_perp = std::fmax(peak_perp, std::fabs(perp));
+        }
+        if (!along_x) {
+            std::printf("       motion along the spin: <v_z> oscillates up to %.4f (group velocity ~ 2)\n", peak_par);
+            below("ZB along the motion, spin parallel (relative to peak)", worst_par / peak_par, 1e-9);
+            below("        no velocity across the motion", worst_perp, 1e-12);
+        } else {
+            std::printf("       motion across the spin: <v_y> oscillates with amplitude %.4f\n", peak_perp);
+            below("ZB along the motion, spin perpendicular (relative to peak)", worst_par / peak_par, 1e-9);
+            below("ZB across the motion: <v_y> = -c <sin(2Et) q_x / E> (rel. to peak)", worst_perp / peak_perp, 1e-9);
+        }
+        sim_free(m);
+    }
+    field4_free(psi0);
+    sim_free(s);
+}
+
+// ================================================================ potential
+
+void run_split(Sim& s, double dt, long steps, const Stencil* st = nullptr) {
+    for (long n = 0; n < steps; ++n) split_step(s.g, s.p, s.fft, st, s.V, s.psi, dt);
+}
+
+// Split-operator and RK4 solving the same finite-difference equations: the
+// only difference left is the time stepping, so it must vanish as dt^2 (the
+// order of the splitting) down to the RK4 error. s.work receives the RK4 state.
+void same_equations(Sim& s, const Packet& pk, double T, long split_steps, double d[2]) {
+    const Stencil st = stencil_make(6);
+    double vmax = 0.0;
+    for (long i = 0; i < s.g.N; ++i) vmax = std::fmax(vmax, std::fabs(s.V[i]));
+    packet_init(s.g, s.p, s.fft, pk, s.psi);
+    const long steps = static_cast<long>(std::ceil(T / (0.1 * s.p.hbar / rk4_energy_bound(s.g, s.p, st, vmax))));
+    for (long n = 0; n < steps; ++n) rk4_step(s.g, s.p, st, s.V, s.psi, T / static_cast<double>(steps), s.rk);
+    field4_copy(s.g.N, s.psi, s.work);
+    for (int k = 0; k < 2; ++k) {
+        const long n = split_steps << k;
+        packet_init(s.g, s.p, s.fft, pk, s.psi);
+        run_split(s, T / static_cast<double>(n), n, &st);
+        d[k] = l2_diff(s.g, s.psi, s.work);
+    }
+}
+
+void test_potential() {
+    section("6. Scattering by a barrier in 1D, c = 10: split-operator against RK4");
+    const Params p = {1.0, 1.0, 10.0};
+    const Packet pk = {{0, 0, -6.0}, {1, 1, 1.0}, {0, 0, 2.0}, {0, 0, 1}, true};
+    const PotTerm pot = term("gauss", {{"V0", 1.5}, {"w", 0.7}});
+    const double T = 5.0;
+    const Stencil st = stencil_make(6);
+
+    {
+        Sim s = sim_make(1, 1, 256, 1, 1, 32.0, p);
+        potential_add(s.g, pot, s.V);
+        double d[2];
+        same_equations(s, pk, T, 2000, d);
+        std::printf("       same equations: |split - rk4| = %.3e (2000 steps), %.3e (4000 steps)\n", d[0], d[1]);
+        below("same finite-difference equations: |split - rk4|, 4000 steps", d[1], 1e-5);
+        between("        falls by 2^2 when the split step halves", d[0] / d[1], 3.8, 4.2);
+        sim_free(s);
+    }
+
+    double diff[2] = {};
+    for (int fine = 0; fine < 2; ++fine) {
+        Sim s = sim_make(1, 1, fine ? 512 : 256, 1, 1, 32.0, p);
+        Field4 a = field4_alloc(s.g.N), b = field4_alloc(s.g.N);
+        potential_add(s.g, pot, s.V);
+
+        if (fine) {
+            // convergence of the splitting itself
+            const long n0 = 1000;
+            packet_init(s.g, s.p, s.fft, pk, s.psi);
+            const Obs o0 = observe(s.g, s.p, st, s.V, s.psi, s.work);
+            run_split(s, T / n0, n0);
+            field4_copy(s.g.N, s.psi, a);
+            packet_init(s.g, s.p, s.fft, pk, s.psi);
+            run_split(s, T / (2 * n0), 2 * n0);
+            field4_copy(s.g.N, s.psi, b);
+            const double d1 = l2_diff(s.g, a, b);
+            packet_init(s.g, s.p, s.fft, pk, s.psi);
+            run_split(s, T / (4 * n0), 4 * n0);
+            const double d2 = l2_diff(s.g, b, s.psi);
+            const Obs o1 = observe(s.g, s.p, st, s.V, s.psi, s.work);
+            between("split: error falls by 2^2 when dt halves", d1 / d2, 3.7, 4.3);
+            below("split: norm - 1 after 4000 steps", o1.norm - 1.0, 1e-11);
+            below("split: energy drift (relative to kinetic energy)", (o1.energy - o0.energy) / o0.energy, 1e-5);
+            below("split: P_minus after the collision",
+                  negative_energy_weight(s.g, s.p, s.fft, s.psi, s.work), 1e-6);
+        }
+
+        // reference: split with a step small enough not to matter here
+        packet_init(s.g, s.p, s.fft, pk, s.psi);
+        run_split(s, T / 16000, 16000);
+        field4_copy(s.g.N, s.psi, a);
+
+        packet_init(s.g, s.p, s.fft, pk, s.psi);
+        const double dt = 0.1 * p.hbar / rk4_energy_bound(s.g, s.p, st, 1.5);
+        const long steps = static_cast<long>(std::ceil(T / dt));
+        for (long n = 0; n < steps; ++n) rk4_step(s.g, s.p, st, s.V, s.psi, T / static_cast<double>(steps), s.rk);
+        diff[fine] = l2_diff(s.g, s.psi, a);
+
+        if (fine) {
+            const Obs o = observe(s.g, s.p, st, s.V, s.psi, s.work);
+            below("rk4, x = 0.1: norm - 1", o.norm - 1.0, 1e-9);
+        }
+        field4_free(a);
+        field4_free(b);
+        sim_free(s);
+    }
+    // exact derivative against sixth-order stencil: the two answers approach each other as h^6
+    below("exact-derivative split - rk4 (order 6, N = 512), L2 distance", diff[1], 2e-5);
+    between("        falls by ~2^6 when the grid is refined", diff[0] / diff[1], 50.0, 75.0);
+}
+
+// Continuity: the time integral of the current through the detector faces must
+// equal the probability that arrived inside. Returns the mismatch; the faces
+// are interpolated between grid planes, so it is O(h^2).
+double probe_mismatch(int nz, double* transmitted) {
+    const Params p = {1.0, 1.0, 10.0};
+    Sim s = sim_make(1, 1, nz, 1, 1, 32.0, p);
+    const Packet pk = {{0, 0, -6.0}, {1, 1, 1.0}, {0, 0, 2.0}, {0, 0, 1}, true};
+    const PotTerm pot = term("gauss", {{"V0", 1.5}, {"w", 0.7}});
+    const Probe probe = {2, 3.0, 14.0};
+    potential_add(s.g, pot, s.V);
+    packet_init(s.g, s.p, s.fft, pk, s.psi);
+
+    const long steps = 8000;
+    const double dt = 5.0 / static_cast<double>(steps);
+    ProbeObs q = observe_probe(s.g, s.p, probe, s.psi);
+    const double n_start = q.norm;
+    double charge = 0.0, prev = q.flux_lo - q.flux_hi;
+    for (long n = 0; n < steps; ++n) {
+        split_step(s.g, s.p, s.fft, nullptr, s.V, s.psi, dt);
+        q = observe_probe(s.g, s.p, probe, s.psi);
+        const double now = q.flux_lo - q.flux_hi;
+        charge += 0.5 * dt * (prev + now);  // trapezoid in time
+        prev = now;
+    }
+    *transmitted = q.norm - n_start;
+    sim_free(s);
+    return charge - (q.norm - n_start);
+}
+
+void test_probe() {
+    section("7. Detector: current through a plane against the probability that arrived");
+    double t_coarse = 0.0, t_fine = 0.0;
+    const double e_coarse = probe_mismatch(256, &t_coarse);
+    const double e_fine = probe_mismatch(512, &t_fine);
+    std::printf("       transmitted probability %.6f\n", t_fine);
+    between("part of the packet is transmitted, part reflected", t_fine, 0.05, 0.95);
+    below("integral of (flux_lo - flux_hi) dt - probability arrived, N = 512", e_fine, 3e-5);
+    between("that mismatch falls by 2^2 when the grid is refined", e_coarse / e_fine, 3.5, 4.5);
+}
+
+// ============================================================== spin physics
+
+void test_spin_symmetry_1d() {
+    section("8. 1D: spin up and spin down are two copies of the same motion");
+    const Params p = {1.0, 1.0, 10.0};
+    Sim up = sim_make(1, 1, 256, 1, 1, 32.0, p), dn = sim_make(1, 1, 256, 1, 1, 32.0, p);
+    const PotTerm pot = term("gauss", {{"V0", -1.0}, {"w", 1.0}});
+    potential_add(up.g, pot, up.V);
+    potential_add(dn.g, pot, dn.V);
+    Packet pk = {{0, 0, -6.0}, {1, 1, 1.0}, {0, 0, 2.0}, {0, 0, 1}, true};
+    packet_init(up.g, p, up.fft, pk, up.psi);
+    pk.spin[2] = -1.0;
+    packet_init(dn.g, p, dn.fft, pk, dn.psi);
+    run_split(up, 0.005, 800);
+    run_split(dn, 0.005, 800);
+    double worst = 0.0;
+    for (long i = 0; i < up.g.N; ++i) {
+        const Local a = local_densities(up.psi.c[0][i], up.psi.c[1][i], up.psi.c[2][i], up.psi.c[3][i]);
+        const Local b = local_densities(dn.psi.c[0][i], dn.psi.c[1][i], dn.psi.c[2][i], dn.psi.c[3][i]);
+        worst = std::fmax(worst, std::fabs(a.rho - b.rho));
+    }
+    const Stencil st = stencil_make(6);
+    const Obs ou = observe(up.g, p, st, up.V, up.psi, up.work);
+    const Obs od = observe(dn.g, p, st, dn.V, dn.psi, dn.work);
+    below("rho_up(z) - rho_down(z) after scattering by a well", worst, 1e-13);
+    below("<Sigma_z> - 1 for spin up", ou.spin[2] - 1.0, 1e-12);
+    below("<Sigma_z> + 1 for spin down", od.spin[2] + 1.0, 1e-12);
+    sim_free(up);
+    sim_free(dn);
+}
+
+// The same comparison in 2D and 3D, with the spin tilted and the motion
+// oblique so that all four components and all alpha matrices take part.
+void test_cross_check_multi_d() {
+    section("9. 2D and 3D with a potential: split-operator against RK4, same equations");
+    const Params p = {1.0, 1.0, 10.0};
+    {
+        Sim s = sim_make(64, 64, 1, 16.0, 16.0, 1, p);
+        const PotTerm pot = term("gauss", {{"V0", -1.0}, {"w", 1.2}, {"x0", 1.0}, {"y0", 0.5}});
+        const Packet pk = {{-2.0, 0, 0}, {1.5, 1.5, 1}, {0.6, -0.3, 0}, {1, 0, 1}, true};
+        potential_add(s.g, pot, s.V);
+        double d[2];
+        same_equations(s, pk, 1.0, 500, d);
+        std::printf("       2D: |split - rk4| = %.3e (500 steps), %.3e (1000 steps)\n", d[0], d[1]);
+        below("2D, round well: |split - rk4|, 1000 steps", d[1], 1e-5);
+        between("        falls by 2^2 when the split step halves", d[0] / d[1], 3.8, 4.2);
+        sim_free(s);
+    }
+    {
+        Sim s = sim_make(16, 16, 32, 8.0, 8.0, 16.0, p);
+        const PotTerm pot = term("helix", {{"V0", -1.0}, {"w", 1.0}, {"R", 1.5}, {"pitch", 16.0}});
+        const Packet pk = {{1.5, 0, -3.0}, {1.0, 1.0, 1.5}, {0.2, -0.3, 1.0}, {1, 1, 0}, true};
+        potential_add(s.g, pot, s.V);
+        double d[2];
+        same_equations(s, pk, 1.0, 500, d);
+        std::printf("       3D: |split - rk4| = %.3e (500 steps), %.3e (1000 steps)\n", d[0], d[1]);
+        below("3D, helical channel: |split - rk4|, 1000 steps", d[1], 1e-5);
+        between("        falls by 2^2 when the split step halves", d[0] / d[1], 3.8, 4.2);
+        sim_free(s);
+    }
+}
+
+// A packet flying along x past a round well in the xy plane. Nothing in the
+// code mentions spin-orbit coupling, yet spin up and spin down are pushed to
+// opposite sides. First order in V and in 1/c^2, with the density of the free
+// Gaussian packet (width s(t), centre x0 + v t):
+//
+//   <y>     = -kappa p0 s_z,   kappa = c^2 hbar / (2 E0 (E0 + m c^2)) -> hbar / (4 m^2 c^2)
+//             a moving spinning packet sits off its own axis
+//   dp_y/dt = -<dV/dy> = kappa p0 s_z <d^2V/dy^2>
+//             so the ordinary force on the shifted density is the spin-orbit force
+//   <v_y>   = c^2 p_y / E0 + 2 kappa s_z <dV/dx>
+//
+// which is what the Pauli term (hbar / 4 m^2 c^2) sigma.(grad V x p) predicts.
+const double kSocV0 = -0.1, kSocW = 1.5, kSocS0 = 1.5, kSocX0 = -6.0, kSocK0 = 2.0, kSocT = 6.0;
+
+double soc_theory(double c) {
+    const double mc2 = c * c, E0 = std::sqrt(c * c * kSocK0 * kSocK0 + mc2 * mc2);
+    const double v = c * c * kSocK0 / E0, kappa = c * c / (2.0 * E0 * (E0 + mc2));
+    auto spread = [&](double t) { return kSocW * kSocW + kSocS0 * kSocS0 * (1.0 + std::pow(t / (2.0 * kSocS0 * kSocS0), 2)); };
+    double py = 0.0;
+    const int M = 20000;
+    for (int i = 0; i < M; ++i) {
+        const double t = (i + 0.5) * kSocT / M, a = spread(t), xc = kSocX0 + v * t;
+        const double d2y = -kSocV0 * kSocW * kSocW / (a * a) * std::exp(-xc * xc / (2.0 * a));
+        py += kappa * kSocK0 * d2y * kSocT / M;
+    }
+    const double a = spread(kSocT), xc = kSocX0 + v * kSocT;
+    const double dxV = -kSocV0 * xc * kSocW * kSocW / (a * a) * std::exp(-xc * xc / (2.0 * a));
+    return c * c * py / E0 + 2.0 * kappa * dxV;
+}
+
+// phase = 2 m c^2 dt / hbar, the quantity the split step has to keep small
+double soc_run(double c, double spin, double phase, Field4* keep) {
+    const Params p = {1.0, 1.0, c};
+    Sim s = sim_make(64, 32, 1, 32.0, 16.0, 1, p);
+    const PotTerm pot = term("gauss", {{"V0", kSocV0}, {"w", kSocW}});
+    const Packet pk = {{kSocX0, 0, 0}, {kSocS0, kSocS0, 1}, {kSocK0, 0, 0}, {0, 0, spin}, true};
+    potential_add(s.g, pot, s.V);
+    packet_init(s.g, s.p, s.fft, pk, s.psi);
+    const long steps = static_cast<long>(std::ceil(kSocT / (phase * p.hbar / (2.0 * rest_energy(p)))));
+    run_split(s, kSocT / static_cast<double>(steps), steps);
+    const Obs o = observe(s.g, s.p, stencil_make(6), s.V, s.psi, s.work);
+    if (keep != nullptr) {
+        *keep = field4_alloc(s.g.N);
+        field4_copy(s.g.N, s.psi, *keep);
+    }
+    sim_free(s);
+    return o.vel[1];
+}
+
+void test_spin_orbit_2d() {
+    section("10. 2D: spin-orbit deflection straight from the Dirac equation");
+    {
+        // Exact for a free packet in a box much wider than the packet:
+        //   <r> - r0 = -< c hbar (s x q) / (2 E (E + m c^2)) >,   (s x q)_y = q_x for s along z
+        const Params p = {1.0, 1.0, 10.0};
+        Sim s = sim_make(64, 64, 1, 32.0, 32.0, 1, p);
+        const Packet pk = {{kSocX0, 0, 0}, {kSocS0, kSocS0, 1}, {kSocK0, 0, 0}, {0, 0, 1}, true};
+        packet_init(s.g, s.p, s.fft, pk, s.psi);
+        const Obs o = observe(s.g, s.p, stencil_make(6), s.V, s.psi, s.work);
+        const double ref = k_average(s.g, s.p, s.fft, s.psi, s.work, [&](const double* q, double E) {
+            return -p.hbar * p.c * q[0] / (2.0 * E * (E + rest_energy(p)));
+        });
+        std::printf("       c = 10, spin up moving along +x: <y> = %+.6e,  -hbar p / 4 m^2 c^2 = %+.6e\n",
+                    o.pos[1], -kSocK0 / (4.0 * 100.0));
+        below("sideways shift of a moving packet: <y> - closed form", o.pos[1] - ref, 1e-12);
+        sim_free(s);
+    }
+    Field4 up{}, dn{};
+    const double v_up = soc_run(10.0, +1.0, 0.2, &up);
+    const double v_dn = soc_run(10.0, -1.0, 0.2, &dn);
+
+    // mirror y -> -y turns spin up into spin down
+    const int nx = 64, ny = 32;
+    double worst = 0.0, cross = 0.0;
+    for (int iy = 0; iy < ny; ++iy)
+        for (int ix = 0; ix < nx; ++ix) {
+            const long i = ix + nx * iy, m = ix + nx * ((ny - iy) % ny);
+            const Local a = local_densities(up.c[0][i], up.c[1][i], up.c[2][i], up.c[3][i]);
+            const Local b = local_densities(dn.c[0][m], dn.c[1][m], dn.c[2][m], dn.c[3][m]);
+            worst = std::fmax(worst, std::fabs(a.rho - b.rho));
+            cross += norm2(up.c[1][i]) + norm2(up.c[2][i]);
+        }
+    below("rho_up(x, y) - rho_down(x, -y)", worst, 1e-12);
+    below("<v_y> up + <v_y> down", v_up + v_dn, 1e-11);
+    below("spin-up packet never leaks into the other two components", cross, 1e-28);
+
+    const double v_coarse = soc_run(10.0, +1.0, 0.4, nullptr);
+    below("split step: <v_y> at 2mc^2 dt = 0.4 against 0.2 (relative)", v_coarse / v_up - 1.0, 5e-3);
+
+    const double v20 = soc_run(20.0, +1.0, 0.4, nullptr);
+    const double th10 = soc_theory(10.0), th20 = soc_theory(20.0);
+    std::printf("       <v_y> after the well:  c = 10: %+.5e (theory %+.5e)   c = 20: %+.5e (theory %+.5e)\n",
+                v_up, th10, v20, th20);
+    between("c = 10: <v_y> / first-order spin-orbit theory", v_up / th10, 0.95, 1.05);
+    between("c = 20: <v_y> / first-order spin-orbit theory", v20 / th20, 0.95, 1.05);
+    between("<v_y>(c = 10) / <v_y>(c = 20): the effect falls as 1/c^2", v_up / v20, 3.7, 4.1);
+    field4_free(up);
+    field4_free(dn);
+}
+
+// ================================================================ potentials
+
+void test_helix_geometry() {
+    section("11. Potentials: helix geometry and handedness, sum of named terms");
+    const int n[3] = {32, 32, 32};
+    const double L[3] = {16.0, 16.0, 16.0};
+    const Grid g = grid_make(n, L);
+    double* Vr = static_cast<double*>(std::calloc(static_cast<std::size_t>(g.N), sizeof(double)));
+    double* Vl = static_cast<double*>(std::calloc(static_cast<std::size_t>(g.N), sizeof(double)));
+    PotTerm pot = term("helix", {{"V0", -1.0}, {"w", 0.8}, {"R", 3.0}, {"pitch", 16.0}});
+    potential_add(g, pot, Vr);
+    pot_set(pot, "pitch", -16.0);
+    potential_add(g, pot, Vl);
+
+    double worst_track = 0.0, worst_mirror = 0.0;
+    for (int iz = 0; iz < 32; ++iz) {
+        long best = 0;
+        for (int iy = 0; iy < 32; ++iy)
+            for (int ix = 0; ix < 32; ++ix) {
+                const long i = ix + 32 * iy + 1024 * iz;
+                if (Vr[i] < Vr[best + 1024 * iz]) best = ix + 32 * iy;
+                // mirror y -> -y maps the right-handed helix onto the left-handed one
+                const long m = ix + 32 * ((32 - iy) % 32) + 1024 * iz;
+                worst_mirror = std::fmax(worst_mirror, std::fabs(Vr[i] - Vl[m]));
+            }
+        const double turn = 2.0 * kPi * coord(g, 2, iz) / 16.0;
+        const double dx = coord(g, 0, static_cast<int>(best % 32)) - 3.0 * std::cos(turn);
+        const double dy = coord(g, 1, static_cast<int>(best / 32)) - 3.0 * std::sin(turn);
+        worst_track = std::fmax(worst_track, std::sqrt(dx * dx + dy * dy));
+    }
+    below("deepest point of every z-slice sits on the helix (grid spacing 0.5)", worst_track, 0.5);
+    below("V_right(x, y, z) - V_left(x, -y, z)", worst_mirror, 1e-14);
+
+    // terms add up, and a tube along z is the same at every z
+    double* Vs = static_cast<double*>(std::calloc(static_cast<std::size_t>(g.N), sizeof(double)));
+    double* Vt = static_cast<double*>(std::calloc(static_cast<std::size_t>(g.N), sizeof(double)));
+    const PotTerm well = term("gauss", {{"V0", 0.7}, {"w", 1.1}, {"x0", 2.0}, {"z0", -3.0}});
+    const PotTerm tube = term("tube", {{"V0", -2.0}, {"w", 1.3}, {"axis", 2.0}, {"x0", 1.0}, {"y0", -1.0}});
+    potential_add(g, pot, Vs);  // the left-handed helix from above
+    potential_add(g, well, Vs);
+    potential_add(g, tube, Vs);
+    potential_add(g, tube, Vt);
+    double worst_sum = 0.0, worst_tube = 0.0;
+    for (int iz = 0; iz < 32; ++iz)
+        for (int iy = 0; iy < 32; ++iy)
+            for (int ix = 0; ix < 32; ++ix) {
+                const long i = ix + 32 * iy + 1024 * iz;
+                const double x[3] = {coord(g, 0, ix), coord(g, 1, iy), coord(g, 2, iz)};
+                const double dx = wrap(g, 0, x[0] - 2.0), dy = wrap(g, 1, x[1]), dz = wrap(g, 2, x[2] + 3.0);
+                const double ref_well = 0.7 * std::exp(-(dx * dx + dy * dy + dz * dz) / (2.0 * 1.1 * 1.1));
+                worst_sum = std::fmax(worst_sum, std::fabs(Vs[i] - (Vl[i] + ref_well + Vt[i])));
+                worst_tube = std::fmax(worst_tube, std::fabs(Vt[i] - Vt[ix + 32 * iy]));
+            }
+    below("three terms add up to helix + explicit Gaussian + tube", worst_sum, 1e-14);
+    below("tube along z does not depend on z", worst_tube, 1e-15);
+
+    // slab across z: flat top V0 tanh(len / 2w) at its centre, nothing far away, same at every (x, y)
+    std::memset(Vt, 0, static_cast<std::size_t>(g.N) * sizeof(double));
+    potential_add(g, term("slab", {{"V0", 0.5}, {"w", 0.4}, {"s0", 1.0}, {"len", 6.0}}), Vt);
+    double worst_slab = 0.0;
+    for (long i = 0; i < g.N; ++i) worst_slab = std::fmax(worst_slab, std::fabs(Vt[i] - Vt[(i / 1024) * 1024]));
+    below("slab across z does not depend on x, y", worst_slab, 1e-15);
+    below("slab: value at its centre - V0 tanh(len / 2w)", Vt[1024 * 18] - 0.5 * std::tanh(6.0 / 0.8), 1e-15);
+    below("slab: value at the middle of an edge - V0 / 2", Vt[1024 * 24] - 0.25 * std::tanh(6.0 / 0.4), 1e-15);
+    below("slab: value on the far side of the box", Vt[1024 * 2], 1e-9);
+    PotTerm probe = pot_term("tube");
+    report(!pot_set(probe, "pitch", 1.0) && pot_set(probe, "w", 2.0) && probe.p[1] == 2.0,
+           "a parameter is set by name; a name the shape lacks is refused", 1.0, "==", 1.0);
+    std::free(Vs);
+    std::free(Vt);
+    std::free(Vr);
+    std::free(Vl);
+}
+
+}  // namespace
+
+int main() {
+    test_algebra();
+    test_discretisation();
+    test_rk4_free();
+    test_free_packet();
+    test_zitterbewegung();
+    test_potential();
+    test_probe();
+    test_spin_symmetry_1d();
+    test_cross_check_multi_d();
+    test_spin_orbit_2d();
+    test_helix_geometry();
+    std::printf("\n%s: %d of %d checks passed\n", g_failed == 0 ? "PASS" : "FAIL", g_checks - g_failed, g_checks);
+    return g_failed == 0 ? 0 : 1;
+}

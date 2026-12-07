@@ -1,0 +1,212 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{hyperref}
+
+\newcommand{\vect}[1]{\bm{#1}}
+\newcommand{\mc}{mc^2}
+
+\title{\textbf{One electron in the time-dependent Dirac equation}\\[2pt]
+\large what is assumed, what follows, what is computed and how it is checked}
+\author{dirac simulation core}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\section{What is assumed}
+
+\begin{enumerate}
+\item \textbf{Quantum mechanics.} The state is a wave function $\Psi(\vect r,t)$ that evolves by
+$i\hbar\,\partial_t\Psi = H\Psi$ with a Hermitian $H$; the probability density is $\rho=\Psi^\dagger\Psi$.
+\item \textbf{Special relativity.} A free particle of mass $m$ has $E^2 = c^2\vect p^2 + m^2c^4$.
+\item \textbf{Dirac's requirement.} $H$ is linear in the momentum:
+$H_0 = c\,\vect\alpha\!\cdot\!\vect p + \beta \mc$, with $\vect p=-i\hbar\nabla$.
+\item \textbf{External field.} A static potential energy $V(\vect r)$ is added to $H_0$
+(the time component of minimal coupling; no vector potential yet).
+\item \textbf{One-particle reading.} $\Psi$ describes a single electron. This is legitimate as long as the
+negative-energy solutions stay unpopulated; their weight $P_-$ (Sec.~\ref{sec:obs}) is monitored in every run.
+No second quantisation is used.
+\end{enumerate}
+
+Everything else in this note is a consequence or a numerical choice.
+
+\section{What follows}
+
+\paragraph{Clifford algebra and four components.}
+Squaring $H_0$ and demanding $H_0^2 = c^2\vect p^2+m^2c^4$ gives
+\begin{equation}
+\alpha_i\alpha_j+\alpha_j\alpha_i = 2\delta_{ij},\qquad \alpha_i\beta+\beta\alpha_i=0,\qquad \beta^2=1 .
+\end{equation}
+Numbers cannot do this; matrices can. Four mutually anticommuting Hermitian matrices need dimension at least
+four in three space dimensions, so $\Psi$ has four components. We use the Dirac--Pauli representation
+$\alpha_i=\bigl(\begin{smallmatrix}0&\sigma_i\\ \sigma_i&0\end{smallmatrix}\bigr)$,
+$\beta=\mathrm{diag}(1,1,-1,-1)$, $\Sigma_i=\mathrm{diag}(\sigma_i,\sigma_i)$.
+The four components are (spin up, down) $\times$ (upper, lower); they are ordinary complex numbers.
+
+\paragraph{Spin, density, current.}
+Spin is not put in: $[H_0,\vect L]\neq 0$ but $[H_0,\vect L+\tfrac{\hbar}{2}\vect\Sigma]=0$.
+The equation implies the continuity law
+\begin{equation}
+\partial_t\rho+\nabla\!\cdot\!\vect j=0,\qquad \rho=\Psi^\dagger\Psi\ge 0,\qquad \vect j=c\,\Psi^\dagger\vect\alpha\Psi ,
+\end{equation}
+and $d\langle\vect r\rangle/dt=\langle c\vect\alpha\rangle$, $\;d\langle\vect p\rangle/dt=-\langle\nabla V\rangle$ exactly.
+
+\paragraph{Two signs of energy.}
+For every momentum $H_0$ has eigenvalues $\pm E$, $E=\sqrt{c^2p^2+m^2c^4}$. The positive-energy spinor is
+\begin{equation}
+u(\vect p)=\sqrt{\frac{E+\mc}{2E}}\begin{pmatrix}\chi\\[2pt] \dfrac{c\,\vect\sigma\!\cdot\!\vect p}{E+\mc}\,\chi\end{pmatrix}.
+\label{eq:u}
+\end{equation}
+The lower (``small'') components are of order $v/c$ and are always present; they are the origin of spin--orbit
+coupling. They are \emph{not} the negative-energy part. A state $(g\chi,0)$ with empty lower components does
+contain negative energies, with weight
+\begin{equation}
+P_-=\Bigl\langle\frac{E-\mc}{2E}\Bigr\rangle\simeq\Bigl(\frac{\lambda_C}{4\sigma}\Bigr)^2,\qquad \lambda_C=\frac{\hbar}{mc},
+\end{equation}
+for a Gaussian of width $\sigma$ ($\langle\cdot\rangle$ is the average over the momentum distribution).
+
+\paragraph{Zitterbewegung.}
+It is the interference of the two signs of energy and exists only if $P_-\neq0$. For the state $(g\chi,0)$ with
+spin direction $\vect s=\chi^\dagger\vect\sigma\chi$,
+\begin{align}
+\text{weight of lower components}(t) &= \Bigl\langle \frac{c^2p^2}{E^2}\sin^2\frac{Et}{\hbar}\Bigr\rangle, \label{eq:zb1}\\
+\langle\vect v\rangle(t) &= c\,\Bigl\langle 2\sin^2\!\frac{Et}{\hbar}\,\frac{\mc\,c\vect p}{E^2}
+ +\sin\frac{2Et}{\hbar}\,\frac{c\,\vect p\times\vect s}{E}\Bigr\rangle . \label{eq:zb2}
+\end{align}
+The frequency is $2E/\hbar\simeq 2\mc/\hbar$; the second term is a velocity \emph{across} both momentum and spin.
+
+\paragraph{Free positive-energy packet} (every momentum component of the form \eqref{eq:u}):
+\begin{align}
+\langle\vect v\rangle &= \Bigl\langle\frac{c^2\vect p}{E}\Bigr\rangle\ \text{(constant, below $c$)}, &
+\text{width}^2(t) &= \text{width}^2(0)+t^2\langle v_g^2\rangle\ \text{(packet at rest)},\\
+\langle\Sigma_\perp\rangle &= \Bigl\langle\frac{\mc}{E}\Bigr\rangle\ \text{(spin across $\vect p$)}, &
+\langle\vect r\rangle-\vect r_0 &= -\Bigl\langle\frac{c^2\hbar\,\vect s\times\vect p}{2E(E+\mc)}\Bigr\rangle
+\simeq-\frac{\hbar\,\vect s\times\vect p}{4m^2c^2}. \label{eq:shift}
+\end{align}
+The last relation says that a moving spinning packet sits off its own axis.
+
+\paragraph{Non-relativistic limit.}
+To order $1/c^2$ the upper components obey the Pauli equation with
+\begin{equation}
+H \simeq \frac{p^2}{2m}+V-\frac{p^4}{8m^3c^2}+\frac{\hbar}{4m^2c^2}\,\vect\sigma\!\cdot\!(\nabla V\times\vect p)
++\frac{\hbar^2}{8m^2c^2}\nabla^2V
+\end{equation}
+(Foldy--Wouthuysen~\cite{Foldy1950}). Spin--orbit coupling is therefore not an ingredient of the simulation but
+an outcome. In terms of \eqref{eq:shift}: the ordinary force $-\nabla V$ acting on the shifted density
+\emph{is} the spin--orbit force.
+
+\paragraph{What each dimension can show.}
+With motion along one axis only, $\nabla V\parallel\vect p$ and the spin--orbit term vanishes: for spin along the
+axis the equation splits into two identical two-component copies. One dimension validates the machinery, not spin
+physics. In two dimensions ($xy$ plane) $\beta\Sigma_z$ is conserved, spin up and spin down are mirror images of
+each other and are deflected to opposite sides. A helical channel needs three dimensions.
+
+\section{What is computed}
+
+The code integrates
+\begin{equation}
+i\hbar\,\partial_t\Psi=\bigl[c\,\vect\alpha\!\cdot\!\vect p+(\beta-1)\mc+V(\vect r)\bigr]\Psi
+\end{equation}
+(the constant $-\mc$ only sets the zero of energy) on a periodic Cartesian box; an axis with one grid point is
+switched off, so 1D and 2D are the same code as 3D. Parameters are $(\hbar,m,c)$; atomic units are
+$\hbar=m=1$, $c=137.036$, and a smaller $c$ is a legitimate way to enlarge and scan relativistic effects.
+
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+quantity & atomic units & SI\\
+\midrule
+rest energy $\mc$ & $1.878\times10^{4}$ & 511 keV\\
+Compton length $\hbar/mc$ & $7.30\times10^{-3}$ & $3.86\times10^{-13}$ m\\
+Zitterbewegung period $\pi\hbar/\mc$ & $1.67\times10^{-4}$ & $4.05\times10^{-21}$ s\\
+$P_-$ of a $(g\chi,0)$ packet, $\sigma=1.5\,a_0$ & $1.48\times10^{-6}$ & \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{Initial state.} A Gaussian envelope with centre, widths, mean wavevector and spin direction, either
+``naive'' $(g\chi,0)$ or ``positive'' (each Fourier component completed to \eqref{eq:u}).
+
+\paragraph{Potential.} $V(\vect r)$ is a sum of named terms. Three of them are
+$V_0\exp(-d^2/2w^2)$ with $d$ the distance to a point (well or barrier), to a straight line (narrow channel) or
+to a helix of given radius, pitch and handedness; the fourth is a plateau across an axis whose two smooth edges
+are layers of axial electric field (a dipole layer pair). The integrator only sees the array $V(\vect r)$, so a
+new shape is one function and one table row.
+
+\paragraph{Observables.}\label{sec:obs}
+Norm; energy; mean position and width; $\langle c\vect\alpha\rangle$; $\langle\vect\Sigma\rangle$; weight of the
+lower components; and
+\begin{equation}
+P_-=\Bigl\langle\Psi\Bigm|\tfrac12\bigl(1-K/E\bigr)\Bigm|\Psi\Bigr\rangle,\qquad K=c\hbar\,\vect\alpha\!\cdot\!\vect k+\beta\mc .
+\end{equation}
+For transport, a slab of the box acts as a detector: the probability inside, the integrated spin density inside,
+and the current $\int \vect j\cdot d\vect A$ through its faces. The spin polarisation of what has arrived is
+(spin inside)/(probability inside). A local ``spin current'' is deliberately not defined: in Dirac theory it is
+not unique, whereas the spin of the transmitted probability is.
+
+\section{How it is integrated}
+
+\paragraph{Split-operator (main).}
+With $T=c\,\vect\alpha\!\cdot\!\vect p+(\beta-1)\mc$, diagonal in $\vect k$ up to a $4\times4$ matrix, and $V$
+diagonal in $\vect r$~\cite{Braun1999,Mocken2008,Bauke2011},
+\begin{equation}
+\Psi(t+\Delta t)=e^{-iV\Delta t/2\hbar}\,\mathcal F^{-1}e^{-iT(\vect k)\Delta t/\hbar}\mathcal F\,e^{-iV\Delta t/2\hbar}\,\Psi(t),
+\qquad e^{-iKt/\hbar}=\cos\frac{Et}{\hbar}-i\sin\frac{Et}{\hbar}\,\frac{K}{E}.
+\end{equation}
+Each factor is unitary: the norm is conserved to rounding and no component is damped. For $V=0$ the step is exact
+for any $\Delta t$. For $V\neq0$ the error is $O(\Delta t^2)$ and is governed by the phase
+$2\mc\Delta t/\hbar$: a value of $0.4$ gives about $0.1\%$ on the spin--orbit deflection, and the error falls by
+four when the step is halved. Hence $\Delta t\approx10^{-5}$ a.u.\ at the physical $c$.
+
+\paragraph{Runge--Kutta 4 with finite differences (cross-check).}
+Central differences of order 2, 4 or 6 on the same grid. RK4 is not unitary: a mode of frequency $\omega$ is
+multiplied per step by a factor of squared modulus
+\begin{equation}
+1-\frac{x^6}{72}+\frac{x^8}{576},\qquad x=\omega\Delta t .
+\end{equation}
+The fastest modes are the negative-energy ones, $\omega\simeq2\mc/\hbar$; at a step near the stability limit
+($x\lesssim2.8$ for the largest energy on the grid) they are wiped out within a few hundred steps, i.e.\ the
+Zitterbewegung sector silently disappears. With $x\approx0.1$ RK4 agrees with the split-operator. Central
+differences also carry spurious low-energy modes at the edge of the Brillouin zone~\cite{FillionGourdeau2012};
+this is one more reason the finite-difference path is used for verification only.
+
+\section{How it is checked}
+
+The test program compares the code with references that do not share its formulas.
+
+\begin{center}
+\begin{tabular}{p{0.60\textwidth}p{0.30\textwidth}}
+\toprule
+check & agreement\\
+\midrule
+right-hand side, densities, free propagator vs explicit $4\times4$ matrices and a Taylor series & $10^{-14}$\\
+RK4 error vs its predicted value $\sqrt{P_-}\,n\,x^5/120$ in 1D, 2D, 3D & within 3\%\\
+free packet at $c=137.036$: velocity, displacement, width law, transverse spin & $10^{-12}$ or better\\
+Zitterbewegung, Eqs.~\eqref{eq:zb1}--\eqref{eq:zb2}, three periods & $10^{-15}$ of the amplitude\\
+RK4 damping of $P_-$ at $x=0.7$ vs the formula above & $2\times10^{-5}$\\
+split-operator vs RK4 on the same discrete equations with a potential, 1D, 2D, 3D helix &
+$<10^{-6}$, falling as $\Delta t^2$\\
+current through a detector plane vs probability arrived & $10^{-5}$, falling as $h^2$\\
+sideways shift, Eq.~\eqref{eq:shift} & $10^{-15}$\\
+2D spin--orbit deflection vs first-order Pauli theory, $c=10$ and $20$ & within 2\%\\
+mirror symmetry spin up $\leftrightarrow$ spin down & $10^{-14}$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Context}
+The motivating question is chirality-induced spin selectivity: whether confinement of the electron to a narrow
+helical channel produces spin-dependent transport beyond the ordinary $1/c^2$ spin--orbit term, as proposed for a
+geometric spin--orbit coupling~\cite{Shitade2020}; see also~\cite{Michaeli2019,Gao2026a,Gao2026b}. The present
+core makes no such claim. It provides the controlled instrument for it: the dependence of any spin effect on
+$c$ distinguishes the ordinary mechanism ($\propto1/c^2$, verified above) from anything else. The picture of
+spin as a circulating current of the Dirac field is standard~\cite{Ohanian1986}; general background
+is in~\cite{Thaller1992}.
+
+\bibliographystyle{unsrt}
+\bibliography{references}
+\end{document}
