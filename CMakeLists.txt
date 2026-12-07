@@ -32,7 +32,8 @@ add_test(NAME dirac_sim_free
     COMMAND dirac_sim --n 1 1 64 --L 1 1 40 --dt 0.01 --steps 20 --every 10)
 add_test(NAME dirac_sim_potential
     COMMAND dirac_sim --n 32 32 1 --L 16 16 1 --c 5 --pot gauss V0=-9 w=1
-            --sigma 0.4 0.4 1 --vortex 1 --filter 0.5 1 --probe x 2 6 --steps 20 --every 10)
+            --packet ring s=0.4 M=1 --filter-tau 0.5 --filter-passes 1
+            --probe-axis x --probe-lo 2 --probe-hi 6 --steps 20 --every 10)
 set_tests_properties(dirac_sim_free dirac_sim_potential PROPERTIES FAIL_REGULAR_EXPRESSION "nan;inf")
-add_test(NAME dirac_sim_refuses_ring_current_in_1d COMMAND dirac_sim --vortex 1 --steps 1)
+add_test(NAME dirac_sim_refuses_ring_current_in_1d COMMAND dirac_sim --packet ring --steps 1)
 set_tests_properties(dirac_sim_refuses_ring_current_in_1d PROPERTIES WILL_FAIL TRUE)

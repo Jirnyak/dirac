@@ -6,7 +6,7 @@
 #include "core.hpp"
 #include "fft.hpp"
 #include "filter.hpp"
-#include "init.hpp"
+#include "packet.hpp"
 #include "observe.hpp"
 #include "potential.hpp"
 #include "rhs.hpp"
@@ -206,6 +206,28 @@ PotTerm term(const char* shape, std::initializer_list<KV> kv) {
     return t;
 }
 
+// Packets built by shape, the way a config file builds them.
+Packet gauss(const double (&r0)[3], const double (&sigma)[3], const double (&k0)[3], const double (&spin)[3],
+             bool positive) {
+    Packet pk = packet_make("gauss");
+    for (int d = 0; d < 3; ++d) {
+        pk.p[d] = sigma[d];
+        pk.r0[d] = r0[d];
+        pk.k0[d] = k0[d];
+        pk.spin[d] = spin[d];
+    }
+    pk.positive = positive;
+    return pk;
+}
+Packet ring(double s, int M, const double (&spin)[3], bool positive) {
+    Packet pk = packet_make("ring");
+    packet_set(pk, "s", s);
+    packet_set(pk, "M", M);
+    for (int d = 0; d < 3; ++d) pk.spin[d] = spin[d];
+    pk.positive = positive;
+    return pk;
+}
+
 // ================================================================ algebra
 
 void test_algebra() {
@@ -376,7 +398,7 @@ void test_rk4_free() {
     section("3. RK4 + finite differences against the exact finite-difference solution");
     {
         Sim s = sim_make(1, 1, 256, 1, 1, 40.0, kReal);
-        const Packet pk = {{0, 0, 0}, {1, 1, 1.5}, {0, 0, 0}, {0, 0, 1}, false};
+        const Packet pk = gauss({0, 0, 0}, {1, 1, 1.5}, {0, 0, 0}, {0, 0, 1}, false);
         const Rk4Error e1 = rk4_error(s, pk, 6, 0.2, 200);
         const Rk4Error e2 = rk4_error(s, pk, 6, 0.1, 400);
         std::printf("       1D, c = 137.036: error %.3e, predicted %.3e\n", e2.measured, e2.predicted);
@@ -386,7 +408,7 @@ void test_rk4_free() {
     }
     {
         Sim s = sim_make(32, 32, 1, 16.0, 16.0, 1, Params{1.0, 1.0, 10.0});
-        const Packet pk = {{1, -2, 0}, {1.2, 1.2, 1}, {1.5, -1.0, 0}, {1, 0, 1}, false};
+        const Packet pk = gauss({1, -2, 0}, {1.2, 1.2, 1}, {1.5, -1.0, 0}, {1, 0, 1}, false);
         const Rk4Error e = rk4_error(s, pk, 4, 0.05, 200);
         std::printf("       2D, c = 10: error %.3e, predicted %.3e\n", e.measured, e.predicted);
         between("2D, oblique naive packet, tilted spin: error / predicted", e.measured / e.predicted, 0.8, 1.25);
@@ -394,7 +416,7 @@ void test_rk4_free() {
     }
     {
         Sim s = sim_make(16, 16, 16, 12.0, 12.0, 12.0, Params{1.0, 1.0, 10.0});
-        const Packet pk = {{0, 1, -1}, {1.2, 1.2, 1.2}, {1.0, 0.5, -0.7}, {1, 1, 0}, false};
+        const Packet pk = gauss({0, 1, -1}, {1.2, 1.2, 1.2}, {1.0, 0.5, -0.7}, {1, 1, 0}, false);
         const Rk4Error e = rk4_error(s, pk, 6, 0.05, 200);
         std::printf("       3D, c = 10: error %.3e, predicted %.3e\n", e.measured, e.predicted);
         between("3D, oblique naive packet, spin (1,1,0): error / predicted", e.measured / e.predicted, 0.8, 1.25);
@@ -409,7 +431,7 @@ void test_free_packet() {
     {
         Sim s = sim_make(1, 1, 1024, 1, 1, 160.0, kReal);
         const double sigma = 1.5, T = 8.0;
-        const Packet pk = {{0, 0, 0}, {1, 1, sigma}, {0, 0, 0}, {0, 0, 1}, true};
+        const Packet pk = gauss({0, 0, 0}, {1, 1, sigma}, {0, 0, 0}, {0, 0, 1}, true);
         packet_init(s.g, s.p, s.fft, pk, s.psi);
         const Obs o0 = observe(s.g, s.p, s.V, s.psi);
         const double vg2 = k_average(s.g, s.p, s.fft, s.psi, s.work, [&](const double* q, double E) {
@@ -437,7 +459,7 @@ void test_free_packet() {
         const double k0 = strong ? 20.0 : 2.0;
         const double T = strong ? 4.0 : 10.0;
         Sim s = sim_make(1, 1, 2048, 1, 1, 160.0, p);
-        const Packet pk = {{0, 0, -30.0}, {1, 1, 1.5}, {0, 0, k0}, {0, 0, 1}, true};
+        const Packet pk = gauss({0, 0, -30.0}, {1, 1, 1.5}, {0, 0, k0}, {0, 0, 1}, true);
         packet_init(s.g, s.p, s.fft, pk, s.psi);
         const Obs o0 = observe(s.g, s.p, s.V, s.psi);
         const double vg = k_average(s.g, s.p, s.fft, s.psi, s.work,
@@ -454,7 +476,7 @@ void test_free_packet() {
     {
         // motion along x with spin along z: the Dirac spin is reduced to <m c^2 / E>
         Sim s = sim_make(1024, 1, 1, 80.0, 1, 1, Params{1.0, 1.0, 10.0});
-        const Packet pk = {{0, 0, 0}, {1.5, 1, 1}, {20.0, 0, 0}, {0, 0, 1}, true};
+        const Packet pk = gauss({0, 0, 0}, {1.5, 1, 1}, {20.0, 0, 0}, {0, 0, 1}, true);
         packet_init(s.g, s.p, s.fft, pk, s.psi);
         const double ref = k_average(s.g, s.p, s.fft, s.psi, s.work,
                                      [&](const double*, double E) { return rest_energy(s.p) / E; });
@@ -469,11 +491,17 @@ void test_free_packet() {
     {
         // cigar-shaped packet along an oblique direction: widths along and across it
         Sim s = sim_make(32, 32, 32, 16.0, 16.0, 16.0, Params{1.0, 1.0, 10.0});
-        Packet pk = {{1.0, -0.5, 0.25}, {1, 1, 1}, {0, 0, 0}, {0, 0, 1}, false};
-        pk.along = 1.0;
-        pk.across = 0.7;
+        Packet pk = packet_make("cigar");
+        pk.r0[0] = 1.0;
+        pk.r0[1] = -0.5;
+        pk.r0[2] = 0.25;
+        pk.positive = 0;
+        packet_set(pk, "along", 1.0);
+        packet_set(pk, "across", 0.7);
         const double ax[3] = {0.0, 0.6, 0.8};
-        for (int d = 0; d < 3; ++d) pk.axis[d] = 3.0 * ax[d];  // length of the axis vector must not matter
+        packet_set(pk, "ax", 3.0 * ax[0]);  // the length of the direction vector must not matter
+        packet_set(pk, "ay", 3.0 * ax[1]);
+        packet_set(pk, "az", 3.0 * ax[2]);
         packet_init(s.g, s.p, s.fft, pk, s.psi);
         double along2 = 0.0, across2 = 0.0;
         for (int iz = 0; iz < 32; ++iz)
@@ -497,7 +525,7 @@ void test_free_packet() {
         const Params p = {1.0, 1.0, 5.0};
         Sim s = sim_make(32, 32, 32, 16.0, 16.0, 16.0, p);
         const double dir[3] = {1.0 / std::sqrt(6.0), 2.0 / std::sqrt(6.0), -1.0 / std::sqrt(6.0)};
-        Packet pk = {{0, 0, 0}, {1.0, 0.8, 1.2}, {2.0, -1.0, 1.5}, {1, 2, -1}, true};
+        Packet pk = gauss({0, 0, 0}, {1.0, 0.8, 1.2}, {2.0, -1.0, 1.5}, {1, 2, -1}, true);
         packet_init(s.g, s.p, s.fft, pk, s.psi);
         const KObs k0 = observe_k(s.g, s.p, s.fft, s.psi, s.work);
         const Obs o0 = observe(s.g, s.p, s.V, s.psi);
@@ -552,7 +580,7 @@ void test_zitterbewegung() {
     Field4 psi0 = field4_alloc(s.g.N);
 
     // naive packet at rest
-    const Packet rest = {{0, 0, 0}, {1, 1, sigma}, {0, 0, 0}, {0, 0, 1}, false};
+    const Packet rest = gauss({0, 0, 0}, {1, 1, sigma}, {0, 0, 0}, {0, 0, 1}, false);
     packet_init(s.g, s.p, s.fft, rest, psi0);
     const double pm_ref = k_average(s.g, s.p, s.fft, psi0, s.work,
                                     [&](const double*, double E) { return (E - mc2) / (2.0 * E); });
@@ -619,7 +647,7 @@ void test_zitterbewegung() {
     for (int along_x = 0; along_x < 2; ++along_x) {
         Sim m = along_x ? sim_make(256, 1, 1, 40.0, 1, 1, p) : sim_make(1, 1, 256, 1, 1, 40.0, p);
         const int ax = along_x ? 0 : 2;
-        Packet pk = {{0, 0, 0}, {sigma, 1, sigma}, {0, 0, 0}, {0, 0, 1}, false};
+        Packet pk = gauss({0, 0, 0}, {sigma, 1, sigma}, {0, 0, 0}, {0, 0, 1}, false);
         pk.k0[ax] = 2.0;
         packet_init(m.g, m.p, m.fft, pk, m.psi);
         field4_copy(m.g.N, m.psi, psi0);
@@ -685,7 +713,7 @@ void same_equations(Sim& s, const Packet& pk, double T, long split_steps, double
 void test_potential() {
     section("6. Scattering by a barrier in 1D, c = 10: split-operator against RK4");
     const Params p = {1.0, 1.0, 10.0};
-    const Packet pk = {{0, 0, -6.0}, {1, 1, 1.0}, {0, 0, 2.0}, {0, 0, 1}, true};
+    const Packet pk = gauss({0, 0, -6.0}, {1, 1, 1.0}, {0, 0, 2.0}, {0, 0, 1}, true);
     const PotTerm pot = term("gauss", {{"V0", 1.5}, {"w", 0.7}});
     const double T = 5.0;
     const Stencil st = stencil_make(6);
@@ -759,7 +787,7 @@ void test_potential() {
 double probe_mismatch(int nz, double* transmitted) {
     const Params p = {1.0, 1.0, 10.0};
     Sim s = sim_make(1, 1, nz, 1, 1, 32.0, p);
-    const Packet pk = {{0, 0, -6.0}, {1, 1, 1.0}, {0, 0, 2.0}, {0, 0, 1}, true};
+    const Packet pk = gauss({0, 0, -6.0}, {1, 1, 1.0}, {0, 0, 2.0}, {0, 0, 1}, true);
     const PotTerm pot = term("gauss", {{"V0", 1.5}, {"w", 0.7}});
     const Probe probe = {2, 3.0, 14.0};
     potential_add(s.g, pot, s.V);
@@ -802,7 +830,7 @@ void test_spin_symmetry_1d() {
     const PotTerm pot = term("gauss", {{"V0", -1.0}, {"w", 1.0}});
     potential_add(up.g, pot, up.V);
     potential_add(dn.g, pot, dn.V);
-    Packet pk = {{0, 0, -6.0}, {1, 1, 1.0}, {0, 0, 2.0}, {0, 0, 1}, true};
+    Packet pk = gauss({0, 0, -6.0}, {1, 1, 1.0}, {0, 0, 2.0}, {0, 0, 1}, true);
     packet_init(up.g, p, up.fft, pk, up.psi);
     pk.spin[2] = -1.0;
     packet_init(dn.g, p, dn.fft, pk, dn.psi);
@@ -831,7 +859,7 @@ void test_cross_check_multi_d() {
     {
         Sim s = sim_make(64, 64, 1, 16.0, 16.0, 1, p);
         const PotTerm pot = term("gauss", {{"V0", -1.0}, {"w", 1.2}, {"x0", 1.0}, {"y0", 0.5}});
-        const Packet pk = {{-2.0, 0, 0}, {1.5, 1.5, 1}, {0.6, -0.3, 0}, {1, 0, 1}, true};
+        const Packet pk = gauss({-2.0, 0, 0}, {1.5, 1.5, 1}, {0.6, -0.3, 0}, {1, 0, 1}, true);
         potential_add(s.g, pot, s.V);
         double d[2];
         same_equations(s, pk, 1.0, 500, d);
@@ -843,7 +871,7 @@ void test_cross_check_multi_d() {
     {
         Sim s = sim_make(16, 16, 32, 8.0, 8.0, 16.0, p);
         const PotTerm pot = term("helix", {{"V0", -1.0}, {"w", 1.0}, {"R", 1.5}, {"pitch", 16.0}});
-        const Packet pk = {{1.5, 0, -3.0}, {1.0, 1.0, 1.5}, {0.2, -0.3, 1.0}, {1, 1, 0}, true};
+        const Packet pk = gauss({1.5, 0, -3.0}, {1.0, 1.0, 1.5}, {0.2, -0.3, 1.0}, {1, 1, 0}, true);
         potential_add(s.g, pot, s.V);
         double d[2];
         same_equations(s, pk, 1.0, 500, d);
@@ -889,7 +917,7 @@ double soc_run(double c, double spin, double phase, Field4* keep) {
     const Params p = {1.0, 1.0, c};
     Sim s = sim_make(64, 32, 1, 32.0, 16.0, 1, p);
     const PotTerm pot = term("gauss", {{"V0", kSocV0}, {"w", kSocW}});
-    const Packet pk = {{kSocX0, 0, 0}, {kSocS0, kSocS0, 1}, {kSocK0, 0, 0}, {0, 0, spin}, true};
+    const Packet pk = gauss({kSocX0, 0, 0}, {kSocS0, kSocS0, 1}, {kSocK0, 0, 0}, {0, 0, spin}, true);
     potential_add(s.g, pot, s.V);
     packet_init(s.g, s.p, s.fft, pk, s.psi);
     const long steps = static_cast<long>(std::ceil(kSocT / (phase * p.hbar / (2.0 * rest_energy(p)))));
@@ -910,7 +938,7 @@ void test_spin_orbit_2d() {
         //   <r> - r0 = -< c hbar (s x q) / (2 E (E + m c^2)) >,   (s x q)_y = q_x for s along z
         const Params p = {1.0, 1.0, 10.0};
         Sim s = sim_make(64, 64, 1, 32.0, 32.0, 1, p);
-        const Packet pk = {{kSocX0, 0, 0}, {kSocS0, kSocS0, 1}, {kSocK0, 0, 0}, {0, 0, 1}, true};
+        const Packet pk = gauss({kSocX0, 0, 0}, {kSocS0, kSocS0, 1}, {kSocK0, 0, 0}, {0, 0, 1}, true);
         packet_init(s.g, s.p, s.fft, pk, s.psi);
         const Obs o = observe(s.g, s.p, s.V, s.psi);
         const double ref = k_average(s.g, s.p, s.fft, s.psi, s.work, [&](const double* q, double E) {
@@ -1081,13 +1109,12 @@ void test_angular_momentum() {
         // ring-current packets carry L_z = M; a displaced moving Gaussian carries r0 x k0
         Sim s = sim_make(64, 64, 1, 16.0, 16.0, 1, Params{1.0, 1.0, 10.0});
         Vectors v = vectors_make(s, zero);
-        Packet pk = {{0, 0, 0}, {1.0, 1.0, 1}, {0, 0, 0}, {0, 0, 1}, false};
+        Packet pk = ring(1.0, 1, {0, 0, 1}, false);
         double L[3];
-        pk.vortex = 1;
         packet_init(s.g, s.p, s.fft, pk, s.psi);
         orbital(s, v, L);
         below("ring-current packet M = 1: L_z - 1", L[2] - 1.0, 1e-10);
-        pk.vortex = -2;
+        packet_set(pk, "M", -2.0);
         packet_init(s.g, s.p, s.fft, pk, s.psi);
         orbital(s, v, L);
         below("ring-current packet M = -2: L_z + 2", L[2] + 2.0, 1e-10);
@@ -1097,7 +1124,7 @@ void test_angular_momentum() {
     {
         Sim s = sim_make(32, 32, 32, 16.0, 16.0, 16.0, Params{1.0, 1.0, 5.0});
         Vectors v = vectors_make(s, zero);
-        const Packet pk = {{1.0, -2.0, 0.5}, {0.7, 0.7, 0.7}, {0.5, 1.0, -0.7}, {1, 2, -1}, false};
+        const Packet pk = gauss({1.0, -2.0, 0.5}, {0.7, 0.7, 0.7}, {0.5, 1.0, -0.7}, {1, 2, -1}, false);
         packet_init(s.g, s.p, s.fft, pk, s.psi);
         double L0[3], L1[3];
         orbital(s, v, L0);
@@ -1128,7 +1155,7 @@ void test_angular_momentum() {
         Sim s = sim_make(128, 128, 1, 40.0, 40.0, 1, Params{1.0, 1.0, 10.0});
         potential_add(s.g, term("gauss", {{"V0", -1.0}, {"w", 1.5}}), s.V);
         Vectors v = vectors_make(s, zero);
-        const Packet pk = {{-5.0, 1.5, 0}, {1.2, 1.2, 1}, {2.0, 0, 0}, {0, 0, 1}, true};
+        const Packet pk = gauss({-5.0, 1.5, 0}, {1.2, 1.2, 1}, {2.0, 0, 0}, {0, 0, 1}, true);
         packet_init(s.g, s.p, s.fft, pk, s.psi);
         double L0[3], L1[3];
         orbital(s, v, L0);
@@ -1151,8 +1178,7 @@ void test_angular_momentum() {
         Sim s = sim_make(64, 64, 1, 16.0, 16.0, 1, Params{1.0, 1.0, c});
         potential_add(s.g, term("gauss", {{"V0", V0}, {"w", w}}), s.V);
         Vectors v = vectors_make(s, zero);
-        Packet pk = {{0, 0, 0}, {sg, sg, 1}, {0, 0, 0}, {1, 0, 0}, false};
-        pk.vortex = 1;
+        Packet pk = ring(sg, 1, {1, 0, 0}, false);
         packet_init(s.g, s.p, s.fft, pk, s.psi);
         double om[3];
         pauli_rate(s, v, om);
@@ -1215,7 +1241,7 @@ void test_energy_and_filter() {
         Sim s = sim_make(64, 64, 1, 24.0, 24.0, 1, p);
         const double V0 = -2.0, w = 1.5, sx = 1.2, sy = 0.9, x0 = 0.5, y0 = -0.3;
         potential_add(s.g, term("gauss", {{"V0", V0}, {"w", w}}), s.V);
-        const Packet pk = {{x0, y0, 0}, {sx, sy, 1}, {1.5, -0.5, 0}, {0, 0, 1}, true};
+        const Packet pk = gauss({x0, y0, 0}, {sx, sy, 1}, {1.5, -0.5, 0}, {0, 0, 1}, true);
         packet_init(s.g, s.p, s.fft, pk, s.psi);
         const double mc2 = rest_energy(p);
         const double kin = k_average(s.g, s.p, s.fft, s.psi, s.work, [&](const double*, double E) { return E - mc2; });
@@ -1239,8 +1265,7 @@ void test_energy_and_filter() {
         Field4 acc = field4_alloc(s.g.N), start = field4_alloc(s.g.N);
         potential_add(s.g, term("gauss", {{"V0", -9.0}, {"w", 1.0}}), s.V);
         const double sg = 1.0 / std::sqrt(6.0);
-        Packet pk = {{0, 0, 0}, {sg, sg, 1}, {0, 0, 0}, {0, 0, 1}, true};
-        pk.vortex = 1;
+        Packet pk = ring(sg, 1, {0, 0, 1}, true);
         packet_init(s.g, s.p, s.fft, pk, s.psi);
         const double dt = 0.4 * p.hbar / (2.0 * rest_energy(p) + 9.0);
 
