@@ -6,7 +6,9 @@ One electron obeying the time-dependent Dirac equation
 
 in a periodic Cartesian box, in one, two or three dimensions (an axis with a
 single grid point is switched off). Four components, no second quantisation,
-no spin-orbit term put in by hand. What is assumed and what follows is in
+no spin-orbit term put in by hand. The same run can be made by the
+Schroedinger equation instead (`equation = schroedinger`): same grid, same
+potential, same initial wave function. What is assumed and what follows is in
 `docs/theory.pdf`.
 
 ## Build and check
@@ -28,15 +30,15 @@ which override the file:
 
     ./build/dirac_sim --help                        # every parameter, with its default
     ./build/dirac_sim configs/well.cfg              # run a file
-    ./build/dirac_sim configs/well.cfg --c 5 --spin 0 0 -1 --save mine.cfg
+    ./build/dirac_sim configs/well.cfg --c 5 --spinor 0 1 0 0 --save mine.cfg
 
     # configs/well.cfg
     n = 64 64 1                     # points per axis; 1 switches the axis off
     L = 32 32 1                     # box lengths
     c = 10
-    r0 = -6 0 0
-    k0 = 2 0 0
-    spin = 0 0 1
+    r0 = -6 0 0                     # where the packet is (x y z)
+    k0 = 2 0 0                      # its mean wavevector (x y z)
+    spinor = 1 0 0 0                # the four amplitudes of the wave function
     packet = gauss sx=1.5 sy=1.5    # the envelope of the initial packet
     pot = gauss V0=-0.1 w=1.5       # a term of the potential; repeat to add terms
     span = 6                        # total time
@@ -55,7 +57,7 @@ Ready-made runs are in `configs/`:
 | file | what it shows |
 |---|---|
 | `free.cfg` | a free electron at rest, physical `c`, 1D: the packet spreads |
-| `barrier.cfg` | 1D, the same electron packet at physical `c` hitting a smooth Gaussian barrier |
+| `barrier.cfg` | 1D, a moving packet at physical `c` meeting a smooth Gaussian barrier; with `--equation schroedinger` the same by the Schroedinger equation |
 | `zitterbewegung.cfg` | a packet with empty lower components at `c = 1`: the trembling and its cause |
 | `well.cfg` | 2D, a packet passing through a shallow round well: spin up and down are deflected oppositely |
 | `flyby.cfg` | 2D, a packet hitting a narrow deep well, with a detector |
@@ -65,16 +67,74 @@ Ready-made runs are in `configs/`:
 
 The run has three ingredients, and the code keeps them apart:
 
-- **the initial state** - a packet: where it is, how it moves, its spin, and
-  an envelope chosen from the table `kEnvelopes` in `src/packet.hpp`;
+- **the initial state** - one function of position (an envelope chosen from
+  the table `kEnvelopes` in `src/packet.hpp`, placed at `r0`, carrying the
+  wavevector `k0`) times four amplitudes, the `spinor`;
 - **the local term** `V(r)` - a sum of terms, each a shape from the table
   `kShapes` in `src/potential.hpp` with its own numbers;
-- **the kinetic operator** `T = c alpha.p + (beta - 1) m c^2` - one fixed
-  kernel, `src/kinetic.hpp`.
+- **the kinetic operator** `T`, which is the equation: `c alpha.p +
+  (beta - 1) m c^2` for `equation = dirac`, `p^2 / 2m` for
+  `equation = schroedinger` - one kernel each, `src/kinetic.hpp`.
 
 A new envelope or a new shape of potential is one function and one row of its
 table; the command line, the config files, the help text and the window pick
 it up from there.
+
+## The initial condition
+
+The equation is of first order in time, so the wave function at `t = 0` is all
+the initial data there is: four complex functions of position. A run builds
+them as
+
+    Psi_a(r, 0) = f(r) w_a,   a = 1..4,     f(r) = envelope(r - r0) exp(i k0.(r - r0))
+
+`r0`, `k0` and the widths in `packet` have three numbers each because they are
+vectors in space; `spinor` has four because the wave function has four
+components. The amplitudes are complex (`1`, `-0.5`, `i`, `1+2i`), and only
+their ratios matter: the wave function is normalised afterwards.
+
+| `spinor` | with `basis = energy` (the default) |
+|---|---|
+| `1 0 0 0` | an electron with spin up |
+| `0 1 0 0` | spin down |
+| `1 1 0 0`, `1 i 0 0` | spin along x, along y; `cos(theta/2)` and `sin(theta/2) e^(i phi)` point it anywhere |
+| `0 0 1 0` | a packet of negative energy, spin up: it moves against its momentum |
+
+`basis` says what the four numbers are amplitudes of. With `energy` they are
+the amplitudes of the four free solutions of every momentum: positive energy
+with spin up and down, then negative energy with spin up and down. With
+`components` they are the components `psi1..psi4` themselves; `1 0 0 0` is
+then the first component alone, which is not an electron at rest or in uniform
+motion but a mixture with negative-energy solutions (`zitterbewegung.cfg`):
+its mean velocity and kinetic energy start at zero whatever `k0` is.
+
+There is no separate initial velocity. The packet carries the momentum
+`hbar k0`, and its velocity follows from the equation: `c^2 p / E` for the
+Dirac equation, `p / m` for the Schroedinger equation (in atomic units and far
+below `c` both are numerically `k0`). The log of a run prints it, the window
+shows it under `k0`, and the columns `vx vy vz` give the mean velocity the
+state really has.
+
+## The same system by the Schroedinger equation
+
+`equation = schroedinger` solves `i hbar dpsi/dt = (p^2 / 2m + V) psi` for the
+two-component wave function (spin up, spin down; the last two amplitudes of
+the spinor must be zero) on the same grid, with the same potential, envelope,
+`r0`, `k0`, spin and time step. Only the kinetic kernel differs, so the two
+runs can be laid over each other row by row:
+
+    ./build/dirac_sim configs/barrier.cfg --series dirac.csv
+    ./build/dirac_sim configs/barrier.cfg --equation schroedinger --series schroedinger.csv
+
+In the window: run, switch `equation`, run again with `keep earlier runs`.
+The two components do not mix, so the spin does not move; whatever the spin
+does in the Dirac run is absent here. The columns keep their meaning:
+`kinetic` is `<p^2 / 2m>`, `vx vy vz` is `<p> / m`, the current density is
+`(hbar / m) Im psi^+ grad psi`; `lower`, `p_minus`, `n3`, `n4` are zero and
+`soc_factor` is one. The Dirac current also contains the current that
+circulates about the spin, which the Schroedinger current lacks: pictures of
+`jx jy jz` differ by it, the flux through the detector does not. `stepper =
+rk4` integrates the Dirac equation only.
 
 ## The window
 
@@ -82,9 +142,13 @@ it up from there.
 
 On the left, every parameter of the run, drawn from the same tables as the
 command line, and the same config files, loaded and saved. On the right, the
-wave function of the run - any of `rho`, `j`, `s`, `V` on the line of a 1D
+wave function of the run - any of `rho`, `j`, `s`, the densities `rho1..rho4`
+of the four components, or `V`, on the line of a 1D
 grid, the plane of a 2D grid, or a plane through a 3D grid (cut at a point or
-integrated across) - and two plots of the observables against time.
+integrated across) - and two plots of the observables against time. At the
+start the plots show the conservation laws: the norm and the energy, each as
+its change since `t = 0` (the box `change since t = 0`; `columns` puts any
+other observable there).
 `Run` starts a run of the parameters as they stand; with `keep earlier runs`
 the rows of the runs before stay in the plots, each named by what it changed.
 A plot showing a single observable tells the runs apart by colour.
@@ -111,15 +175,17 @@ Every output row carries (columns are named in the first line of the CSV):
 
 | columns | meaning |
 |---|---|
+| `norm` | the integral of `Psi^+ Psi`; the step is unitary, so it stays 1 to rounding |
 | `energy`, `kinetic`, `potential` | energy counted from `m c^2`; the kinetic part is exact (Fourier space) |
-| `x y z`, `wx wy wz`, `vx vy vz` | mean position, rms widths, `<c alpha>` |
+| `x y z`, `wx wy wz`, `vx vy vz` | mean position, rms widths, mean velocity (`<c alpha>`; `<p> / m` for Schroedinger) |
 | `sx sy sz` | `<Sigma>`; its direction also moves with the momentum distribution |
 | `mx my mz` | mean spin (rest-frame spin of every momentum component): use this to follow a spin rotation |
 | `lx ly lz` | orbital angular momentum about `origin`; `L + Sigma/2` is what the equation conserves |
 | `rate_x rate_y rate_z` | spin precession rate that first-order (Pauli) theory predicts for this wave function |
 | `turn_*`, `first_*` | angle by which the mean spin has turned so far, and the time integral of `rate_*`; their ratio compares the full equation with first order |
 | `soc_factor` | relativistic reduction of the spin-orbit coefficient for the momenta present |
-| `lower`, `p_minus` | weight of the lower components; weight of negative-energy solutions - the one-electron reading holds while the latter is small |
+| `n1 n2 n3 n4` | weight of each of the four components; they add up to 1 |
+| `lower`, `p_minus` | weight of the lower components, `n3 + n4`; weight of negative-energy solutions - the one-electron reading holds while the latter is small |
 | `probe_norm`, `probe_s*`, `flux_lo`, `flux_hi` | the detector slab: probability inside, spin inside, current through its two faces |
 
 `filter_tau` first turns the packet into a stationary state of the potential
@@ -148,14 +214,14 @@ depths, widths or spins, and prints a table.
 | file | content | on a GPU |
 |---|---|---|
 | `src/core.hpp` | complex number, parameters, grid, four-component field | data layout |
-| `src/kinetic.hpp` | the kinetic operator `T` in Fourier space and its exponential | pointwise kernel |
+| `src/kinetic.hpp` | the kinetic operator `T` of each equation in Fourier space and its exponential | pointwise kernel |
 | `src/potential.hpp` | the local term `V` as a sum of named shapes (table `kShapes`) | host |
-| `src/packet.hpp` | the initial packet; its envelopes (table `kEnvelopes`) | host |
+| `src/packet.hpp` | the initial condition: envelope (table `kEnvelopes`) times spinor | host |
 | `src/split.hpp` | split-operator step, exact free evolution (main integrator) | two pointwise kernels + FFT |
 | `src/fft.hpp` | Fourier transform over the active axes | replaced by cuFFT |
 | `src/rhs.hpp` | finite-difference right-hand side | stencil kernel |
 | `src/rk4.hpp` | Runge-Kutta 4 (cross-check of the main integrator) | pointwise kernels |
-| `src/observe.hpp` | densities, expectation values, mean spin, angular momentum, Pauli rate, detector | reductions (+ FFT) |
+| `src/observe.hpp` | densities, current, expectation values, mean spin, angular momentum, Pauli rate, detector | reductions (+ FFT) |
 | `src/filter.hpp` | energy filter: stationary states from the time evolution | pointwise kernel |
 | `src/params.hpp` | every parameter, described once: the table behind the command line, the config files, the help and the window | host |
 | `src/run.hpp` | the engine: one run from a configuration to rows of observables | host |
@@ -186,3 +252,11 @@ may be given instead; it is shortened in the same way.
 
 At the physical `c = 137.036` this means `dt ~ 5e-6` atomic units. Lowering
 `c` enlarges all relativistic effects and is the natural scan parameter.
+
+A `dt` given by hand may be longer than the period `2 pi hbar / 2 m c^2`
+(`1.67e-4` atomic units) when the potential is smooth, but not near a whole
+number of such periods: there the error of the step adds up instead of
+averaging out. In `barrier.cfg` the energy is conserved to `4e-11` with
+`dt = 1e-4` and to `4e-10` with `dt = 4.18e-4` (2.5 periods), but only to
+`6e-7` with `dt = 5e-4` (2.99 periods). The Schroedinger run takes the same
+step as the Dirac run, so that their rows fall on the same times.

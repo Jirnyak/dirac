@@ -52,6 +52,22 @@ $\alpha_i=\bigl(\begin{smallmatrix}0&\sigma_i\\ \sigma_i&0\end{smallmatrix}\bigr
 $\beta=\mathrm{diag}(1,1,-1,-1)$, $\Sigma_i=\mathrm{diag}(\sigma_i,\sigma_i)$.
 \emph{Check:} Test 1 compares the hand-written kernels with these explicit matrices ($10^{-14}$).
 
+Written out with $\vect p=-i\hbar\nabla$, with the potential $V$ of assumption 4 and with the energy counted from
+$\mc$ (which removes a common phase and nothing else), the equation is four coupled equations of first order for
+four complex functions $\psi_1,\dots,\psi_4$:
+\begin{align}
+i\hbar\,\partial_t\psi_1 &= V\psi_1 - i\hbar c\,\bigl[\partial_z\psi_3+(\partial_x-i\partial_y)\psi_4\bigr],\nonumber\\
+i\hbar\,\partial_t\psi_2 &= V\psi_2 - i\hbar c\,\bigl[(\partial_x+i\partial_y)\psi_3-\partial_z\psi_4\bigr],\nonumber\\
+i\hbar\,\partial_t\psi_3 &= (V-2\mc)\,\psi_3 - i\hbar c\,\bigl[\partial_z\psi_1+(\partial_x-i\partial_y)\psi_2\bigr],\nonumber\\
+i\hbar\,\partial_t\psi_4 &= (V-2\mc)\,\psi_4 - i\hbar c\,\bigl[(\partial_x+i\partial_y)\psi_1-\partial_z\psi_2\bigr].
+\label{eq:rows}
+\end{align}
+The components are ordinary functions; the $4\times4$ matrices are the constant coefficients that couple them.
+$\psi_1,\psi_2$ are the upper pair (spin up, spin down), $\psi_3,\psi_4$ the lower pair, and the derivatives couple
+only one pair to the other. In one dimension along $z$ the system falls apart into $(\psi_1,\psi_3)$ and
+$(\psi_2,\psi_4)$, which never mix. Being of first order in time, the equations need $\Psi(\vect r,0)$ as initial
+data and nothing else (Step~\ref{st:initial}).
+
 \step{2}{The free particle has two signs of energy}
 For each momentum $H_0$ has eigenvalues $\pm E$, $E=\sqrt{c^2p^2+m^2c^4}$. The positive-energy spinor is
 \begin{equation}
@@ -424,7 +440,90 @@ difference is the offset of the first column. At the end of these runs the scatt
 of the box. The count in the slab does not suffer: in a box twice as long across the slab the
 difference and the asymmetry at depth 36, $c=10$ are the same to three digits ($0.00817$ and $1.74\%$).
 
-\step{13}{Units and the role of $c$}\label{st:units}
+\step{13}{The initial condition: four amplitudes}\label{st:initial}
+The equations \eqref{eq:rows} are of first order in time, so the wave function at $t=0$ is all the initial data:
+four complex functions of position. (The Klein--Gordon equation of Step 1 would need $\psi$ and $\partial_t\psi$;
+here the lower pair plays the part of that second datum, since it fixes $\partial_t$ of the upper pair.) A run
+builds them as one function of position times four numbers,
+\begin{equation}
+\Psi_a(\vect r,0)=f(\vect r)\,w_a,\quad a=1,\dots,4,\qquad
+f(\vect r)=g(\vect r-\vect r_0)\,e^{i\vect k_0\cdot(\vect r-\vect r_0)} ,
+\label{eq:initial}
+\end{equation}
+with an envelope $g$ centred at $\vect r_0$, a mean wavevector $\vect k_0$ and a spinor $w\in\mathbb C^4$, of which
+only the ratios matter because $\Psi$ is normalised afterwards. $\vect r_0$ and $\vect k_0$ have three numbers
+because they are vectors in space, $w$ has four because $\Psi$ has four components.
+
+The four numbers can be read in two ways (\texttt{basis}). As the \emph{components} themselves, \eqref{eq:initial}
+is taken literally. As amplitudes of the \emph{free solutions} of every momentum,
+\begin{equation}
+\Psi(\vect k,0)=U^\dagger(\vect k)\,w\,f(\vect k),\qquad
+U^\dagger(\vect k)=\frac{E+\mc-\beta\,\vect\alpha\!\cdot\!\vect q}{\sqrt{2E(E+\mc)}},\quad \vect q=c\hbar\vect k,
+\end{equation}
+where $U$ is the unitary matrix that diagonalises the kinetic operator, $UKU^\dagger=\beta E$ (the free
+Foldy--Wouthuysen transformation~\cite{Foldy1950}): $w_1,w_2$ are then the amplitudes of positive energy with
+spin up and down, $w_3,w_4$ those of negative energy. $w=(\chi,0)$ gives $u(\vect p)$ of \eqref{eq:u} for every
+momentum, the electron proper; $w=(0,\chi)$ a packet of negative energy. Since $U$ is unitary the momentum
+distribution $|f(\vect k)|^2$ is the same for every $w$, and exactly
+\begin{equation}
+P_-=\frac{|w_3|^2+|w_4|^2}{|w|^2},\qquad
+\text{mean spin}=\frac{w^\dagger\vect\Sigma\,w}{|w|^2},\qquad
+\langle T\rangle=(1-2P_-)\langle E\rangle-\mc ,
+\end{equation}
+while a packet of pure negative energy has $\langle\vect v\rangle=-\langle c^2\vect p/E\rangle$: it moves against
+its momentum. The first two amplitudes are the spin, $\chi=(\cos\frac\theta2,\;\sin\frac\theta2\,e^{i\phi})$ for
+the direction with polar angle $\theta$ and azimuth $\phi$: $(1,0)$ up, $(0,1)$ down, $(1,1)$ along $x$, $(1,i)$
+along $y$.
+
+There is no separate initial velocity. What \eqref{eq:initial} carries is the momentum $\hbar\vect k_0$; the
+velocity follows from the equation, $\partial E/\partial\vect p=c^2\vect p/E$ (Step 3). It is the velocity of the
+state only if the state is made of positive energies: read as components, $w=(\chi,0)$ has
+$\langle\vect v\rangle=0$ and $\langle T\rangle=0$ at $t=0$ whatever $\vect k_0$ is (Step 4), which is why the
+free solutions are the default reading.
+
+The code also reports the weight $n_a=\int|\psi_a|^2$ of each component and its density. For an electron with
+spin up in one dimension $n_2=n_4=0$ at all times, by \eqref{eq:rows}, and $n_3=\langle(E-\mc)/2E\rangle$ for the
+free packet ($1.0\%$ at $c=10$, $k_0=2$; $1.5\times10^{-5}$ at the physical $c$ and $k_0=1$).
+\emph{Check:} Test 14: the three relations above for random complex $w$ ($10^{-15}$), the two pure cases, $n_3$
+($10^{-17}$), and $n_2+n_4=0$ exactly after scattering by a barrier.
+
+\step{14}{The same system by the Schr\"odinger equation}\label{st:schroedinger}
+The equation of motion is a parameter of the run (\texttt{equation}). The Schr\"odinger equation
+\begin{equation}
+i\hbar\,\partial_t\psi=\Bigl[\frac{p^2}{2m}+V\Bigr]\psi
+\end{equation}
+is solved for the two-component wave function (spin up, spin down) on the same grid, with the same potential and
+the same initial condition \eqref{eq:initial} with $w=(\chi,0)$. Everything is shared except the kinetic operator:
+$T=\hbar^2k^2/2m$ is a number for every $\vect k$, so its exponential in the split step
+(Step~\ref{st:integration}) is a phase, the two components never mix, and the two readings of $w$ coincide. The
+Dirac packet with the same $w$ read as free solutions is its counterpart: the same momentum distribution and the
+same mean spin. The time step is that of the Dirac run, so that the rows of the two runs fall on the same times.
+
+What is measured keeps its meaning with $\vect v=\partial H/\partial\vect p$ in place of $c\vect\alpha$:
+\begin{equation}
+\langle T\rangle=\Bigl\langle\frac{p^2}{2m}\Bigr\rangle,\qquad
+\langle\vect v\rangle=\frac{\langle\vect p\rangle}{m},\qquad
+\vect j=\mathrm{Re}\,\psi^\dagger\vect v\,\psi=\frac{\hbar}{m}\,\mathrm{Im}\,\psi^\dagger\nabla\psi ,
+\end{equation}
+and $P_-=0$, the mean spin is $\langle\vect\sigma\rangle$. The two currents differ already at order $c^0$: the
+Dirac current $c\,\Psi^\dagger\vect\alpha\Psi$ contains the current that circulates about the spin,
+$\nabla\times(\hbar/2m)\,\Psi^\dagger\vect\sigma\Psi$ to lowest order~\cite{Ohanian1986}, which has no divergence
+and no flux through a whole plane of the box. For a packet at rest with spin up the Schr\"odinger current
+vanishes and the Dirac current is that circulation, to $8\times10^{-4}$ at $c=20$ and $2\times10^{-4}$ at $c=40$.
+
+\emph{What the comparison shows.} For the packet and barrier of Test 6 the difference Dirac minus Schr\"odinger
+in the mean position after the collision is $-0.1888$, $-0.0489$, $-0.0123$ at $c=10,20,40$: times $c^2$ it is
+$-18.88$, $-19.55$, $-19.73$, tending to $-19.79$: the two equations differ at order $1/c^2$ and not
+before; the probability beyond the barrier behaves the same way ($-0.48/c^2$). At the physical $c$
+(\texttt{configs/barrier.cfg}) the transmitted probabilities are $0.407745$ and $0.407754$, and the kinetic
+energies differ by $1.134\times10^{-5}$, which is $\langle p^4\rangle/8m^3c^2$, the mass--velocity term of
+\eqref{eq:pauli}. The spin is a spectator: in the well of Test 10 the difference of the sideways velocity between
+spin up and spin down is $2.3\times10^{-4}$ for the Dirac equation and $3\times10^{-17}$ here.
+\emph{Check:} Test 15: free packet against the closed form with $\hbar,m\neq1$ ($2\times10^{-15}$), order of the
+splitting, continuity with $\vect j$, $\int\vect j=\langle\vect v\rangle$ for both equations ($10^{-14}$), and the
+ratios $D(c)/D(2c)=3.86$ and $3.96$ against $4\,(1\pm6/c^2)$.
+
+\step{15}{Units and the role of $c$}\label{st:units}
 The parameters are $(\hbar,m,c)$. Atomic units are $\hbar=m=1$, $c=137.036$.
 
 \begin{center}
@@ -443,7 +542,7 @@ Zitterbewegung period $\pi\hbar/\mc$ & $1.67\times10^{-4}$ & $4.05\times10^{-21}
 effects scale as $1/c^2$ exactly, so they can be computed at $c=10$--$20$ and rescaled; and by Step~\ref{st:well}
 a scan in $c$ is a scan in the narrowness of the potential.
 
-\step{14}{How the equation is integrated}
+\step{16}{How the equation is integrated}\label{st:integration}
 \textbf{Split-operator (main).} With $T=c\,\vect\alpha\!\cdot\!\vect p+(\beta-1)\mc$, diagonal in $\vect k$ up to a
 $4\times4$ matrix, and $V$ diagonal in $\vect r$~\cite{Braun1999,Mocken2008,Bauke2011},
 \begin{equation}
@@ -455,6 +554,30 @@ which only moves the zero of energy to $\mc$. Each factor is unitary. For $V=0$ 
 $(2\mc+\max|V|)\Delta t/\hbar$, the one number that sets the step (\texttt{--phase}, $0.2$ unless given): $0.4$ gives
 about $0.1\%$ on spin--orbit effects, and the error falls by four when the step is
 halved; hence $\Delta t\approx10^{-5}$ a.u.\ at the physical $c$.
+For the Schr\"odinger equation (Step~\ref{st:schroedinger}) $e^{-iT\Delta t/\hbar}$ is the phase
+$e^{-i\hbar k^2\Delta t/2m}$ and the rest is the same.
+
+\noindent\textbf{What is conserved.} Every factor of the step is unitary, so the norm stays $1$ to rounding
+($10^{-11}$ after millions of steps). The energy is conserved by the equation but not exactly by the step: its
+error is bounded, does not drift, and falls as $\Delta t^2$. A step longer than the period
+$T_g=2\pi\hbar/2\mc$ of the gap ($1.67\times10^{-4}$ a.u.) is usable in a smooth potential, with one exception.
+For \texttt{configs/barrier.cfg} (physical $c$, $V_0=0.6$) the largest $|E(t)-E(0)|$ of the run is
+\begin{center}
+\begin{tabular}{lccccccc}
+\toprule
+$\Delta t/T_g$ & $0.03$ & $0.6$ & $1.2$ & $2.5$ & $2.99$ & $3.5$ & $59.8$\\
+\midrule
+$|\Delta E|$ & $3\times10^{-11}$ & $4\times10^{-11}$ & $2\times10^{-10}$ & $4\times10^{-10}$ & $6\times10^{-7}$
+ & $8\times10^{-10}$ & $4\times10^{-7}$\\
+\bottomrule
+\end{tabular}
+\end{center}
+(the first column is the rule, phase $0.2$).
+Near a whole number of periods the phase between positive- and negative-energy components is the same at every
+step, so what each kick of the potential puts into the negative-energy solutions adds up instead of averaging
+out: $P_-$ reaches $2\times10^{-11}$ there instead of $10^{-16}$, and each unit of it costs $2\mc$ of energy. The
+mean position is affected only in the sixth digit, but a plot of $E(t)$ shows it. A step given by hand should
+therefore stay below $T_g$ or away from its multiples; the rule above does so by construction.
 
 \noindent\textbf{Runge--Kutta 4 with finite differences (cross-check).} RK4 multiplies a mode of frequency $\omega$
 per step by a factor of squared modulus $1-x^6/72+x^8/576$, $x=\omega\Delta t$. The fastest modes are the
@@ -472,7 +595,7 @@ this was larger than the spin--orbit shift~\eqref{eq:shift} itself. The grid cel
 therefore shared between the two sides of the jump (Test 10). What cannot be cured is the meaning of a position
 once the state has spread round the box: moving the cut by $d$ moves the mean position by $L\rho_{\rm far}d$.
 
-\step{15}{How it is checked}
+\step{17}{How it is checked}
 \begin{center}
 \begin{tabular}{p{0.62\textwidth}p{0.28\textwidth}}
 \toprule
@@ -495,6 +618,13 @@ turn meter on a prescribed precession through nine turns & $10^{-11}$\\
 exact energy: kinetic and potential parts vs closed forms & $10^{-12}$\\
 filtered state stationary: $1-|\langle\Psi(0)|\Psi(t)\rangle|$ & $10^{-15}$\\
 2D spin--orbit deflection vs first-order theory & within 2\%\\
+initial condition: $P_-$, mean spin, $\langle T\rangle$ for random amplitudes vs closed forms & $10^{-15}$\\
+1D, spin up: weight of $\psi_2$ and $\psi_4$ after a barrier & exactly $0$\\
+Schr\"odinger: free packet vs the closed-form Gaussian & $2\times10^{-15}$\\
+Schr\"odinger: splitting error and energy error on halving $\Delta t$ & fall by $4.0000$\\
+Schr\"odinger current: detector vs probability arrived; $\int\vect j$ vs $\langle\vect v\rangle$ & $10^{-5}$ ($h^2$); $10^{-14}$\\
+Dirac current of a packet at rest vs the spin current & $2\times10^{-4}$ at $c=40$, as $1/c^2$\\
+Dirac $-$ Schr\"odinger on halving $1/c$ (mean position, transmission) & $3.86$, $3.96$; $4.04$, $4.01$\\
 \bottomrule
 \end{tabular}
 \end{center}

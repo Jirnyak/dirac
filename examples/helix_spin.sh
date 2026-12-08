@@ -25,9 +25,10 @@ R=2
 T=10
 mkdir -p "$OUT"
 
-# guide NAME C SHAPE PITCH W V0 SX SY SZ
+# guide NAME C SHAPE PITCH W V0 W1 W2     (W1 W2: the spin, the first two amplitudes of the
+# spinor: 1 1 along x, across the motion; 1 0 up and 0 1 down, along the axis)
 guide() {
-    name=$1; c=$2; shape=$3; pitch=$4; w=$5; V0=$6; sx=$7; sy=$8; sz=$9
+    name=$1; c=$2; shape=$3; pitch=$4; w=$5; V0=$6; w1=$7; w2=$8
     # unit tangent of the helix at the starting point (R, 0, 0); a tube runs along z
     set -- $(awk -v R="$R" -v p="$pitch" -v s="$shape" 'BEGIN {
         q = (s == "helix") ? 6.283185307179586 / p : 0
@@ -38,7 +39,7 @@ guide() {
     else
         pot="--pot tube V0=$V0 w=$w x0=$R"
     fi
-    "$SIM" "$CFG" --c "$c" --pot none $pot --k0 0 "$1" "$2" --spin "$sx" "$sy" "$sz" --span "$T" \
+    "$SIM" "$CFG" --c "$c" --pot none $pot --k0 0 "$1" "$2" --spinor "$w1" "$w2" 0 0 --span "$T" \
         --series "$OUT/$name.csv" 2> "$OUT/$name.log" &
 }
 
@@ -47,15 +48,15 @@ guide() {
 # channel (w = 1.5) is only a few Compton lengths wide and deeper than m c^2.
 CSCAN="1 1.5 2 3 5 10 20"
 for c in $CSCAN; do
-    guide "helix_c$c"        "$c" helix 16 1.5 -4 1 0 0
-    guide "helix_c${c}_up"   "$c" helix 16 1.5 -4 0 0 1
-    guide "helix_c${c}_down" "$c" helix 16 1.5 -4 0 0 -1
+    guide "helix_c$c"        "$c" helix 16 1.5 -4 1 1
+    guide "helix_c${c}_up"   "$c" helix 16 1.5 -4 1 0
+    guide "helix_c${c}_down" "$c" helix 16 1.5 -4 0 1
 done
 #      name            c  shape  pitch  w    V0  spin
-guide  left_c10        10 helix -16     1.5  -4  1 0 0
-guide  tube_c10        10 tube   16     1.5  -4  1 0 0
-guide  narrow_c10      10 helix  16     1.0  -6  1 0 0
-guide  tight_c10       10 helix   8     1.5  -4  1 0 0
+guide  left_c10        10 helix -16     1.5  -4  1 1
+guide  tube_c10        10 tube   16     1.5  -4  1 1
+guide  narrow_c10      10 helix  16     1.0  -6  1 1
+guide  tight_c10       10 helix   8     1.5  -4  1 1
 wait
 
 # turn_z: angle by which the mean spin has turned about the helix axis

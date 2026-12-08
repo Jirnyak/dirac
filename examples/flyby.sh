@@ -31,23 +31,23 @@ OUT=${OUT:-runs}
 CFG=$(dirname "$0")/../configs/flyby.cfg
 mkdir -p "$OUT"
 
-# fly NAME C V0 SPINZ
+# fly NAME C V0 W1 W2     (W1 W2: the spin, the first two amplitudes of the spinor)
 fly() {
-    "$SIM" "$CFG" --c "$2" --pot none --pot gauss V0="$3" w=0.5 --spin 0 0 "$4" \
+    "$SIM" "$CFG" --c "$2" --pot none --pot gauss V0="$3" w=0.5 --spinor "$4" "$5" 0 0 \
         --series "$OUT/$1.csv" 2> "$OUT/$1.log" &
 }
 
 CSCAN="5 7.0711 10 14.142 20"
 DEPTHS="-1.5 -3 -4.5 -6 -9 -18 -72"
 for c in $CSCAN; do
-    fly "fly_c${c}_V-36_up" "$c" -36 1
-    fly "fly_c${c}_V-36_down" "$c" -36 -1
-    fly "fly_c${c}_V0_up" "$c" 0 1
-    fly "fly_c${c}_V0_down" "$c" 0 -1
+    fly "fly_c${c}_V-36_up" "$c" -36 1 0
+    fly "fly_c${c}_V-36_down" "$c" -36 0 1
+    fly "fly_c${c}_V0_up" "$c" 0 1 0
+    fly "fly_c${c}_V0_down" "$c" 0 0 1
 done
 for V0 in $DEPTHS; do
-    fly "fly_c10_V${V0}_up" 10 "$V0" 1
-    fly "fly_c10_V${V0}_down" 10 "$V0" -1
+    fly "fly_c10_V${V0}_up" 10 "$V0" 1 0
+    fly "fly_c10_V${V0}_down" 10 "$V0" 0 1
 done
 wait
 

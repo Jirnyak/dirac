@@ -1,8 +1,8 @@
 #pragma once
 // Split-operator step (the main time integrator) and the exact free evolution.
 //
-//   H = T + V,   T = c alpha.p + (beta - 1) m c^2   kinetic.hpp, a 4x4 matrix for every k
-//                V = V(r)                           potential.hpp, a number at every r
+//   H = T + V,   T   the kinetic operator of the equation   kinetic.hpp, diagonal in k
+//                V = V(r)                               potential.hpp, a number at every r
 //
 //   Psi(t + dt) = e^{-i V dt/2hbar} F^-1 e^{-i T(k) dt/hbar} F e^{-i V dt/2hbar} Psi(t)
 //
@@ -34,7 +34,7 @@ inline void split_step(const Grid& g, const Params& p, const Fft& fft, const Ste
                        Field4& psi, double dt) {
     potential_phase(g.N, p, V, 0.5 * dt, psi);
     fft_field4(g, fft, psi, false);
-    free_k_step(g, p, st, dt, psi);
+    kinetic_step(g, p, st, dt, psi);
     fft_field4(g, fft, psi, true);
     potential_phase(g.N, p, V, 0.5 * dt, psi);
 }
@@ -43,7 +43,7 @@ inline void split_step(const Grid& g, const Params& p, const Fft& fft, const Ste
 inline void free_propagate(const Grid& g, const Params& p, const Fft& fft, const Stencil* st,
                            double t, Field4& psi) {
     fft_field4(g, fft, psi, false);
-    free_k_step(g, p, st, t, psi);
+    kinetic_step(g, p, st, t, psi);
     fft_field4(g, fft, psi, true);
 }
 

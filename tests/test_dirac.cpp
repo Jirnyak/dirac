@@ -8,6 +8,7 @@
 #include "filter.hpp"
 #include "packet.hpp"
 #include "observe.hpp"
+#include "params.hpp"
 #include "potential.hpp"
 #include "rhs.hpp"
 #include "rk4.hpp"
@@ -185,7 +186,7 @@ void sim_free(Sim& s) {
 }
 // energy counted from m c^2: exact kinetic part plus <V>
 double energy(Sim& s) {
-    return observe_k(s.g, s.p, s.fft, s.psi, s.work).kinetic + observe(s.g, s.p, s.V, s.psi).potential;
+    return observe_k(s.g, s.p, s.fft, s.psi, s.work).kinetic + observe(s.g, s.V, s.psi).potential;
 }
 
 const Params kReal = {1.0, 1.0, kSpeedOfLightAu};
@@ -206,7 +207,19 @@ PotTerm term(const char* shape, std::initializer_list<KV> kv) {
     return t;
 }
 
-// Packets built by shape, the way a config file builds them.
+// The spinor of a spin pointing along `dir` (any length): the first two
+// amplitudes are (cos(theta/2), sin(theta/2) e^{i phi}), the last two are zero.
+void point_spin(Packet& pk, const double (&dir)[3]) {
+    const double len = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+    const double theta = std::acos(dir[2] / len), phi = std::atan2(dir[1], dir[0]);
+    pk.spinor[0] = cplx{std::cos(0.5 * theta), 0.0};
+    pk.spinor[1] = std::sin(0.5 * theta) * expi(phi);
+    pk.spinor[2] = pk.spinor[3] = cplx{0.0, 0.0};
+}
+
+// Packets built by shape, the way a config file builds them. `positive`: the
+// amplitudes are those of the free solutions (basis = energy), otherwise the
+// components themselves.
 Packet gauss(const double (&r0)[3], const double (&sigma)[3], const double (&k0)[3], const double (&spin)[3],
              bool positive) {
     Packet pk = packet_make("gauss");
@@ -214,17 +227,17 @@ Packet gauss(const double (&r0)[3], const double (&sigma)[3], const double (&k0)
         pk.p[d] = sigma[d];
         pk.r0[d] = r0[d];
         pk.k0[d] = k0[d];
-        pk.spin[d] = spin[d];
     }
-    pk.positive = positive;
+    point_spin(pk, spin);
+    pk.basis = positive ? kEnergy : kComponents;
     return pk;
 }
 Packet ring(double s, int M, const double (&spin)[3], bool positive) {
     Packet pk = packet_make("ring");
     packet_set(pk, "s", s);
     packet_set(pk, "M", M);
-    for (int d = 0; d < 3; ++d) pk.spin[d] = spin[d];
-    pk.positive = positive;
+    point_spin(pk, spin);
+    pk.basis = positive ? kEnergy : kComponents;
     return pk;
 }
 
@@ -433,7 +446,7 @@ void test_free_packet() {
         const double sigma = 1.5, T = 8.0;
         const Packet pk = gauss({0, 0, 0}, {1, 1, sigma}, {0, 0, 0}, {0, 0, 1}, true);
         packet_init(s.g, s.p, s.fft, pk, s.psi);
-        const Obs o0 = observe(s.g, s.p, s.V, s.psi);
+        const Obs o0 = observe(s.g, s.V, s.psi);
         const double vg2 = k_average(s.g, s.p, s.fft, s.psi, s.work, [&](const double* q, double E) {
             const double v = s.p.c * q[2] / E;
             return v * v;
@@ -441,8 +454,8 @@ void test_free_packet() {
         below("standing: negative-energy weight P_minus",
               negative_energy_weight(s.g, s.p, s.fft, s.psi, s.work), 1e-14);
         free_propagate(s.g, s.p, s.fft, nullptr, T, s.psi);
-        const Obs o1 = observe(s.g, s.p, s.V, s.psi);
-        below("standing: mean velocity stays zero", o1.vel[2], 1e-11);
+        const Obs o1 = observe(s.g, s.V, s.psi);
+        below("standing: mean velocity stays zero", observe_k(s.g, s.p, s.fft, s.psi, s.work).vel[2], 1e-11);
         below("standing: centre stays at z = 0", o1.pos[2], 1e-9);
         below("standing: <Sigma_z> - 1", o1.spin[2] - 1.0, 1e-12);
         // exact law for a packet at rest: width^2(T) = width^2(0) + T^2 <v_group^2>
@@ -461,16 +474,18 @@ void test_free_packet() {
         Sim s = sim_make(1, 1, 2048, 1, 1, 160.0, p);
         const Packet pk = gauss({0, 0, -30.0}, {1, 1, 1.5}, {0, 0, k0}, {0, 0, 1}, true);
         packet_init(s.g, s.p, s.fft, pk, s.psi);
-        const Obs o0 = observe(s.g, s.p, s.V, s.psi);
+        const Obs o0 = observe(s.g, s.V, s.psi);
+        const double v0 = observe_k(s.g, s.p, s.fft, s.psi, s.work).vel[2];
         const double vg = k_average(s.g, s.p, s.fft, s.psi, s.work,
                                     [&](const double* q, double E) { return s.p.c * q[2] / E; });
         free_propagate(s.g, s.p, s.fft, nullptr, T, s.psi);
-        const Obs o1 = observe(s.g, s.p, s.V, s.psi);
-        std::printf("       c = %.3f: <v> = %.6f = %.4f c\n", p.c, o0.vel[2], o0.vel[2] / p.c);
+        const Obs o1 = observe(s.g, s.V, s.psi);
+        const double v1 = observe_k(s.g, s.p, s.fft, s.psi, s.work).vel[2];
+        std::printf("       c = %.3f: <v> = %.6f = %.4f c\n", p.c, v0, v0 / p.c);
         below(strong ? "moving, p = 2mc: <c alpha_z> - <c^2 p / E>" : "moving, k0 = 2: <c alpha_z> - <c^2 p / E>",
-              o0.vel[2] - vg, 1e-10);
+              v0 - vg, 1e-10);
         below("        displacement - <v> T", wrap(s.g, 2, o1.pos[2] - o0.pos[2]) - vg * T, 1e-8);
-        between("        <v> / c", o1.vel[2] / p.c, 0.0, 1.0);
+        between("        <v> / c", v1 / p.c, 0.0, 1.0);
         sim_free(s);
     }
     {
@@ -480,9 +495,9 @@ void test_free_packet() {
         packet_init(s.g, s.p, s.fft, pk, s.psi);
         const double ref = k_average(s.g, s.p, s.fft, s.psi, s.work,
                                      [&](const double*, double E) { return rest_energy(s.p) / E; });
-        const Obs o0 = observe(s.g, s.p, s.V, s.psi);
+        const Obs o0 = observe(s.g, s.V, s.psi);
         free_propagate(s.g, s.p, s.fft, nullptr, 1.0, s.psi);
-        const Obs o1 = observe(s.g, s.p, s.V, s.psi);
+        const Obs o1 = observe(s.g, s.V, s.psi);
         std::printf("       <Sigma_z> = %.6f for p = 2mc across the spin\n", o0.spin[2]);
         below("transverse spin: <Sigma_z> - <m c^2 / E>", o0.spin[2] - ref, 1e-11);
         below("transverse spin: constant in time", o1.spin[2] - o0.spin[2], 1e-12);
@@ -495,7 +510,7 @@ void test_free_packet() {
         pk.r0[0] = 1.0;
         pk.r0[1] = -0.5;
         pk.r0[2] = 0.25;
-        pk.positive = 0;
+        pk.basis = kComponents;
         packet_set(pk, "along", 1.0);
         packet_set(pk, "across", 0.7);
         const double ax[3] = {0.0, 0.6, 0.8};
@@ -528,7 +543,7 @@ void test_free_packet() {
         Packet pk = gauss({0, 0, 0}, {1.0, 0.8, 1.2}, {2.0, -1.0, 1.5}, {1, 2, -1}, true);
         packet_init(s.g, s.p, s.fft, pk, s.psi);
         const KObs k0 = observe_k(s.g, s.p, s.fft, s.psi, s.work);
-        const Obs o0 = observe(s.g, s.p, s.V, s.psi);
+        const Obs o0 = observe(s.g, s.V, s.psi);
         free_propagate(s.g, s.p, s.fft, nullptr, 0.7, s.psi);
         const KObs k1 = observe_k(s.g, s.p, s.fft, s.psi, s.work);
         double off = 0.0, drift = 0.0, sigma_off = 0.0;
@@ -544,7 +559,7 @@ void test_free_packet() {
         between("        while <Sigma> is off that direction by", sigma_off, 0.02, 1.0);
 
         // naive packet: mean spin = < ((E + mc^2)^2 s + 2 q (q.s) - q^2 s) / 2E(E + mc^2) >
-        pk.positive = false;
+        pk.basis = kComponents;
         packet_init(s.g, s.p, s.fft, pk, s.psi);
         const KObs kn = observe_k(s.g, s.p, s.fft, s.psi, s.work);
         const double mc2 = rest_energy(p);
@@ -605,12 +620,12 @@ void test_zitterbewegung() {
         double worst = 0.0, peak = 0.0;
         for (int n = 1; n <= per_period * periods; ++n) {
             split_step(s.g, s.p, s.fft, nullptr, s.V, s.psi, dt);
-            const Obs o = observe(s.g, s.p, s.V, s.psi);
+            const Obs o = observe(s.g, s.V, s.psi);
             const double ref = lower_ref(dt * n);
             worst = std::fmax(worst, std::fabs(o.lower - ref));
             peak = std::fmax(peak, ref);
         }
-        const Obs o = observe(s.g, s.p, s.V, s.psi);
+        const Obs o = observe(s.g, s.V, s.psi);
         std::printf("       lower-component weight oscillates between 0 and %.6e\n", peak);
         below("split: lower weight vs closed form, 3 periods (relative to peak)", worst / peak, 1e-9);
         below("split: norm - 1", o.norm - 1.0, 1e-12);
@@ -623,7 +638,7 @@ void test_zitterbewegung() {
         double worst = 0.0, peak = 0.0;
         for (int n = 1; n <= per_period * periods; ++n) {
             rk4_step(s.g, s.p, st, s.V, s.psi, dt, s.rk);
-            const Obs o = observe(s.g, s.p, s.V, s.psi);
+            const Obs o = observe(s.g, s.V, s.psi);
             const double ref = lower_ref(dt * n);
             worst = std::fmax(worst, std::fabs(o.lower - ref));
             peak = std::fmax(peak, ref);
@@ -655,7 +670,7 @@ void test_zitterbewegung() {
         double worst_par = 0.0, worst_perp = 0.0, peak_par = 0.0, peak_perp = 0.0;
         for (int n = 1; n <= per_period * periods; ++n) {
             split_step(m.g, m.p, m.fft, nullptr, m.V, m.psi, dt);
-            const Obs o = observe(m.g, m.p, m.V, m.psi);
+            const KObs o = observe_k(m.g, m.p, m.fft, m.psi, m.work);
             const double t = dt * n;
             const double par = k_average(m.g, m.p, m.fft, psi0, m.work, [&](const double* q, double E) {
                 const double sn = std::sin(E * t / p.hbar);
@@ -749,7 +764,7 @@ void test_potential() {
             packet_init(s.g, s.p, s.fft, pk, s.psi);
             run_split(s, T / (4 * n0), 4 * n0);
             const double d2 = l2_diff(s.g, b, s.psi);
-            const Obs o1 = observe(s.g, s.p, s.V, s.psi);
+            const Obs o1 = observe(s.g, s.V, s.psi);
             between("split: error falls by 2^2 when dt halves", d1 / d2, 3.7, 4.3);
             below("split: norm - 1 after 4000 steps", o1.norm - 1.0, 1e-11);
             below("split: energy drift (relative)", energy(s) / e0 - 1.0, 1e-5);
@@ -769,7 +784,7 @@ void test_potential() {
         diff[fine] = l2_diff(s.g, s.psi, a);
 
         if (fine) {
-            const Obs o = observe(s.g, s.p, s.V, s.psi);
+            const Obs o = observe(s.g, s.V, s.psi);
             below("rk4, x = 0.1: norm - 1", o.norm - 1.0, 1e-9);
         }
         field4_free(a);
@@ -784,8 +799,7 @@ void test_potential() {
 // Continuity: the time integral of the current through the detector faces must
 // equal the probability that arrived inside. Returns the mismatch; the faces
 // are interpolated between grid planes, so it is O(h^2).
-double probe_mismatch(int nz, double* transmitted) {
-    const Params p = {1.0, 1.0, 10.0};
+double probe_mismatch(int nz, const Params& p, double* transmitted) {
     Sim s = sim_make(1, 1, nz, 1, 1, 32.0, p);
     const Packet pk = gauss({0, 0, -6.0}, {1, 1, 1.0}, {0, 0, 2.0}, {0, 0, 1}, true);
     const PotTerm pot = term("gauss", {{"V0", 1.5}, {"w", 0.7}});
@@ -793,19 +807,23 @@ double probe_mismatch(int nz, double* transmitted) {
     potential_add(s.g, pot, s.V);
     packet_init(s.g, s.p, s.fft, pk, s.psi);
 
+    double* jn = static_cast<double*>(std::calloc(static_cast<std::size_t>(s.g.N), sizeof(double)));
     const long steps = 8000;
     const double dt = 5.0 / static_cast<double>(steps);
-    ProbeObs q = observe_probe(s.g, s.p, probe, s.psi);
+    current_density(s.g, s.p, s.fft, s.psi, probe.axis, s.work, jn);
+    ProbeObs q = observe_probe(s.g, probe, s.psi, jn);
     const double n_start = q.norm;
     double charge = 0.0, prev = q.flux_lo - q.flux_hi;
     for (long n = 0; n < steps; ++n) {
         split_step(s.g, s.p, s.fft, nullptr, s.V, s.psi, dt);
-        q = observe_probe(s.g, s.p, probe, s.psi);
+        current_density(s.g, s.p, s.fft, s.psi, probe.axis, s.work, jn);
+        q = observe_probe(s.g, probe, s.psi, jn);
         const double now = q.flux_lo - q.flux_hi;
         charge += 0.5 * dt * (prev + now);  // trapezoid in time
         prev = now;
     }
     *transmitted = q.norm - n_start;
+    std::free(jn);
     sim_free(s);
     return charge - (q.norm - n_start);
 }
@@ -813,8 +831,9 @@ double probe_mismatch(int nz, double* transmitted) {
 void test_probe() {
     section("7. Detector: current through a plane against the probability that arrived");
     double t_coarse = 0.0, t_fine = 0.0;
-    const double e_coarse = probe_mismatch(256, &t_coarse);
-    const double e_fine = probe_mismatch(512, &t_fine);
+    const Params p = {1.0, 1.0, 10.0};
+    const double e_coarse = probe_mismatch(256, p, &t_coarse);
+    const double e_fine = probe_mismatch(512, p, &t_fine);
     std::printf("       transmitted probability %.6f\n", t_fine);
     between("part of the packet is transmitted, part reflected", t_fine, 0.05, 0.95);
     below("integral of (flux_lo - flux_hi) dt - probability arrived, N = 512", e_fine, 3e-5);
@@ -832,7 +851,7 @@ void test_spin_symmetry_1d() {
     potential_add(dn.g, pot, dn.V);
     Packet pk = gauss({0, 0, -6.0}, {1, 1, 1.0}, {0, 0, 2.0}, {0, 0, 1}, true);
     packet_init(up.g, p, up.fft, pk, up.psi);
-    pk.spin[2] = -1.0;
+    point_spin(pk, {0, 0, -1});
     packet_init(dn.g, p, dn.fft, pk, dn.psi);
     run_split(up, 0.005, 800);
     run_split(dn, 0.005, 800);
@@ -842,8 +861,8 @@ void test_spin_symmetry_1d() {
         const Local b = local_densities(dn.psi.c[0][i], dn.psi.c[1][i], dn.psi.c[2][i], dn.psi.c[3][i]);
         worst = std::fmax(worst, std::fabs(a.rho - b.rho));
     }
-    const Obs ou = observe(up.g, p, up.V, up.psi);
-    const Obs od = observe(dn.g, p, dn.V, dn.psi);
+    const Obs ou = observe(up.g, up.V, up.psi);
+    const Obs od = observe(dn.g, dn.V, dn.psi);
     below("rho_up(z) - rho_down(z) after scattering by a well", worst, 1e-13);
     below("<Sigma_z> - 1 for spin up", ou.spin[2] - 1.0, 1e-12);
     below("<Sigma_z> + 1 for spin down", od.spin[2] + 1.0, 1e-12);
@@ -922,13 +941,13 @@ double soc_run(double c, double spin, double phase, Field4* keep) {
     packet_init(s.g, s.p, s.fft, pk, s.psi);
     const long steps = static_cast<long>(std::ceil(kSocT / (phase * p.hbar / (2.0 * rest_energy(p)))));
     run_split(s, kSocT / static_cast<double>(steps), steps);
-    const Obs o = observe(s.g, s.p, s.V, s.psi);
+    const double vy = observe_k(s.g, s.p, s.fft, s.psi, s.work).vel[1];
     if (keep != nullptr) {
         *keep = field4_alloc(s.g.N);
         field4_copy(s.g.N, s.psi, *keep);
     }
     sim_free(s);
-    return o.vel[1];
+    return vy;
 }
 
 void test_spin_orbit_2d() {
@@ -940,7 +959,7 @@ void test_spin_orbit_2d() {
         Sim s = sim_make(64, 64, 1, 32.0, 32.0, 1, p);
         const Packet pk = gauss({kSocX0, 0, 0}, {kSocS0, kSocS0, 1}, {kSocK0, 0, 0}, {0, 0, 1}, true);
         packet_init(s.g, s.p, s.fft, pk, s.psi);
-        const Obs o = observe(s.g, s.p, s.V, s.psi);
+        const Obs o = observe(s.g, s.V, s.psi);
         const double ref = k_average(s.g, s.p, s.fft, s.psi, s.work, [&](const double* q, double E) {
             return -p.hbar * p.c * q[0] / (2.0 * E * (E + rest_energy(p)));
         });
@@ -963,7 +982,7 @@ void test_spin_orbit_2d() {
         const double wide = 2.4;
         const Packet pk = gauss({kSocX0, 0, 0}, {kSocS0, wide, 1}, {kSocK0, 0, 0}, {0, 0, 1}, true);
         packet_init(s.g, s.p, s.fft, pk, s.psi);
-        const Obs o = observe(s.g, s.p, s.V, s.psi);
+        const Obs o = observe(s.g, s.V, s.psi);
         const double ref = k_average(s.g, s.p, s.fft, s.psi, s.work, [&](const double* q, double E) {
             return -p.hbar * p.c * q[0] / (2.0 * E * (E + rest_energy(p)));
         });
@@ -1162,9 +1181,9 @@ void test_angular_momentum() {
         below("displaced moving Gaussian: L - r0 x hbar k0", worst, 1e-10);
 
         // free flight of a naive packet: the spin oscillates (Zitterbewegung), J does not move
-        const Obs o0 = observe(s.g, s.p, s.V, s.psi);
+        const Obs o0 = observe(s.g, s.V, s.psi);
         free_propagate(s.g, s.p, s.fft, nullptr, 0.15, s.psi);
-        const Obs o1 = observe(s.g, s.p, s.V, s.psi);
+        const Obs o1 = observe(s.g, s.V, s.psi);
         orbital(s, v, L1);
         double dj = 0.0, ds = 0.0;
         for (int d = 0; d < 3; ++d) {
@@ -1187,10 +1206,10 @@ void test_angular_momentum() {
         packet_init(s.g, s.p, s.fft, pk, s.psi);
         double L0[3], L1[3];
         orbital(s, v, L0);
-        const Obs o0 = observe(s.g, s.p, s.V, s.psi);
+        const Obs o0 = observe(s.g, s.V, s.psi);
         run_split(s, 0.002, 1000);  // t = 2: the packet is on top of the well
         orbital(s, v, L1);
-        const Obs o1 = observe(s.g, s.p, s.V, s.psi);
+        const Obs o1 = observe(s.g, s.V, s.psi);
         std::printf("       round well, c = 10: L_z %.6f -> %.6f, Sigma_z/2 %.6f -> %.6f\n",
                     L0[2], L1[2], 0.5 * o0.spin[2], 0.5 * o1.spin[2]);
         between("round well: orbital momentum changes, |dL_z|", std::fabs(L1[2] - L0[2]), 1e-3, 1.0);
@@ -1215,7 +1234,7 @@ void test_angular_momentum() {
 
         // the same state, positive-energy, spin in the plane: the spin must turn about z
         // at the Pauli rate while the well is far from relativistic (v^2/c^2 ~ 0.7 %)
-        pk.positive = true;
+        pk.basis = kEnergy;
         packet_init(s.g, s.p, s.fft, pk, s.psi);
         const long steps = 6000, every = 50;
         const double dt = 3.0 / static_cast<double>(steps);
@@ -1276,12 +1295,12 @@ void test_energy_and_filter() {
         below("kinetic energy - < E - mc^2 >", observe_k(s.g, s.p, s.fft, s.psi, s.work).kinetic - kin, 1e-12);
         {
             Packet naive = pk;
-            naive.positive = false;
+            naive.basis = kComponents;
             packet_init(s.g, s.p, s.fft, naive, s.psi);
             const double ax = w * w + sx * sx, ay = w * w + sy * sy;
             const double ref = V0 * w * w / std::sqrt(ax * ay) * std::exp(-x0 * x0 / (2.0 * ax) - y0 * y0 / (2.0 * ay));
             below("potential energy of a Gaussian packet in a Gaussian well - closed form",
-                  observe(s.g, s.p, s.V, s.psi).potential - ref, 1e-10);
+                  observe(s.g, s.V, s.psi).potential - ref, 1e-10);
         }
         sim_free(s);
     }
@@ -1298,10 +1317,10 @@ void test_energy_and_filter() {
         const double dt = 0.4 * p.hbar / (2.0 * rest_energy(p) + 9.0);
 
         field4_copy(s.g.N, s.psi, start);
-        const double w0 = observe(s.g, s.p, s.V, s.psi).width[0];
+        const double w0 = observe(s.g, s.V, s.psi).width[0];
         run_split(s, dt, 450);
         const double raw_defect = 1.0 - std::sqrt(norm2(overlap(s.g, start, s.psi)));
-        const double raw_width = observe(s.g, s.p, s.V, s.psi).width[0] / w0 - 1.0;
+        const double raw_width = observe(s.g, s.V, s.psi).width[0] / w0 - 1.0;
 
         field4_copy(s.g.N, start, s.psi);
         double e_pass[2] = {};
@@ -1317,10 +1336,10 @@ void test_energy_and_filter() {
             e_pass[pass] = energy(s);
         }
         field4_copy(s.g.N, s.psi, start);
-        const double w1 = observe(s.g, s.p, s.V, s.psi).width[0];
+        const double w1 = observe(s.g, s.V, s.psi).width[0];
         run_split(s, dt, 450);
         const double defect = 1.0 - std::sqrt(norm2(overlap(s.g, start, s.psi)));
-        const double width = observe(s.g, s.p, s.V, s.psi).width[0] / w1 - 1.0;
+        const double width = observe(s.g, s.V, s.psi).width[0] / w1 - 1.0;
         std::printf("       energy after pass 1: %.8f, after pass 2: %.8f\n", e_pass[0], e_pass[1]);
         std::printf("       1 - |<Psi(0)|Psi(t)>|: packet %.3e, filtered %.3e\n", raw_defect, defect);
         between("the packet itself is not stationary: 1 - |overlap|", raw_defect, 1e-3, 1.0);
@@ -1331,6 +1350,392 @@ void test_energy_and_filter() {
         field4_free(acc);
         field4_free(start);
         sim_free(s);
+    }
+}
+
+
+// ====================================================== the initial condition
+
+// Psi_a(r, 0) = f(r) w_a: the four amplitudes w, read as the components of Psi
+// or as the amplitudes of the free solutions. References: the amplitudes
+// themselves, the explicit Sigma matrices, sums over the momentum distribution.
+void test_initial_condition() {
+    section("14. The initial condition: four amplitudes, as components and as free solutions");
+    {
+        // how a complex amplitude is written in a config file
+        const struct {
+            const char* text;
+            double re, im;
+        } good[] = {{"1", 1, 0},       {"-0.5", -0.5, 0}, {"i", 0, 1},          {"-i", 0, -1},
+                    {"+i", 0, 1},      {"2i", 0, 2},      {"1+2i", 1, 2},       {"0.5-i", 0.5, -1},
+                    {"1+i", 1, 1},     {"-2.5i", 0, -2.5}, {"-3e-1+2.5e2i", -0.3, 250}, {"1e2-1e-2i", 100, -0.01}};
+        const char* bad[] = {"", "x", "+", "1+", "1+2", "2i3", "1 +i", "i1", "1+2j", "1+2i+3"};
+        double worst = 0.0;
+        for (const auto& e : good) {
+            cplx z{9.0, 9.0};
+            worst = std::fmax(worst, parse_complex(e.text, z) ? std::fabs(z.re - e.re) + std::fabs(z.im - e.im) : 1.0);
+            char text[64];
+            complex_format(cplx{e.re, e.im}, text, sizeof text);  // and back through the writer
+            worst = std::fmax(worst, parse_complex(text, z) ? std::fabs(z.re - e.re) + std::fabs(z.im - e.im) : 1.0);
+        }
+        int accepted = 0;
+        for (const char* text : bad) {
+            cplx z{};
+            accepted += parse_complex(text, z) ? 1 : 0;
+        }
+        below("complex amplitudes 1, -i, 2i, 1+2i, 0.5-i, ...: read value - written value", worst, 1e-15);
+        below("malformed amplitudes accepted (of 10)", accepted, 0.5);
+    }
+
+    const Params p = {1.0, 1.0, 5.0};  // strongly relativistic: p ~ m c
+    Sim s = sim_make(32, 32, 32, 16.0, 16.0, 16.0, p);
+    Packet pk = gauss({0.5, -1.0, 0.25}, {1.0, 0.8, 1.2}, {2.0, -1.0, 1.5}, {0, 0, 1}, false);
+    zc w[4];
+    double w2 = 0.0;
+    for (int a = 0; a < 4; ++a) {
+        pk.spinor[a] = cplx{rnd(), rnd()};
+        w[a] = Z(pk.spinor[a]);
+        w2 += std::norm(w[a]);
+    }
+    {
+        // basis = components: every component is the same function of position times its amplitude
+        packet_init(s.g, s.p, s.fft, pk, s.psi);
+        double worst = 0.0, scale = 0.0;
+        for (long i = 0; i < s.g.N; ++i) {
+            for (int a = 1; a < 4; ++a) {
+                worst = std::fmax(worst, std::abs(Z(s.psi.c[a][i]) * w[0] - Z(s.psi.c[0][i]) * w[a]));
+            }
+            scale = std::fmax(scale, std::abs(Z(s.psi.c[0][i])));
+        }
+        const Obs o = observe(s.g, s.V, s.psi);
+        double part = 0.0;
+        for (int a = 0; a < 4; ++a) part = std::fmax(part, std::fabs(o.comp[a] - std::norm(w[a]) / w2));
+        // the weights are sums over N = 32768 points: rounding of at most N eps = 7e-12
+        below("components: Psi_a(r) w_1 - Psi_1(r) w_a at every point (relative)", worst / scale, 1e-14);
+        below("components: weight of component a - |w_a|^2 / |w|^2", part, 1e-11);
+        below("        the four weights add up to 1", o.comp[0] + o.comp[1] + o.comp[2] + o.comp[3] - 1.0, 1e-11);
+    }
+    {
+        // basis = energy: the same four numbers are amplitudes of the free solutions,
+        // (E > 0, up), (E > 0, down), (E < 0, up), (E < 0, down), for every momentum
+        const double e_mean = k_average(s.g, s.p, s.fft, s.psi, s.work, [](const double*, double E) { return E; });
+        pk.basis = kEnergy;
+        packet_init(s.g, s.p, s.fft, pk, s.psi);
+        const KObs k = observe_k(s.g, s.p, s.fft, s.psi, s.work);
+        const double minus = (std::norm(w[2]) + std::norm(w[3])) / w2;
+        double spin = 0.0;
+        for (int d = 0; d < 3; ++d) spin = std::fmax(spin, std::fabs(k.mean_spin[d] - expect(S[d], w).real() / w2));
+        const double e_now = k_average(s.g, s.p, s.fft, s.psi, s.work, [](const double*, double E) { return E; });
+        std::printf("       random amplitudes: weight of negative energies %.6f, <E> = %.6f m c^2\n",
+                    minus, e_mean / rest_energy(p));
+        below("energy: P_minus - (|w_3|^2 + |w_4|^2) / |w|^2", k.p_minus - minus, 1e-13);
+        below("energy: mean spin - w^+ Sigma w / |w|^2", spin, 1e-12);
+        below("energy: momentum distribution unchanged, <E> relative", e_now / e_mean - 1.0, 1e-13);
+        below("energy: kinetic - ((1 - 2 P_minus) <E> - m c^2), relative",
+              (k.kinetic - ((1.0 - 2.0 * minus) * e_mean - rest_energy(p))) / e_mean, 1e-13);
+
+        // the two pure cases: an electron, and a packet of negative energy that moves against its momentum
+        for (int negative = 0; negative < 2; ++negative) {
+            for (int a = 0; a < 4; ++a) pk.spinor[a] = cplx{0.0, 0.0};
+            pk.spinor[negative ? 2 : 0] = cplx{0.6, 0.0};
+            pk.spinor[negative ? 3 : 1] = cplx{0.0, 0.8};  // spin along (0, 0.96, -0.28)
+            packet_init(s.g, s.p, s.fft, pk, s.psi);
+            const KObs kp = observe_k(s.g, s.p, s.fft, s.psi, s.work);
+            double worst = 0.0;
+            for (int d = 0; d < 3; ++d) {
+                const double vg = k_average(s.g, s.p, s.fft, s.psi, s.work,
+                                            [&](const double* q, double E) { return s.p.c * q[d] / E; });
+                worst = std::fmax(worst, std::fabs(kp.vel[d] - (negative ? -vg : vg)));
+            }
+            if (negative) {
+                std::printf("       negative energy: <v> = (%.4f, %.4f, %.4f) for k0 = (2, -1, 1.5)\n",
+                            kp.vel[0], kp.vel[1], kp.vel[2]);
+                below("w = (0, 0, a, b): P_minus - 1", kp.p_minus - 1.0, 1e-13);
+                below("        <v> + <c^2 p / E>", worst, 1e-12);
+            } else {
+                below("w = (a, b, 0, 0): P_minus", kp.p_minus, 1e-13);
+                below("        <v> - <c^2 p / E>", worst, 1e-12);
+            }
+            below("        mean spin - (0, 0.96, -0.28)",
+                  std::fabs(kp.mean_spin[0]) + std::fabs(kp.mean_spin[1] - 0.96) + std::fabs(kp.mean_spin[2] + 0.28), 1e-12);
+        }
+    }
+    sim_free(s);
+    {
+        // One dimension along z: the four equations fall apart into the pairs
+        // (psi1, psi3) and (psi2, psi4). An electron with spin up never
+        // populates psi2 and psi4, whatever the potential does.
+        const Params p1 = {1.0, 1.0, 10.0};
+        Sim m = sim_make(1, 1, 256, 1, 1, 32.0, p1);
+        potential_add(m.g, term("gauss", {{"V0", 1.5}, {"w", 0.7}}), m.V);
+        packet_init(m.g, m.p, m.fft, gauss({0, 0, -6.0}, {1, 1, 1.0}, {0, 0, 2.0}, {0, 0, 1}, true), m.psi);
+        const Obs o0 = observe(m.g, m.V, m.psi);
+        // the lower part of the free positive-energy spinor: |sigma.q|^2 / 2E(E + mc^2) = (E - mc^2) / 2E
+        const double small = k_average(m.g, m.p, m.fft, m.psi, m.work,
+                                       [&](const double*, double E) { return (E - rest_energy(p1)) / (2.0 * E); });
+        run_split(m, 0.005, 1000);
+        const Obs o1 = observe(m.g, m.V, m.psi);
+        std::printf("       weights (n1, n2, n3, n4): start (%.6f, %g, %.3e, %g), end (%.6f, %g, %.3e, %g)\n",
+                    o0.comp[0], o0.comp[1], o0.comp[2], o0.comp[3], o1.comp[0], o1.comp[1], o1.comp[2], o1.comp[3]);
+        below("1D, spin up: weight of psi3 at the start - <(E - m c^2) / 2E>", o0.comp[2] - small, 1e-14);
+        below("        after the barrier: weight of psi2 and psi4", o1.comp[1] + o1.comp[3], 1e-300);
+        sim_free(m);
+    }
+    {
+        // what cannot be an initial condition is refused with a reason
+        Sim m = sim_make(1, 1, 64, 1, 1, 32.0, Params{1.0, 1.0, 10.0});
+        Packet q = packet_make("gauss");
+        q.spinor[0] = cplx{0.0, 0.0};
+        below("a spinor of four zeros is refused", packet_fill(m.g, m.p, m.fft, q, m.psi) != nullptr ? 0.0 : 1.0, 0.5);
+        q.spinor[2] = cplx{1.0, 0.0};
+        below("        (0, 0, 1, 0) is accepted by the Dirac equation",
+              packet_fill(m.g, m.p, m.fft, q, m.psi) == nullptr ? 0.0 : 1.0, 0.5);
+        m.p.equation = kSchroedinger;
+        below("        and refused by the Schroedinger equation, which has two components",
+              packet_fill(m.g, m.p, m.fft, q, m.psi) != nullptr ? 0.0 : 1.0, 0.5);
+        sim_free(m);
+    }
+}
+
+// ============================================================= Schroedinger
+
+// The Schroedinger equation i hbar dpsi/dt = (p^2 / 2m + V) psi on the grid,
+// packet and potential of the Dirac runs. References: the closed-form Gaussian
+// packet, the order of the splitting, continuity, and the Dirac equation
+// itself, which must approach it as 1 / c^2.
+
+// The free Gaussian packet in closed form:
+//   psi(z, t) = (2 pi s^2)^(-1/4) (1 + i tau)^(-1/2)
+//               exp(-(z - z0 - v t)^2 / (4 s^2 (1 + i tau)) + i k0 (z - z0 - v t / 2)),
+//   tau = hbar t / (2 m s^2),  v = hbar k0 / m.
+zc gauss_packet(const Params& p, double sigma, double z0, double k0, double z, double t) {
+    const zc one_itau(1.0, p.hbar * t / (2.0 * p.m * sigma * sigma));
+    const double v = p.hbar * k0 / p.m, d = z - z0 - v * t;
+    return std::pow(2.0 * kPi * sigma * sigma, -0.25) / std::sqrt(one_itau)
+           * std::exp(-d * d / (4.0 * sigma * sigma * one_itau) + zc(0.0, k0 * (z - z0 - 0.5 * v * t)));
+}
+
+// Barrier of section 6 met by the packet of section 6; returns the mean
+// position at the end, and the probability found beyond the barrier.
+double barrier_run(const Params& p, long steps, double* beyond, Field4* keep) {
+    Sim s = sim_make(1, 1, 256, 1, 1, 32.0, p);
+    potential_add(s.g, term("gauss", {{"V0", 1.5}, {"w", 0.7}}), s.V);
+    packet_init(s.g, s.p, s.fft, gauss({0, 0, -6.0}, {1, 1, 1.0}, {0, 0, 2.0}, {0, 0, 1}, true), s.psi);
+    run_split(s, 5.0 / static_cast<double>(steps), steps);
+    double right = 0.0;
+    for (int iz = s.g.n[2] / 2; iz < s.g.n[2]; ++iz) {
+        right += (norm2(s.psi.c[0][iz]) + norm2(s.psi.c[1][iz]) + norm2(s.psi.c[2][iz]) + norm2(s.psi.c[3][iz])) * s.g.dV;
+    }
+    if (beyond != nullptr) *beyond = right;
+    if (keep != nullptr) field4_copy(s.g.N, s.psi, *keep);
+    const double z = observe(s.g, s.V, s.psi).pos[2];
+    sim_free(s);
+    return z;
+}
+
+void test_schroedinger() {
+    section("15. The Schroedinger equation on the same grid, packet and potential");
+    {
+        // free packet against the closed form, with hbar and m different from 1
+        const Params p = {0.7, 1.3, 10.0, kSchroedinger};
+        const double sigma = 1.5, z0 = -30.0, k0 = 2.0, T = 8.0;
+        Sim s = sim_make(1, 1, 2048, 1, 1, 160.0, p);
+        const Packet pk = gauss({0, 0, z0}, {1, 1, sigma}, {0, 0, k0}, {0, 0, 1}, true);
+        packet_init(s.g, s.p, s.fft, pk, s.psi);
+        const KObs k0obs = observe_k(s.g, s.p, s.fft, s.psi, s.work);
+        free_propagate(s.g, s.p, s.fft, nullptr, T, s.psi);
+        double diff = 0.0;
+        for (int iz = 0; iz < s.g.n[2]; ++iz) {
+            diff += std::norm(Z(s.psi.c[0][iz]) - gauss_packet(p, sigma, z0, k0, coord(s.g, 2, iz), T)) * s.g.dV;
+        }
+        const Obs o = observe(s.g, s.V, s.psi);
+        const double tau = p.hbar * T / (2.0 * p.m * sigma * sigma);
+        std::printf("       after T = %.0f: centre %.6f, width %.6f (started at %.0f with %.1f)\n",
+                    T, o.pos[2], o.width[2], z0, sigma);
+        below("free packet: |psi - closed form|, L2", std::sqrt(diff), 1e-11);
+        below("        centre - (z0 + hbar k0 T / m)", o.pos[2] - (z0 + p.hbar * k0 * T / p.m), 1e-10);
+        below("        width - sigma sqrt(1 + tau^2)", o.width[2] - sigma * std::sqrt(1.0 + tau * tau), 1e-10);
+        below("        <v> - hbar k0 / m", k0obs.vel[2] - p.hbar * k0 / p.m, 1e-12);
+        below("        kinetic - (hbar^2 k0^2 / 2m + hbar^2 / 8 m sigma^2)",
+              k0obs.kinetic - (p.hbar * p.hbar * k0 * k0 / (2.0 * p.m) + p.hbar * p.hbar / (8.0 * p.m * sigma * sigma)), 1e-12);
+        below("        norm - 1", o.norm - 1.0, 1e-12);
+        below("        lower components stay empty", o.lower, 1e-300);
+
+        // c is not in the equation: the same run with another c
+        Field4 other = field4_alloc(s.g.N);
+        field4_copy(s.g.N, s.psi, other);
+        s.p.c = 137.0;
+        packet_init(s.g, s.p, s.fft, pk, s.psi);
+        free_propagate(s.g, s.p, s.fft, nullptr, T, s.psi);
+        below("        the same with c = 137 instead of 10: L2 distance", l2_diff(s.g, s.psi, other), 1e-12);
+        field4_free(other);
+        sim_free(s);
+    }
+    {
+        // group velocity of the two equations against the slope of E(p), by difference quotient
+        const double k[3] = {0.0, 0.0, 7.0};
+        const double h = 1e-4;
+        double worst = 0.0;
+        for (int eq = 0; eq < 2; ++eq) {
+            const Params p = {0.7, 1.3, 10.0, eq};
+            auto energy_of = [&](double kz) {
+                const double mom = p.hbar * kz;
+                return eq == kSchroedinger ? mom * mom / (2.0 * p.m)
+                                           : std::sqrt(p.c * p.c * mom * mom + std::pow(rest_energy(p), 2));
+            };
+            double v[3];
+            group_velocity(p, k, v);
+            worst = std::fmax(worst, std::fabs(v[2] - (energy_of(k[2] + h) - energy_of(k[2] - h)) / (2.0 * h * p.hbar)));
+        }
+        below("group velocity - dE/dp, both equations (difference quotient)", worst, 1e-8);
+    }
+    {
+        // with a potential: the splitting is of second order and conserves the energy to that order
+        const Params p = {1.0, 1.0, 10.0, kSchroedinger};
+        Sim s = sim_make(1, 1, 256, 1, 1, 32.0, p);
+        Field4 a = field4_alloc(s.g.N), b = field4_alloc(s.g.N), c = field4_alloc(s.g.N);
+        barrier_run(p, 1000, nullptr, &a);
+        barrier_run(p, 2000, nullptr, &b);
+        double beyond = 0.0;
+        barrier_run(p, 4000, &beyond, &c);
+        between("barrier: error falls by 2^2 when dt halves", l2_diff(s.g, a, b) / l2_diff(s.g, b, c), 3.9, 4.1);
+        between("        part of the packet passes", beyond, 0.05, 0.95);
+        potential_add(s.g, term("gauss", {{"V0", 1.5}, {"w", 0.7}}), s.V);
+        const Packet pk = gauss({0, 0, -6.0}, {1, 1, 1.0}, {0, 0, 2.0}, {0, 0, 1}, true);
+        double drift[2];
+        for (int fine = 0; fine < 2; ++fine) {
+            packet_init(s.g, s.p, s.fft, pk, s.psi);
+            const double e0 = energy(s);
+            double worst = 0.0;
+            for (int n = 0; n < 50; ++n) {
+                run_split(s, 5.0 / (fine ? 4000.0 : 2000.0), fine ? 80 : 40);
+                worst = std::fmax(worst, std::fabs(energy(s) - e0));
+            }
+            drift[fine] = worst;
+            if (fine) below("        norm - 1 after 4000 steps", observe(s.g, s.V, s.psi).norm - 1.0, 1e-11);
+        }
+        std::printf("       largest |E(t) - E(0)|: %.3e (2000 steps), %.3e (4000 steps)\n", drift[0], drift[1]);
+        between("        the energy error falls by 2^2 when dt halves", drift[0] / drift[1], 3.8, 4.2);
+        field4_free(a);
+        field4_free(b);
+        field4_free(c);
+        sim_free(s);
+    }
+    {
+        // continuity with the Schroedinger current (hbar / m) Im psi^+ grad psi
+        double t_coarse = 0.0, t_fine = 0.0;
+        const Params p = {1.0, 1.0, 10.0, kSchroedinger};
+        const double e_coarse = probe_mismatch(256, p, &t_coarse);
+        const double e_fine = probe_mismatch(512, p, &t_fine);
+        below("detector: integral of (flux_lo - flux_hi) dt - probability arrived, N = 512", e_fine, 3e-5);
+        between("        that mismatch falls by 2^2 when the grid is refined", e_coarse / e_fine, 3.5, 4.5);
+    }
+    {
+        // the integral of the current density is the mean velocity, for either
+        // equation: a sum over positions against a sum over momenta
+        double worst[2] = {};
+        for (int eq = 0; eq < 2; ++eq) {
+            const Params p = {1.0, 1.0, 10.0, eq};
+            Sim s = sim_make(64, 32, 1, 32.0, 16.0, 1, p);
+            double* j = static_cast<double*>(std::calloc(static_cast<std::size_t>(s.g.N), sizeof(double)));
+            potential_add(s.g, term("gauss", {{"V0", -1.0}, {"w", 1.2}, {"x0", 1.0}, {"y0", 0.5}}), s.V);
+            packet_init(s.g, s.p, s.fft, gauss({-4.0, 1.0, 0}, {1.5, 1.2, 1}, {1.6, -0.7, 0}, {1, 0, 1}, true), s.psi);
+            run_split(s, 0.002, 500);
+            const KObs k = observe_k(s.g, s.p, s.fft, s.psi, s.work);
+            for (int d = 0; d < 3; ++d) {
+                current_density(s.g, s.p, s.fft, s.psi, d, s.work, j);
+                double sum = 0.0;
+                for (long i = 0; i < s.g.N; ++i) sum += j[i];
+                worst[eq] = std::fmax(worst[eq], std::fabs(sum * s.g.dV - k.vel[d]));
+            }
+            std::free(j);
+            sim_free(s);
+        }
+        below("integral of the current density - <v>, Dirac (c alpha)", worst[kDirac], 1e-12);
+        below("integral of the current density - <v>, Schroedinger (p / m)", worst[kSchroedinger], 1e-12);
+    }
+    {
+        // What the two currents differ by. An electron at rest with spin up:
+        // the Schroedinger current vanishes, the Dirac current circulates
+        // about the spin. To lowest order in 1/c it is the current of the spin
+        // magnetisation, j = curl of (hbar / 2m) Psi^+ sigma Psi; for the Gaussian
+        // rho = exp(-r^2 / 2 s^2) / (2 pi s^2) that is j_x = -(hbar / 2m) (y / s^2) rho.
+        // The next order is (hbar / m c s)^2 = 1 / 900 at c = 20, so the
+        // departure must fall by 4 (1 +- 0.02) from c = 20 to c = 40.
+        const double sigma = 1.5;
+        double off[3] = {};
+        for (int n = 0; n < 3; ++n) {
+            const Params p = {1.0, 1.0, n == 1 ? 40.0 : 20.0, n == 2 ? kSchroedinger : kDirac};
+            Sim s = sim_make(64, 64, 1, 24.0, 24.0, 1, p);
+            double* j = static_cast<double*>(std::calloc(static_cast<std::size_t>(s.g.N), sizeof(double)));
+            packet_init(s.g, s.p, s.fft, gauss({0, 0, 0}, {sigma, sigma, 1}, {0, 0, 0}, {0, 0, 1}, true), s.psi);
+            current_density(s.g, s.p, s.fft, s.psi, 0, s.work, j);
+            double worst = 0.0, peak = 0.0;
+            for (int iy = 0; iy < s.g.n[1]; ++iy)
+                for (int ix = 0; ix < s.g.n[0]; ++ix) {
+                    const double x = coord(s.g, 0, ix), y = coord(s.g, 1, iy);
+                    const double rho = std::exp(-(x * x + y * y) / (2.0 * sigma * sigma)) / (2.0 * kPi * sigma * sigma);
+                    const double ref = (n == 2) ? 0.0 : -(p.hbar / (2.0 * p.m)) * (y / (sigma * sigma)) * rho;
+                    worst = std::fmax(worst, std::fabs(j[ix + s.g.stride[1] * iy] - ref));
+                    peak = std::fmax(peak, std::fabs(-(p.hbar / (2.0 * p.m)) * (y / (sigma * sigma)) * rho));
+                }
+            off[n] = worst / peak;
+            std::free(j);
+            sim_free(s);
+        }
+        std::printf("       Dirac current of a packet at rest - curl (hbar/2m) rho s, relative: %.3e (c = 20), %.3e (c = 40)\n",
+                    off[0], off[1]);
+        between("at rest, spin up: the Dirac current is the spin current; departure falls as 1/c^2",
+                off[0] / off[1], 3.92, 4.08);
+        below("        the Schroedinger current of the same packet (relative to that)", off[2], 1e-14);
+    }
+    {
+        // the spin does nothing: the well of section 10, which deflects the two
+        // spins of the Dirac electron to opposite sides
+        const double vy_dirac = soc_run(10.0, +1.0, 0.1, nullptr) - soc_run(10.0, -1.0, 0.1, nullptr);
+        double vy[2] = {}, turn = 0.0;
+        for (int down = 0; down < 2; ++down) {
+            const Params p = {1.0, 1.0, 10.0, kSchroedinger};
+            Sim s = sim_make(64, 32, 1, 32.0, 16.0, 1, p);
+            potential_add(s.g, term("gauss", {{"V0", kSocV0}, {"w", kSocW}}), s.V);
+            Packet pk = gauss({kSocX0, 0, 0}, {kSocS0, kSocS0, 1}, {kSocK0, 0, 0}, {0, 0, 1}, true);
+            if (down) point_spin(pk, {0.48, -0.6, -0.64});  // a tilted spin, mostly down
+            packet_init(s.g, s.p, s.fft, pk, s.psi);
+            const KObs k0obs = observe_k(s.g, s.p, s.fft, s.psi, s.work);
+            run_split(s, kSocT / 600.0, 600);
+            const KObs k1 = observe_k(s.g, s.p, s.fft, s.psi, s.work);
+            vy[down] = k1.vel[1];
+            for (int d = 0; d < 3; ++d) turn = std::fmax(turn, std::fabs(k1.mean_spin[d] - k0obs.mean_spin[d]));
+            sim_free(s);
+        }
+        std::printf("       v_y(spin up) - v_y(spin down): Dirac %.3e, Schroedinger %.3e\n", vy_dirac, vy[0] - vy[1]);
+        below("2D well: v_y(up) - v_y(other spin)", vy[0] - vy[1], 1e-13);
+        below("        the mean spin does not move", turn, 1e-13);
+        between("        while the Dirac equation gives v_y(up) - v_y(down)", std::fabs(vy_dirac), 1e-5, 1e-2);
+    }
+    {
+        // The Dirac equation approaches it as 1 / c^2. Same grid, packet,
+        // barrier and time step; D(c) = Dirac - Schroedinger for the mean
+        // position and for the probability beyond the barrier. With
+        // D = a / c^2 + b / c^4 the ratio D(c) / D(2c) is 4 (1 + 3b / 4a c^2).
+        // b / a is of the order of the squared momentum, k0^2 = 4; allowing
+        // twice that either way the ratio lies within 4 (1 +- 6 / c^2).
+        const long steps = 80000;  // (2 m c^2 + max V) dt / hbar = 0.2 at c = 40
+        double beyond_s = 0.0;
+        const double z_s = barrier_run(Params{1.0, 1.0, 10.0, kSchroedinger}, steps, &beyond_s, nullptr);
+        double dz[3], db[3];
+        for (int n = 0; n < 3; ++n) {
+            const double c = 10.0 * (1 << n);
+            double beyond = 0.0;
+            dz[n] = barrier_run(Params{1.0, 1.0, c}, steps, &beyond, nullptr) - z_s;
+            db[n] = beyond - beyond_s;
+            std::printf("       c = %2.0f: Dirac - Schroedinger: <z> %+.4e (x c^2 = %+.3f), beyond the barrier %+.4e\n",
+                        c, dz[n], dz[n] * c * c, db[n]);
+        }
+        between("<z>: D(10) / D(20)", dz[0] / dz[1], 3.76, 4.24);
+        between("<z>: D(20) / D(40)", dz[1] / dz[2], 3.94, 4.06);
+        between("probability beyond the barrier: D(10) / D(20)", db[0] / db[1], 3.76, 4.24);
+        between("probability beyond the barrier: D(20) / D(40)", db[1] / db[2], 3.94, 4.06);
     }
 }
 
@@ -1350,6 +1755,8 @@ int main() {
     test_helix_geometry();
     test_angular_momentum();
     test_energy_and_filter();
+    test_initial_condition();
+    test_schroedinger();
     std::printf("\n%s: %d of %d checks passed\n", g_failed == 0 ? "PASS" : "FAIL", g_checks - g_failed, g_checks);
     return g_failed == 0 ? 0 : 1;
 }

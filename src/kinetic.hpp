@@ -1,10 +1,14 @@
 #pragma once
-// T: the kinetic operator of the Dirac equation, the one piece of the
-// Hamiltonian that is not local in r.
+// T: the kinetic operator, the one piece of the Hamiltonian H = T + V that is
+// not local in r. It is what tells the equations apart (Params::equation):
 //
-//   H = T + V,   T = c alpha.p + (beta - 1) m c^2      (energy counted from m c^2)
+//   Dirac          T = c alpha.p + (beta - 1) m c^2      (energy counted from m c^2)
+//   Schroedinger   T = p^2 / 2m
 //
-// T is diagonal in k up to a 4x4 matrix: on a plane wave exp(i k.r) it acts as
+// Either one is diagonal in k, so a time step of T is a pointwise kernel on
+// the Fourier transform of Psi (kinetic_step below).
+//
+// Dirac. T is a 4x4 matrix for every k: on a plane wave exp(i k.r) it acts as
 //
 //   K(k) - m c^2,   K(k) = c hbar alpha.k + beta m c^2 = [[ m c^2,   sigma.q ],
 //                                                         [ sigma.q, -m c^2 ]],   q = c hbar k.
@@ -13,10 +17,13 @@
 //
 //   e^{-i K t/hbar} = cos(E t/hbar) - i sin(E t/hbar) K / E.
 //
-// This file is fixed: there is one Dirac kinetic operator. What varies from run
-// to run are the initial state (packet.hpp) and the local term V (potential.hpp).
-// Any external field enters the Dirac equation as a matrix that is local in r,
-// so it belongs to the local term and leaves this file untouched.
+// Schroedinger. T is a number for every k, hbar^2 k^2 / 2m = q^2 / 2 m c^2, the
+// same for all components: they do not mix, and its exponential is a phase.
+//
+// What varies from run to run besides the equation are the initial state
+// (packet.hpp) and the local term V (potential.hpp). Any external field enters
+// as a matrix that is local in r, so it belongs to the local term and leaves
+// this file untouched.
 
 #include "core.hpp"
 #include "rhs.hpp"
@@ -46,8 +53,19 @@ DIRAC_HD inline void kinetic_vector(const Grid& g, const Params& p, const Stenci
     }
 }
 
-// KERNEL (pointwise in k): f = e^{-i T t/hbar} f, where f holds the Fourier
-// transform of Psi.
+// Velocity of a packet of wavevector k, the group velocity dE/dp at p = hbar k:
+// c^2 p / E for the Dirac equation (positive energy), p / m for Schroedinger's.
+inline void group_velocity(const Params& p, const double k[3], double v[3]) {
+    const double mc = p.m * p.c;
+    const double p2 = p.hbar * p.hbar * (k[0] * k[0] + k[1] * k[1] + k[2] * k[2]);
+    const double gamma = (p.equation == kSchroedinger) ? 1.0 : std::sqrt(1.0 + p2 / (mc * mc));  // E / m c^2
+    for (int d = 0; d < 3; ++d) {
+        v[d] = p.hbar * k[d] / (p.m * gamma);
+    }
+}
+
+// KERNEL (pointwise in k), Dirac: f = e^{-i T t/hbar} f, where f holds the
+// Fourier transform of Psi.
 inline void free_k_step(const Grid& g, const Params& p, const Stencil* st, double t, Field4& f) {
     const double mc2 = rest_energy(p);
     const cplx phase = expi(mc2 * t / p.hbar);  // energy zero at m c^2
@@ -75,6 +93,35 @@ inline void free_k_step(const Grid& g, const Params& p, const Stencil* st, doubl
                 }
             }
         }
+    }
+}
+
+// KERNEL (pointwise in k), Schroedinger: f = e^{-i T t/hbar} f.
+inline void schroedinger_k_step(const Grid& g, const Params& p, const Stencil* st, double t, Field4& f) {
+    const double mc2 = rest_energy(p);
+    for (int iz = 0; iz < g.n[2]; ++iz) {
+        for (int iy = 0; iy < g.n[1]; ++iy) {
+            for (int ix = 0; ix < g.n[0]; ++ix) {
+                const long i = ix + g.stride[1] * iy + g.stride[2] * iz;
+                const int j[3] = {ix, iy, iz};
+                double q[3];
+                kinetic_vector(g, p, st, j, q);
+                const double T = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]) / (2.0 * mc2);
+                const cplx phase = expi(-T * t / p.hbar);
+                for (int n = 0; n < 4; ++n) {
+                    f.c[n][i] = phase * f.c[n][i];
+                }
+            }
+        }
+    }
+}
+
+// The same for the equation named in p.
+inline void kinetic_step(const Grid& g, const Params& p, const Stencil* st, double t, Field4& f) {
+    if (p.equation == kSchroedinger) {
+        schroedinger_k_step(g, p, st, t, f);
+    } else {
+        free_k_step(g, p, st, t, f);
     }
 }
 

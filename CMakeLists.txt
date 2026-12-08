@@ -40,9 +40,23 @@ add_test(NAME dirac_sim_potential
     COMMAND dirac_sim --n 32 32 1 --L 16 16 1 --c 5 --pot gauss V0=-9 w=1
             --packet ring s=0.4 M=1 --filter-tau 0.5 --filter-passes 1
             --probe-axis x --probe-lo 2 --probe-hi 6 --span 0.05 --rows 2)
-set_tests_properties(dirac_sim_free dirac_sim_potential PROPERTIES FAIL_REGULAR_EXPRESSION "nan;inf")
+# The same system by the Schroedinger equation, and a spinor with all four
+# amplitudes given, the lower components of Psi among them.
+add_test(NAME dirac_sim_schroedinger
+    COMMAND dirac_sim --equation schroedinger --n 32 32 1 --L 16 16 1 --pot gauss V0=-9 w=1
+            --k0 1 0 0 --spinor 1 i 0 0 --probe-axis x --probe-lo 2 --probe-hi 6 --span 0.05 --rows 2)
+add_test(NAME dirac_sim_spinor
+    COMMAND dirac_sim --n 1 1 64 --L 1 1 40 --c 10 --spinor 1 -0.5i 0.25+0.5i 0 --basis components
+            --pot gauss V0=1 w=1 --span 0.1 --rows 2)
+set_tests_properties(dirac_sim_free dirac_sim_potential dirac_sim_schroedinger dirac_sim_spinor
+    PROPERTIES FAIL_REGULAR_EXPRESSION "nan;inf")
 add_test(NAME dirac_sim_refuses_ring_current_in_1d COMMAND dirac_sim --packet ring --span 1)
-set_tests_properties(dirac_sim_refuses_ring_current_in_1d PROPERTIES WILL_FAIL TRUE)
+add_test(NAME dirac_sim_refuses_four_components_for_schroedinger
+    COMMAND dirac_sim --equation schroedinger --spinor 1 0 1 0 --span 1)
+add_test(NAME dirac_sim_refuses_rk4_for_schroedinger
+    COMMAND dirac_sim --equation schroedinger --stepper rk4 --span 1)
+set_tests_properties(dirac_sim_refuses_ring_current_in_1d dirac_sim_refuses_four_components_for_schroedinger
+    dirac_sim_refuses_rk4_for_schroedinger PROPERTIES WILL_FAIL TRUE)
 
 # The window (gui/): off unless asked for, so that the simulator itself needs
 # nothing but a C++ compiler.   cmake -S . -B build -DDIRAC_GUI=ON

@@ -146,6 +146,7 @@ struct Panel {  // one plot of observables against time
     bool shown[kNumColumns];
     int slot[kNumColumns];
     bool fit;
+    bool change;  // draw y(t) - y(0): how well a conserved quantity is conserved
 };
 
 struct App {
@@ -393,7 +394,31 @@ void edit_param(Config& c, const ParDesc& d) {
             break;
         }
         case ParKind::Text: ImGui::InputText(id, par_ptr<char>(c, d), kTextLen); break;
+        case ParKind::Spinor: {
+            // one line per amplitude: its real and its imaginary part
+            cplx* w = par_ptr<cplx>(c, d);
+            for (int k = 0; k < 4; ++k) {
+                ImGui::PushID(k);
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                ImGui::InputScalarN(id, ImGuiDataType_Double, &w[k].re, 2, nullptr, nullptr, "%.9g");
+                ImGui::PopID();
+                help_tip("one line per amplitude w1..w4: real part, imaginary part");
+            }
+            break;
+        }
     }
+}
+
+// Under k0: the velocity it stands for.
+void show_velocity(const Config& c) {
+    double v[3];
+    group_velocity(c.par, c.packet.k0, v);
+    row_begin("velocity", c.par.equation == kSchroedinger
+                              ? "of a packet with the wavevector k0: hbar k0 / m. It follows from k0 and is not set separately."
+                              : "of a packet with the wavevector k0: c^2 p / E with p = hbar k0 (positive energy). "
+                                "It follows from k0 and is not set separately.");
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("%.7g  %.7g  %.7g", v[0], v[1], v[2]);
 }
 
 // One parameter of a packet or potential shape.
@@ -425,12 +450,9 @@ void edit_packet(Config& c) {
     if (ImGui::BeginCombo("##shape", c.packet.shape->name)) {
         for (int s = 0; s < kNumEnvelopes; ++s) {
             if (ImGui::Selectable(kEnvelopes[s].name, s == shape) && s != shape) {
-                Packet pk = packet_of(&kEnvelopes[s]);  // where it is, how it moves and its spin stay
-                std::memcpy(pk.r0, c.packet.r0, sizeof pk.r0);
-                std::memcpy(pk.k0, c.packet.k0, sizeof pk.k0);
-                std::memcpy(pk.spin, c.packet.spin, sizeof pk.spin);
-                pk.positive = c.packet.positive;
-                c.packet = pk;
+                const Packet fresh = packet_of(&kEnvelopes[s]);  // where it is, how it moves and its spinor stay
+                c.packet.shape = fresh.shape;
+                std::memcpy(c.packet.p, fresh.p, sizeof fresh.p);
             }
             help_tip(kEnvelopes[s].what);
         }
@@ -502,7 +524,10 @@ void edit_config(Config& c) {
             open = ImGui::CollapsingHeader(group, folded ? 0 : ImGuiTreeNodeFlags_DefaultOpen);
             table = open && table_begin(group);
         }
-        if (table) edit_param(c, kParams[i]);
+        if (table) {
+            edit_param(c, kParams[i]);
+            if (std::strcmp(kParams[i].name, "k0") == 0) show_velocity(c);
+        }
     }
 }
 
@@ -850,7 +875,8 @@ void panel_picture(App& app, const Status& st, const ImVec2& pos, const ImVec2& 
     ImGui::SameLine(0.0f, 16.0f);
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5.0f);
     ImGui::Combo("##field", &app.field, kFields, kNumFields);
-    help_tip("rho: probability density;  j: probability current density;\ns: spin density, in units of hbar/2;  V: the potential");
+    help_tip("rho: probability density;  j: probability current density;\ns: spin density, in units of hbar/2;  "
+             "rho1..rho4: the density of each of the four components;\nV: the potential");
     const bool solid = alive && st.g.n[0] > 1 && st.g.n[1] > 1 && st.g.n[2] > 1;
     if (solid) {
         ImGui::SameLine();
@@ -877,13 +903,14 @@ void panel_picture(App& app, const Status& st, const ImVec2& pos, const ImVec2& 
         ImGui::TextDisabled("filter in progress");
     }
 
-    const bool polarity = app.field != 0;  // everything but the density has a sign
+    // everything but the density and the densities of the components has a sign
+    const bool polarity = app.field != 0 && !(app.field >= kFieldComp && app.field < kFieldV);
     const float strip = ImGui::GetFrameHeightWithSpacing();  // kept free under the picture for the film
     if (app.ndim == 0) {
         ImGui::TextDisabled(alive ? "..." : "the wave function of the run appears here");
     } else if (app.ndim == 1) {
         // a line: the field, and the potential under it on the same coordinate
-        const bool with_v = st.cfg.npot > 0 && app.field != kNumFields - 1;
+        const bool with_v = st.cfg.npot > 0 && app.field != kFieldV;
         float ratios[2] = {3.0f, 1.0f};
         char xlabel[2] = {axes[app.axis[0]], '\0'};
         if (ImPlot::BeginSubplots("##line", with_v ? 2 : 1, 1, ImVec2(-1.0f, -strip),
@@ -945,14 +972,27 @@ void panel_picture(App& app, const Status& st, const ImVec2& pos, const ImVec2& 
 
 // ------------------------------------------------------------------- series
 
-// One line of a plot of observables.
-void draw_series(const Series& series, int column, const char* label, const ImVec4& colour, float weight) {
+// One line of a plot of observables: the column against time, or its change
+// since the first row.
+struct Curve {
+    const double* rows;
+    int column;
+    double zero;
+};
+
+ImPlotPoint curve_point(int index, void* data) {
+    const Curve& c = *static_cast<const Curve*>(data);
+    const double* row = c.rows + static_cast<long>(index) * kNumColumns;
+    return ImPlotPoint(row[1], row[c.column] - c.zero);
+}
+
+void draw_series(const Series& series, int column, bool change, const char* label, const ImVec4& colour, float weight) {
     if (series.nrows < 1) {
         return;
     }
+    Curve curve{series.rows, column, change ? series.rows[column] : 0.0};
     ImPlot::SetNextLineStyle(colour, weight);
-    ImPlot::PlotLine(label, series.rows + 1, series.rows + column, static_cast<int>(series.nrows), 0, 0,
-                     static_cast<int>(kNumColumns * sizeof(double)));
+    ImPlot::PlotLineG(label, curve_point, &curve, static_cast<int>(series.nrows));
 }
 
 void panel_series(App& app, int which, const ImVec2& pos, const ImVec2& size) {
@@ -989,6 +1029,9 @@ void panel_series(App& app, int which, const ImVec2& pos, const ImVec2& size) {
     ImGui::SameLine();
     ImGui::Checkbox("follow the scale", &p.fit);
     help_tip("the axes follow the data; switch off to zoom freely");
+    ImGui::SameLine();
+    ImGui::Checkbox("change since t = 0", &p.change);
+    help_tip("draw y(t) - y(0) instead of y(t): for norm and energy this is how well they are conserved");
 
     // One column: the runs are told apart by colour and named in the legend.
     // Several: the columns are, and the earlier runs are drawn thin and faint
@@ -1003,7 +1046,11 @@ void panel_series(App& app, int which, const ImVec2& pos, const ImVec2& size) {
     std::lock_guard<std::mutex> hold(s.lock);
     const ImPlotAxisFlags fit = p.fit ? ImPlotAxisFlags_AutoFit : 0;
     if (ImPlot::BeginPlot("##series", ImVec2(-1.0f, -1.0f), (shown > 1 || by_run) ? 0 : ImPlotFlags_NoLegend)) {
-        ImPlot::SetupAxes("t", (shown == 1) ? kColumns[single] : nullptr, fit, fit);
+        char ylabel[64] = "";
+        if (shown == 1 && p.change) std::snprintf(ylabel, sizeof ylabel, "%s(t) - %s(0)", kColumns[single], kColumns[single]);
+        else if (shown == 1) std::snprintf(ylabel, sizeof ylabel, "%s", kColumns[single]);
+        else if (p.change) std::snprintf(ylabel, sizeof ylabel, "y(t) - y(0)");
+        ImPlot::SetupAxes("t", ylabel[0] != '\0' ? ylabel : nullptr, fit, fit);
         ImPlot::SetupLegend(ImPlotLocation_East, ImPlotLegendFlags_Outside);
         char label[160];
         for (int r = 0; r < app.nkept; ++r) {
@@ -1012,10 +1059,10 @@ void panel_series(App& app, int which, const ImVec2& pos, const ImVec2& size) {
                 if (!p.shown[col]) continue;
                 if (by_run) {
                     std::snprintf(label, sizeof label, "%.30s%s##%d", k.label, std::strlen(k.label) > 30 ? "..." : "", r);
-                    draw_series(k.series, col, label, rgb(kSeriesColour[k.slot]), 2.0f);
+                    draw_series(k.series, col, p.change, label, rgb(kSeriesColour[k.slot]), 2.0f);
                 } else {
                     std::snprintf(label, sizeof label, "##%d %d", r, col);
-                    draw_series(k.series, col, label, rgb(kSeriesColour[p.slot[col]], 0.5f), 1.0f);
+                    draw_series(k.series, col, p.change, label, rgb(kSeriesColour[p.slot[col]], 0.5f), 1.0f);
                 }
             }
         }
@@ -1023,7 +1070,7 @@ void panel_series(App& app, int which, const ImVec2& pos, const ImVec2& size) {
             if (!p.shown[col]) continue;
             if (by_run) std::snprintf(label, sizeof label, "%.30s%s##now", app.label, std::strlen(app.label) > 30 ? "..." : "");
             else std::snprintf(label, sizeof label, "%s", kColumns[col]);
-            draw_series(s.series, col, label, rgb(kSeriesColour[by_run ? app.slot : p.slot[col]]), 2.0f);
+            draw_series(s.series, col, p.change, label, rgb(kSeriesColour[by_run ? app.slot : p.slot[col]]), 2.0f);
         }
         // the moment the picture of the wave function shows, when it is not the present one
         if (app.ndim != 0 && app.frame != kNow) {
@@ -1047,7 +1094,8 @@ void panel_series(App& app, int which, const ImVec2& pos, const ImVec2& size) {
                                    ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoBorder,
                                    ImVec2(ImGui::GetFontSize() * 0.7f, ImGui::GetFontSize() * 0.7f));
                 ImGui::SameLine();
-                ImGui::Text("%s  %.8g", kColumns[col], row[col]);
+                if (p.change) ImGui::Text("%s  %.8g  (change %+.3e)", kColumns[col], row[col], row[col] - rows[col]);
+                else ImGui::Text("%s  %.8g", kColumns[col], row[col]);
             }
             ImGui::EndTooltip();
         }
@@ -1131,8 +1179,10 @@ int main(int argc, char** argv) {
     for (int k = 0; k < kNumPanels; ++k) {
         app.panel[k].fit = true;
     }
-    for (const char* name : {"x", "y", "z"}) panel_show(app.panel[0], column_index(name), true);
-    for (const char* name : {"mx", "my", "mz"}) panel_show(app.panel[1], column_index(name), true);
+    // at the start the two plots show the conservation laws: the change of the norm and of the energy
+    panel_show(app.panel[0], column_index("norm"), true);
+    panel_show(app.panel[1], column_index("energy"), true);
+    app.panel[0].change = app.panel[1].change = true;
     scan_configs(app);
 
     bool run_at_once = false;

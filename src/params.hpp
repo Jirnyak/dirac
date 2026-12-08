@@ -10,6 +10,7 @@
 // One grammar everywhere:   name = value [value ...]
 //   config file    c = 10                      command line   --c 10
 //                  n = 64 32 1                                --n 64 32 1
+//                  spinor = 1 i 0 0                           --spinor 1 i 0 0
 //                  packet = ring s=0.4 M=1                    --packet ring s=0.4 M=1
 //                  pot = gauss V0=-9 w=1                      --pot gauss V0=-9 w=1
 // `pot` may be repeated; the terms add up, and `pot = none` forgets those given
@@ -81,6 +82,7 @@ enum class ParKind {
     Vec3,     // three numbers
     Int3,
     Choice,   // one word out of a fixed list, stored as its index
+    Spinor,   // four complex numbers
     Text,     // a file name
 };
 
@@ -97,14 +99,19 @@ struct ParDesc {
 inline const ParDesc kParams[] = {
     {"n", "grid", ParKind::Int3, DIRAC_AT(n), nullptr, "points per axis: 1 switches the axis off, otherwise a power of two"},
     {"L", "grid", ParKind::Vec3, DIRAC_AT(L), nullptr, "box lengths (periodic)"},
+    {"equation", "physics", ParKind::Choice, DIRAC_AT(par.equation), "dirac|schroedinger",
+     "equation of motion: its kinetic operator; grid, potential and initial wave function are shared"},
     {"c", "physics", ParKind::Real, DIRAC_AT(par.c), nullptr, "speed of light"},
     {"m", "physics", ParKind::Real, DIRAC_AT(par.m), nullptr, "mass"},
     {"hbar", "physics", ParKind::Real, DIRAC_AT(par.hbar), nullptr, "Planck constant"},
     {"r0", "packet", ParKind::Vec3, DIRAC_AT(packet.r0), nullptr, "centre of the packet"},
-    {"k0", "packet", ParKind::Vec3, DIRAC_AT(packet.k0), nullptr, "mean wavevector"},
-    {"spin", "packet", ParKind::Vec3, DIRAC_AT(packet.spin), nullptr, "spin direction"},
-    {"state", "packet", ParKind::Choice, DIRAC_AT(packet.positive), "naive|positive",
-     "naive: lower components empty; positive: no negative-energy part"},
+    {"k0", "packet", ParKind::Vec3, DIRAC_AT(packet.k0), nullptr,
+     "mean wavevector: the packet carries the momentum hbar k0 and moves with the group velocity"},
+    {"spinor", "packet", ParKind::Spinor, DIRAC_AT(packet.spinor), nullptr,
+     "the four amplitudes w1 w2 w3 w4 of Psi(r,0) = f(r) w, complex (1, -0.5, i, 1+2i); only their ratios matter"},
+    {"basis", "packet", ParKind::Choice, DIRAC_AT(packet.basis), "components|energy",
+     "what they are amplitudes of. components: psi1..psi4 themselves; "
+     "energy: the free solutions, E>0 spin up, down, then E<0 up, down"},
     {"stepper", "time", ParKind::Choice, DIRAC_AT(stepper), "split|rk4", "time integrator"},
     {"fd", "time", ParKind::Int, DIRAC_AT(fd), nullptr, "finite-difference order 2, 4 or 6 (rk4 only)"},
     {"span", "time", ParKind::Real, DIRAC_AT(span), nullptr, "total time of the run (0: prepare the state, write one row)"},
@@ -147,6 +154,37 @@ inline bool parse_number(const char* s, double& out) {
     char* end = nullptr;
     out = std::strtod(s, &end);
     return end != s && *end == '\0';
+}
+
+// A complex number: a, bi or a+bi, where a and b are numbers and a bare i
+// stands for 1i (1, -0.5, i, -i, 2i, 1+2i, 0.5-i).
+inline bool parse_complex(const char* s, cplx& out) {
+    char* end = nullptr;
+    double first = std::strtod(s, &end);
+    if (end == s) {  // no number in front: +i, -i or i
+        first = (*s == '-') ? -1.0 : 1.0;
+        end = const_cast<char*>(s) + ((*s == '-' || *s == '+') ? 1 : 0);
+        if (*end != 'i') return false;
+    }
+    if (*end == '\0') {
+        out = cplx{first, 0.0};
+        return true;
+    }
+    if (end[0] == 'i' && end[1] == '\0') {
+        out = cplx{0.0, first};
+        return true;
+    }
+    if (*end != '+' && *end != '-') {
+        return false;
+    }
+    const char* rest = end;  // the imaginary part with its sign
+    double second = std::strtod(rest, &end);
+    if (end == rest) {
+        second = (*rest == '-') ? -1.0 : 1.0;
+        end = const_cast<char*>(rest) + 1;
+    }
+    out = cplx{first, second};
+    return end[0] == 'i' && end[1] == '\0';
 }
 
 inline int choice_index(const char* choices, const char* word) {
@@ -206,14 +244,12 @@ inline const char* config_set(Config& c, const char* name, int ntok, const char*
         if (shape == nullptr) {
             return "no packet shape of that name";
         }
-        // the shape changes; where the packet is, how it moves and its spin stay
-        Packet pk = packet_of(shape);
-        for (int d = 0; d < 3; ++d) {
-            pk.r0[d] = c.packet.r0[d];
-            pk.k0[d] = c.packet.k0[d];
-            pk.spin[d] = c.packet.spin[d];
+        // the shape changes; where the packet is, how it moves and its spinor stay
+        Packet pk = c.packet;
+        pk.shape = shape;
+        for (int i = 0; i < kEnvMaxPar; ++i) {
+            pk.p[i] = (i < shape->npar) ? shape->def[i] : 0.0;
         }
-        pk.positive = c.packet.positive;
         const char* why = set_pairs(ntok - 1, tok + 1, [&](const char* k, double v) { return packet_set(pk, k, v); });
         if (why == nullptr) {
             c.packet = pk;
@@ -244,12 +280,20 @@ inline const char* config_set(Config& c, const char* name, int ntok, const char*
         if (std::strcmp(name, d.name) != 0) {
             continue;
         }
-        const int want = (d.kind == ParKind::Vec3 || d.kind == ParKind::Int3) ? 3 : 1;
+        const int want = (d.kind == ParKind::Spinor) ? 4 : (d.kind == ParKind::Vec3 || d.kind == ParKind::Int3) ? 3 : 1;
         if (ntok != want) {
-            return want == 3 ? "three values are expected" : "one value is expected";
+            return want == 4 ? "four values are expected" : want == 3 ? "three values are expected" : "one value is expected";
         }
         double v[3] = {};
         switch (d.kind) {
+            case ParKind::Spinor: {
+                cplx w[4];
+                for (int k = 0; k < 4; ++k) {
+                    if (!parse_complex(tok[k], w[k])) return "not a complex number (write 1, -0.5, i, 1+2i)";
+                }
+                for (int k = 0; k < 4; ++k) par_ptr<cplx>(c, d)[k] = w[k];
+                return nullptr;
+            }
             case ParKind::Text:
                 if (std::strlen(tok[0]) >= static_cast<std::size_t>(kTextLen)) return "the name is too long";
                 std::strcpy(par_ptr<char>(c, d), tok[0]);
@@ -295,6 +339,7 @@ inline bool config_check(const Config& c, char why[kTextLen]) {
     else if (!(c.phase > 0.0)) w = "phase must be positive";
     else if (c.dt <= 0.0) w = "dt must be positive (or auto)";
     else if (c.fd != 2 && c.fd != 4 && c.fd != 6) w = "fd must be 2, 4 or 6";
+    else if (c.stepper == 1 && c.par.equation != kDirac) w = "stepper rk4 integrates the Dirac equation only";
     else if (!(c.filter_tau >= 0.0) || c.filter_passes < 1) w = "filter_tau must not be negative and filter_passes at least 1";
     else if (c.probe_axis != 0 && !(c.probe_lo < c.probe_hi)) w = "the detector needs probe_lo < probe_hi";
     else if (c.probe_axis != 0 && c.n[c.probe_axis - 1] == 1) w = "the detector axis is switched off";
@@ -304,7 +349,7 @@ inline bool config_check(const Config& c, char why[kTextLen]) {
         return false;
     }
     const Grid g = grid_make(c.n, c.L);
-    w = packet_check(g, c.packet);
+    w = packet_check(g, c.par, c.packet);
     if (w != nullptr) {
         std::snprintf(why, kTextLen, "packet '%s': %s", c.packet.shape->name, w);
         return false;
@@ -359,9 +404,25 @@ inline bool config_read_file(Config& c, const char* path, char why[kTextLen]) {
 
 // ------------------------------------------------------------------ writing
 
+// A complex number as parse_complex reads it.
+inline int complex_format(cplx z, char* out, std::size_t cap) {
+    if (z.im == 0.0) return std::snprintf(out, cap, "%.12g", z.re);
+    if (z.re == 0.0) return std::snprintf(out, cap, "%.12gi", z.im);
+    return std::snprintf(out, cap, "%.12g%+.12gi", z.re, z.im);
+}
+
 // The value of one parameter as it is written in a config file.
 inline void par_format(const Config& c, const ParDesc& d, char* out, std::size_t cap) {
     switch (d.kind) {
+        case ParKind::Spinor: {
+            std::size_t len = 0;
+            for (int k = 0; k < 4 && len + 1 < cap; ++k) {
+                if (k > 0) out[len++] = ' ';
+                const int n = complex_format(par_ptr<cplx>(c, d)[k], out + len, cap - len);
+                len += static_cast<std::size_t>(n > 0 ? n : 0);
+            }
+            break;
+        }
         case ParKind::Real: std::snprintf(out, cap, "%.12g", *par_ptr<double>(c, d)); break;
         case ParKind::OptReal: {
             const double v = *par_ptr<double>(c, d);

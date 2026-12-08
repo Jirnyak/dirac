@@ -173,7 +173,7 @@ inline long plane_points(const Grid& g) {
 // Takes the picture `v` of the run into `picture` (and V along it into
 // `profile` if it is a line); returns the number of axes that run, 0 if there
 // is no such picture.
-inline int take_picture(const Run& run, const Film& film, const View& v, double* picture, double* profile, int axis[2]) {
+inline int take_picture(Run& run, const Film& film, const View& v, double* picture, double* profile, int axis[2]) {
     int ndim = 0;
     for (int d = 0; d < 3; ++d) {
         if (v.at[d] == kKeep) {
@@ -191,7 +191,7 @@ inline int take_picture(const Run& run, const Film& film, const View& v, double*
     const Field4 psi = (v.frame == kNow) ? run.psi : film_frame(film, run.g.N, v.frame);
     run_reduce(run, psi, v.field, v.at, picture);
     if (ndim == 1) {
-        run_reduce(run, psi, kNumFields - 1, v.at, profile);
+        run_reduce(run, psi, kFieldV, v.at, profile);
     }
     return ndim;
 }

@@ -1,18 +1,42 @@
 #pragma once
-// Initial wave packet. Host-side setup code.
+// The initial condition. Host-side setup code.
 //
-//   upper two components = envelope(r - r0) * exp(i k0.(r - r0)) * chi
+// The equation is of first order in time, so the wave function at t = 0 is all
+// the initial data there is: four complex functions of position. A run builds
+// them as one function of position times four numbers,
 //
-// envelope  a named shape with named parameters (table kEnvelopes below); a new
-//           shape is one function plus one row, nothing else changes
-// chi       two-component spinor pointing along `spin`
-// positive  0 ("naive"): lower components empty. Looks like the non-relativistic
-//              electron but contains negative-energy components of weight
-//              ~ (hbar / 4 m c sigma)^2: this state shows Zitterbewegung.
-//           1: every Fourier component is completed to the positive-energy spinor
-//              u(k) = sqrt((E + mc^2) / 2E) (chi, c hbar sigma.k chi / (E + mc^2)).
-//              The momentum distribution is unchanged; there is no
-//              negative-energy part and no Zitterbewegung.
+//   Psi_a(r, 0) = f(r) w_a,   a = 1..4,     f(r) = envelope(r - r0) exp(i k0.(r - r0))
+//
+// f      where the electron is and how it moves: an envelope (a named shape with
+//        named parameters, table kEnvelopes below; a new shape is one function
+//        plus one row) centred at r0 and carrying the mean momentum hbar k0
+// w      the spinor: four complex amplitudes. Psi is normalised afterwards, so
+//        only their ratios matter
+// basis  what the four amplitudes are amplitudes of
+//        components (0)  the components of Psi themselves, as written above.
+//                        (1, 0, 0, 0) looks like the non-relativistic electron
+//                        with spin up, but with the lower components empty it
+//                        contains negative-energy solutions of weight
+//                        ~ (hbar / 4 m c sigma)^2 and shows Zitterbewegung.
+//        energy (1)      the four free solutions of every momentum hbar k: positive
+//                        energy with spin up and down, then negative energy with
+//                        spin up and down. In Fourier space
+//                            Psi(k) = U^+(k) w f(k),
+//                            U^+(k) = (E + m c^2 - beta alpha.q) / sqrt(2E(E + m c^2)),  q = c hbar k,
+//                        the unitary matrix that diagonalises the kinetic operator
+//                        (the inverse free Foldy-Wouthuysen transformation), so the
+//                        momentum distribution |f(k)|^2 is unchanged. (1, 0, 0, 0) is
+//                        the electron proper: u(k) = sqrt((E + mc^2) / 2E)
+//                        (chi, sigma.q chi / (E + mc^2)), no negative-energy part and
+//                        no Zitterbewegung. (0, 0, 1, 0) is a packet of negative energy.
+//
+// The first two amplitudes are the spin: (1, 0) up, (0, 1) down, (1, 1) along x,
+// (1, i) along y; in general (cos(theta/2), sin(theta/2) e^{i phi}) points along
+// the direction with polar angle theta and azimuth phi.
+//
+// The Schroedinger equation has two components, kept in the first two of the
+// four; the last two amplitudes must be zero. Its kinetic operator is a number
+// for every k, so the two bases coincide.
 
 #include "core.hpp"
 #include "fft.hpp"
@@ -104,13 +128,16 @@ constexpr int kNumEnvelopes = static_cast<int>(sizeof(kEnvelopes) / sizeof(kEnve
 
 // ------------------------------------------------------------------- packet
 
+constexpr int kComponents = 0;
+constexpr int kEnergy = 1;
+
 struct Packet {
     const Envelope* shape;
     double p[kEnvMaxPar];
     double r0[3];
     double k0[3];
-    double spin[3];
-    int positive;
+    cplx spinor[4];
+    int basis;
 };
 
 // The envelope of that name, or nullptr.
@@ -123,16 +150,16 @@ inline const Envelope* envelope_find(const char* name) {
     return nullptr;
 }
 
-// A packet of the given shape with default parameters, at the origin, at rest,
-// spin along z, positive-energy.
+// A packet of the given shape with default parameters, at the origin, at rest:
+// positive energy, spin up.
 inline Packet packet_of(const Envelope* shape) {
     Packet pk{};
     pk.shape = shape;
     for (int i = 0; i < shape->npar; ++i) {
         pk.p[i] = shape->def[i];
     }
-    pk.spin[2] = 1.0;
-    pk.positive = 1;
+    pk.spinor[0] = cplx{1.0, 0.0};
+    pk.basis = kEnergy;
     return pk;
 }
 
@@ -177,14 +204,19 @@ inline bool normalize(const Grid& g, Field4& psi) {
     return true;
 }
 
-// nullptr if the packet can be put on this grid, otherwise the reason.
-inline const char* packet_check(const Grid& g, const Packet& pk) {
+// nullptr if the packet can be put on this grid as an initial condition of the
+// equation of p, otherwise the reason.
+inline const char* packet_check(const Grid& g, const Params& p, const Packet& pk) {
     const char* why = pk.shape->check(g, pk.p);
     if (why != nullptr) {
         return why;
     }
-    if (!(pk.spin[0] * pk.spin[0] + pk.spin[1] * pk.spin[1] + pk.spin[2] * pk.spin[2] > 0.0)) {
-        return "the spin direction must be a non-zero vector";
+    const cplx* w = pk.spinor;
+    if (!(norm2(w[0]) + norm2(w[1]) + norm2(w[2]) + norm2(w[3]) > 0.0)) {
+        return "the spinor must have a non-zero amplitude";
+    }
+    if (p.equation == kSchroedinger && norm2(w[2]) + norm2(w[3]) > 0.0) {
+        return "the Schroedinger wave function has two components: the last two amplitudes of the spinor must be zero";
     }
     return nullptr;
 }
@@ -192,16 +224,10 @@ inline const char* packet_check(const Grid& g, const Packet& pk) {
 // Fills psi with the packet. Returns nullptr, or the reason it cannot be done
 // (psi is then undefined).
 inline const char* packet_fill(const Grid& g, const Params& p, const Fft& fft, const Packet& pk, Field4& psi) {
-    const char* why = packet_check(g, pk);
+    const char* why = packet_check(g, p, pk);
     if (why != nullptr) {
         return why;
     }
-    // spinor with <sigma> along pk.spin
-    const double sn = std::sqrt(pk.spin[0] * pk.spin[0] + pk.spin[1] * pk.spin[1] + pk.spin[2] * pk.spin[2]);
-    const double theta = std::acos(pk.spin[2] / sn);
-    const double phi = std::atan2(pk.spin[1], pk.spin[0]);
-    const cplx chi0{std::cos(0.5 * theta), 0.0};
-    const cplx chi1 = std::sin(0.5 * theta) * expi(phi);
 
     for (int iz = 0; iz < g.n[2]; ++iz) {
         for (int iy = 0; iy < g.n[1]; ++iy) {
@@ -214,19 +240,18 @@ inline const char* packet_fill(const Grid& g, const Params& p, const Fft& fft, c
                     d[a] = wrap(g, a, coord(g, a, j[a]) - pk.r0[a]);
                     ph += pk.k0[a] * d[a];
                 }
-                const cplx env = pk.shape->value(g, d, pk.p) * expi(ph);
-                psi.c[0][i] = env * chi0;
-                psi.c[1][i] = env * chi1;
-                psi.c[2][i] = cplx{0.0, 0.0};
-                psi.c[3][i] = cplx{0.0, 0.0};
+                const cplx f = pk.shape->value(g, d, pk.p) * expi(ph);
+                for (int a = 0; a < 4; ++a) {
+                    psi.c[a][i] = f * pk.spinor[a];
+                }
             }
         }
     }
 
-    if (pk.positive) {
+    if (pk.basis == kEnergy && p.equation == kDirac) {
+        // Psi(k) = U^+(k) w f(k) = ((E + mc^2) upper - (sigma.q) lower, (E + mc^2) lower + (sigma.q) upper) / n
         const double mc2 = rest_energy(p);
-        fft_field(g, fft, psi.c[0], false);
-        fft_field(g, fft, psi.c[1], false);
+        fft_field4(g, fft, psi, false);
         for (int iz = 0; iz < g.n[2]; ++iz) {
             for (int iy = 0; iy < g.n[1]; ++iy) {
                 for (int ix = 0; ix < g.n[0]; ++ix) {
@@ -236,13 +261,14 @@ inline const char* packet_fill(const Grid& g, const Params& p, const Fft& fft, c
                     kinetic_vector(g, p, nullptr, j, q);
                     const double E = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + mc2 * mc2);
                     const double s = std::sqrt((E + mc2) / (2.0 * E));
-                    const cplx a = psi.c[0][i], b = psi.c[1][i];
-                    cplx la, lb;
-                    sigma_dot(q, a, b, la, lb);
-                    psi.c[0][i] = s * a;
-                    psi.c[1][i] = s * b;
-                    psi.c[2][i] = (s / (E + mc2)) * la;
-                    psi.c[3][i] = (s / (E + mc2)) * lb;
+                    const cplx a = psi.c[0][i], b = psi.c[1][i], u = psi.c[2][i], v = psi.c[3][i];
+                    cplx sa, sb, su, sv;
+                    sigma_dot(q, a, b, sa, sb);  // (sigma.q) upper
+                    sigma_dot(q, u, v, su, sv);  // (sigma.q) lower
+                    psi.c[0][i] = s * a - (s / (E + mc2)) * su;
+                    psi.c[1][i] = s * b - (s / (E + mc2)) * sv;
+                    psi.c[2][i] = s * u + (s / (E + mc2)) * sa;
+                    psi.c[3][i] = s * v + (s / (E + mc2)) * sb;
                 }
             }
         }

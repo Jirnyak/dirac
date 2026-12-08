@@ -12,6 +12,9 @@
 //   run_advance    time steps                          run_steps_to_row how many to the next row
 //   run_reduce     a field on a line or a plane        run_snapshot     all fields, as CSV
 //   run_destroy
+//
+// Which equation is solved is one of the parameters (Params::equation); the
+// engine is the same for all of them.
 
 #include "core.hpp"
 #include "fft.hpp"
@@ -30,7 +33,7 @@ namespace dirac {
 
 // Columns of a row of observables, in order.
 //   energy = kinetic + potential, counted from m c^2
-//   x..wz    mean position and rms widths             vx..vz  <c alpha>
+//   x..wz    mean position and rms widths             vx..vz  mean velocity, d<r>/dt
 //   sx..sz   <Sigma>
 //   mx..mz   mean spin (use this one to follow a spin rotation)
 //   lx..lz   orbital angular momentum about `origin`
@@ -38,21 +41,29 @@ namespace dirac {
 //   turn_*   angle by which the mean spin has turned about each axis since the start
 //   first_*  time integral of rate_*; turn / first compares the full equation with first order
 //   soc_factor  relativistic reduction of the spin-orbit coefficient for the momenta present
-//   lower    weight of the lower components           p_minus  weight of negative-energy solutions
+//   n1..n4   weight of each of the four components; they add up to 1
+//   lower    weight of the lower components, n3 + n4  p_minus  weight of negative-energy solutions
 //   probe_*, flux_*  the detector slab (zero when it is off)
 // turn_* and first_* are accumulated from one row to the next.
 inline const char* const kColumns[] = {
     "step", "t", "norm", "energy", "kinetic", "potential", "x", "y", "z", "wx", "wy", "wz",
     "vx", "vy", "vz", "sx", "sy", "sz", "mx", "my", "mz", "lx", "ly", "lz",
     "rate_x", "rate_y", "rate_z", "turn_x", "turn_y", "turn_z", "first_x", "first_y", "first_z",
-    "soc_factor", "lower", "p_minus", "probe_norm", "probe_sx", "probe_sy", "probe_sz", "flux_lo", "flux_hi",
+    "soc_factor", "n1", "n2", "n3", "n4", "lower", "p_minus",
+    "probe_norm", "probe_sx", "probe_sy", "probe_sz", "flux_lo", "flux_hi",
 };
 constexpr int kNumColumns = static_cast<int>(sizeof(kColumns) / sizeof(kColumns[0]));
 
 // Local quantities on the grid, in order: probability density, probability
-// current density, spin density (units of hbar/2), potential.
-inline const char* const kFields[] = {"rho", "jx", "jy", "jz", "sx", "sy", "sz", "V"};
+// current density, spin density (units of hbar/2), the density of each of the
+// four components (rho = rho1 + rho2 + rho3 + rho4), potential.
+inline const char* const kFields[] = {"rho", "jx", "jy", "jz", "sx", "sy", "sz",
+                                      "rho1", "rho2", "rho3", "rho4", "V"};
 constexpr int kNumFields = static_cast<int>(sizeof(kFields) / sizeof(kFields[0]));
+constexpr int kFieldJ = 1;     // where jx, sx, rho1 and V stand in kFields
+constexpr int kFieldS = 4;
+constexpr int kFieldComp = 7;
+constexpr int kFieldV = 11;
 
 struct Run {
     Config cfg;
@@ -65,6 +76,7 @@ struct Run {
     Rk4Work rk;
     double* V;
     double* field[6];  // position about `origin` (0..2) and grad V (3..5), for cross_momentum
+    double* cur[3];    // scratch: the current density of the state last asked about (run_current)
     double max_abs_V;
     double dt;         // the time step in use
     long every;        // steps between output rows
@@ -92,19 +104,29 @@ inline void run_step(Run& r) {
 }
 
 inline double run_energy(Run& r) {
-    return observe_k(r.g, r.cfg.par, r.fft, r.psi, r.work).kinetic + observe(r.g, r.cfg.par, r.V, r.psi).potential;
+    return observe_k(r.g, r.cfg.par, r.fft, r.psi, r.work).kinetic + observe(r.g, r.V, r.psi).potential;
+}
+
+// The current density of the wave function psi along axis d, into r.cur[d].
+// psi is the present state r.psi, or a state of this run kept from an earlier
+// time. Scratch: r.work.
+inline void run_current(Run& r, const Field4& psi, int d) {
+    current_density(r.g, r.cfg.par, r.fft, psi, d, r.work, r.cur[d]);
 }
 
 // Memory a run of this configuration takes, in megabytes.
 inline double run_megabytes(const Config& cfg) {
     const double N = static_cast<double>(cfg.n[0]) * cfg.n[1] * cfg.n[2];
     const double fields = (cfg.stepper == 1) ? 6.0 : 3.0;  // four-component fields
-    return N * (fields * 4.0 * sizeof(cplx) + 7.0 * sizeof(double)) / 1048576.0;
+    return N * (fields * 4.0 * sizeof(cplx) + 10.0 * sizeof(double)) / 1048576.0;
 }
 
 // Frees whatever the run holds (nothing, if it was never created).
 inline void run_destroy(Run& r) {
     rk4_free(r.rk);
+    for (int k = 0; k < 3; ++k) {
+        std::free(r.cur[k]);
+    }
     for (int k = 0; k < 6; ++k) {
         std::free(r.field[k]);
     }
@@ -144,6 +166,12 @@ inline bool run_create(Run& r, const Config& cfg, std::FILE* log, char why[kText
             fail("out of memory");
         }
     }
+    for (int k = 0; k < 3; ++k) {
+        r.cur[k] = static_cast<double*>(std::calloc(count, sizeof(double)));
+        if (r.cur[k] == nullptr) {
+            fail("out of memory");
+        }
+    }
 
     for (int k = 0; k < cfg.npot; ++k) {
         potential_add(r.g, cfg.pot[k], r.V);
@@ -171,6 +199,8 @@ inline bool run_create(Run& r, const Config& cfg, std::FILE* log, char why[kText
     // or dt is at most what was asked for. It is then shortened so that a whole
     // number of steps fits between two output rows. The split-operator step is
     // exact for V = 0 whatever its length, so there one step per row is taken.
+    // The Schroedinger equation takes the step of the Dirac equation, so that
+    // the rows of the two runs of one configuration fall on the same times.
     const double mc2 = rest_energy(par);
     const double e_rk4 = rk4_energy_bound(r.g, par, r.st, r.max_abs_V);
     const double e_fast = (cfg.stepper == 1) ? e_rk4 : 2.0 * mc2 + r.max_abs_V;
@@ -201,6 +231,10 @@ inline bool run_create(Run& r, const Config& cfg, std::FILE* log, char why[kText
                      r.g.n[0], r.g.n[1], r.g.n[2], r.g.L[0], r.g.L[1], r.g.L[2], r.g.h[0], r.g.h[1], r.g.h[2]);
         std::fprintf(log, "# m c^2 %.6g, Compton length hbar/mc %.6g, Zitterbewegung period pi hbar/mc^2 %.6g\n",
                      mc2, par.hbar / (par.m * par.c), kPi * par.hbar / mc2);
+        double v0[3];
+        group_velocity(par, cfg.packet.k0, v0);
+        std::fprintf(log, "# a packet of wavevector k0 moves with the velocity %s = %.9g %.9g %.9g\n",
+                     par.equation == kSchroedinger ? "hbar k0 / m" : "c^2 p / E", v0[0], v0[1], v0[2]);
         std::fprintf(log, "# dt %.6g, %ld steps, a row every %ld steps, total time %.6g\n",
                      r.dt, r.steps, r.every, r.dt * static_cast<double>(r.steps));
     }
@@ -294,7 +328,13 @@ inline void run_sample(Run& r, double row[kNumColumns]) {
     const double* const pos[3] = {r.field[0], r.field[1], r.field[2]};
     const double* const grad[3] = {r.field[3], r.field[4], r.field[5]};
 
-    const Obs o = observe(r.g, par, r.V, r.psi);
+    const Obs o = observe(r.g, r.V, r.psi);
+    ProbeObs q{};
+    if (r.cfg.probe_axis != 0) {
+        const int axis = r.cfg.probe_axis - 1;
+        run_current(r, r.psi, axis);
+        q = observe_probe(r.g, Probe{axis, r.cfg.probe_lo, r.cfg.probe_hi}, r.psi, r.cur[axis]);
+    }
     to_momentum(r.g, r.fft, r.psi, r.work);
     const KObs k = observe_k(r.g, par, r.work);
     double L[3], rate[3];
@@ -304,17 +344,14 @@ inline void run_sample(Run& r, double row[kNumColumns]) {
         rate[d] /= 2.0 * par.m * par.m * par.c * par.c;
     }
     turn_add(r.meter, t, k.mean_spin, rate);
-    ProbeObs q{};
-    if (r.cfg.probe_axis != 0) {
-        q = observe_probe(r.g, par, Probe{r.cfg.probe_axis - 1, r.cfg.probe_lo, r.cfg.probe_hi}, r.psi);
-    }
     const double values[kNumColumns] = {
         static_cast<double>(r.step), t, o.norm, k.kinetic + o.potential, k.kinetic, o.potential,
         o.pos[0], o.pos[1], o.pos[2], o.width[0], o.width[1], o.width[2],
-        o.vel[0], o.vel[1], o.vel[2], o.spin[0], o.spin[1], o.spin[2],
+        k.vel[0], k.vel[1], k.vel[2], o.spin[0], o.spin[1], o.spin[2],
         k.mean_spin[0], k.mean_spin[1], k.mean_spin[2], L[0], L[1], L[2],
         rate[0], rate[1], rate[2], r.meter.turn[0], r.meter.turn[1], r.meter.turn[2],
-        r.meter.first[0], r.meter.first[1], r.meter.first[2], k.soc_factor, o.lower, k.p_minus,
+        r.meter.first[0], r.meter.first[1], r.meter.first[2], k.soc_factor,
+        o.comp[0], o.comp[1], o.comp[2], o.comp[3], o.lower, k.p_minus,
         q.norm, q.spin[0], q.spin[1], q.spin[2], q.flux_lo, q.flux_hi};
     for (int i = 0; i < kNumColumns; ++i) {
         row[i] = values[i];
@@ -337,29 +374,36 @@ inline void run_write_row(std::FILE* f, const double row[kNumColumns]) {
     std::fprintf(f, "\n");
 }
 
-// The local quantities of the wave function psi at grid point i, in the order
-// of kFields. psi is the present state r.psi, or a state of this run kept
-// from an earlier time.
-inline void run_fields(const Run& r, const Field4& psi, long i, double f[kNumFields]) {
-    const Local q = local_densities(psi.c[0][i], psi.c[1][i], psi.c[2][i], psi.c[3][i]);
-    const double c = r.cfg.par.c;
-    f[0] = q.rho;
-    for (int d = 0; d < 3; ++d) {
-        f[1 + d] = c * q.j[d];
-        f[4 + d] = q.s[d];
+// Field `which` (an index into kFields) of the wave function psi at grid point
+// i. psi is the present state r.psi, or a state of this run kept from an
+// earlier time. A current density is read from r.cur: run_current must have
+// been called for this psi and this axis.
+inline double run_field(const Run& r, const Field4& psi, int which, long i) {
+    if (which >= kFieldJ && which < kFieldS) {
+        return r.cur[which - kFieldJ][i];
     }
-    f[7] = r.V[i];
+    if (which >= kFieldComp && which < kFieldV) {
+        return norm2(psi.c[which - kFieldComp][i]);
+    }
+    if (which == kFieldV) {
+        return r.V[i];
+    }
+    const Local q = local_densities(psi.c[0][i], psi.c[1][i], psi.c[2][i], psi.c[3][i]);
+    return (which == 0) ? q.rho : q.s[which - kFieldS];
 }
 
-// One field of the wave function psi (as in run_fields) on a line or a plane
+// One field of the wave function psi (as in run_field) on a line or a plane
 // through the grid. at[d] says what happens to axis d: it runs (kKeep), it is
 // integrated over (kSum), or it is fixed at a grid index. `out` receives the
 // kept axes in the order of the grid, the first of them running fastest, and
-// must hold the product of their n.
+// must hold the product of their n. Scratch: r.work and r.cur.
 constexpr int kKeep = -1;
 constexpr int kSum = -2;
 
-inline void run_reduce(const Run& r, const Field4& psi, int which, const int at[3], double* out) {
+inline void run_reduce(Run& r, const Field4& psi, int which, const int at[3], double* out) {
+    if (which >= kFieldJ && which < kFieldS) {
+        run_current(r, psi, which - kFieldJ);
+    }
     const Grid& g = r.g;
     long size = 1;
     long stride[3] = {0, 0, 0};
@@ -381,19 +425,21 @@ inline void run_reduce(const Run& r, const Field4& psi, int which, const int at[
             if (at[1] >= 0 && iy != at[1]) continue;
             for (int ix = 0; ix < g.n[0]; ++ix) {
                 if (at[0] >= 0 && ix != at[0]) continue;
-                double f[kNumFields];
-                run_fields(r, psi, ix + g.stride[1] * iy + g.stride[2] * iz, f);
-                out[ix * stride[0] + iy * stride[1] + iz * stride[2]] += weight * f[which];
+                const double f = run_field(r, psi, which, ix + g.stride[1] * iy + g.stride[2] * iz);
+                out[ix * stride[0] + iy * stride[1] + iz * stride[2]] += weight * f;
             }
         }
     }
 }
 
 // All fields of the present state at every grid point, as CSV. False if the file cannot be written.
-inline bool run_snapshot(const Run& r, const char* path) {
+inline bool run_snapshot(Run& r, const char* path) {
     std::FILE* f = std::fopen(path, "w");
     if (f == nullptr) {
         return false;
+    }
+    for (int d = 0; d < 3; ++d) {
+        run_current(r, r.psi, d);
     }
     const Grid& g = r.g;
     std::fprintf(f, "x,y,z");
@@ -404,11 +450,10 @@ inline bool run_snapshot(const Run& r, const char* path) {
     for (int iz = 0; iz < g.n[2]; ++iz) {
         for (int iy = 0; iy < g.n[1]; ++iy) {
             for (int ix = 0; ix < g.n[0]; ++ix) {
-                double q[kNumFields];
-                run_fields(r, r.psi, ix + g.stride[1] * iy + g.stride[2] * iz, q);
+                const long i = ix + g.stride[1] * iy + g.stride[2] * iz;
                 std::fprintf(f, "%.10g,%.10g,%.10g", coord(g, 0, ix), coord(g, 1, iy), coord(g, 2, iz));
                 for (int k = 0; k < kNumFields; ++k) {
-                    std::fprintf(f, ",%.10g", q[k]);
+                    std::fprintf(f, ",%.10g", run_field(r, r.psi, k, i));
                 }
                 std::fprintf(f, "\n");
             }

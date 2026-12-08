@@ -41,12 +41,19 @@ DIRAC_HD inline cplx expi(double t) { return {std::cos(t), std::sin(t)}; }
 
 // ------------------------------------------------------------- parameters
 
-// Units are whatever makes these three numbers consistent.
+// The equation of motion, i hbar dPsi/dt = (T + V) Psi. The equations differ
+// in the kinetic operator T alone (kinetic.hpp); the grid, the potential, the
+// initial wave function and the time stepping are shared.
+constexpr int kDirac = 0;         // T = c alpha.p + (beta - 1) m c^2, four components
+constexpr int kSchroedinger = 1;  // T = p^2 / 2m, the same for every component
+
+// Units are whatever makes hbar, m and c consistent.
 // Atomic units: hbar = m = 1, c = 137.035999177.
 struct Params {
     double hbar;
     double m;
     double c;
+    int equation = kDirac;
 };
 
 constexpr double kSpeedOfLightAu = 137.035999177;

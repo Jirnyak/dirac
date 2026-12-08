@@ -11,9 +11,10 @@ namespace dirac {
 
 // Local densities at one point:
 //   rho = Psi^+ Psi            probability density
-//   j   = Psi^+ alpha Psi      probability current density divided by c
+//   j   = Psi^+ alpha Psi      probability current density of the Dirac equation divided by c
 //   s   = Psi^+ Sigma Psi      spin density (in units of hbar/2)
-// They obey d(rho)/dt + div(c j) = 0.
+// For the Dirac equation they obey d(rho)/dt + div(c j) = 0. The current of
+// either equation is current_density below.
 struct Local {
     double rho;
     double j[3];
@@ -42,9 +43,9 @@ struct Obs {
     double potential; // <V>
     double pos[3];    // mean position
     double width[3];  // rms width about the mean
-    double vel[3];    // <c alpha> = d<r>/dt
     double spin[3];   // <Sigma>
-    double lower;     // weight of the two lower components
+    double comp[4];   // weight of each of the four components; they add up to 1
+    double lower;     // weight of the two lower components, comp[2] + comp[3]
 };
 
 // Everything here is a sum over grid points; no derivative is involved.
@@ -54,9 +55,9 @@ struct Obs {
 // position and width are the mean and the spread of the shortest displacement
 // from that centre. That displacement jumps by L at the point opposite to the
 // centre; the grid cell holding that point is counted by wrap_cell.
-inline Obs observe(const Grid& g, const Params& p, const double* V, const Field4& psi) {
-    double norm = 0.0, lower = 0.0, pot = 0.0;
-    double vel[3] = {}, spin[3] = {}, cs[3] = {}, sn[3] = {};
+inline Obs observe(const Grid& g, const double* V, const Field4& psi) {
+    double norm = 0.0, pot = 0.0;
+    double comp[4] = {}, spin[3] = {}, cs[3] = {}, sn[3] = {};
     for (int iz = 0; iz < g.n[2]; ++iz) {
         for (int iy = 0; iy < g.n[1]; ++iy) {
             for (int ix = 0; ix < g.n[0]; ++ix) {
@@ -64,10 +65,11 @@ inline Obs observe(const Grid& g, const Params& p, const double* V, const Field4
                 const int j[3] = {ix, iy, iz};
                 const Local q = local_densities(psi.c[0][i], psi.c[1][i], psi.c[2][i], psi.c[3][i]);
                 norm += q.rho;
-                lower += norm2(psi.c[2][i]) + norm2(psi.c[3][i]);
+                for (int a = 0; a < 4; ++a) {
+                    comp[a] += norm2(psi.c[a][i]);
+                }
                 pot += q.rho * V[i];
                 for (int d = 0; d < 3; ++d) {
-                    vel[d] += q.j[d];
                     spin[d] += q.s[d];
                     if (g.n[d] > 1) {
                         const double ang = 2.0 * kPi * coord(g, d, j[d]) / g.L[d];
@@ -81,11 +83,13 @@ inline Obs observe(const Grid& g, const Params& p, const double* V, const Field4
 
     Obs o{};
     o.norm = norm * g.dV;
-    o.lower = lower / norm;
+    for (int a = 0; a < 4; ++a) {
+        o.comp[a] = comp[a] / norm;
+    }
+    o.lower = (comp[2] + comp[3]) / norm;
     o.potential = pot / norm;
     double centre[3] = {};
     for (int d = 0; d < 3; ++d) {
-        o.vel[d] = p.c * vel[d] / norm;
         o.spin[d] = spin[d] / norm;
         // angle of the first Fourier moment: a centre that is meaningful on a torus
         centre[d] = (g.n[d] > 1) ? std::atan2(sn[d], cs[d]) * g.L[d] / (2.0 * kPi) : 0.0;
@@ -116,9 +120,19 @@ inline Obs observe(const Grid& g, const Params& p, const double* V, const Field4
 }
 
 // Quantities that are simple in momentum space (one Fourier transform for all).
+// The kinetic operator T(k) of the equation is diagonal there (kinetic.hpp).
 //
-// kinetic: < c alpha.p + (beta - 1) m c^2 >, with the derivative taken exactly.
-//   The energy of the state is kinetic + Obs::potential.
+// kinetic: <T>, with the derivative taken exactly: < c alpha.p + (beta - 1) m c^2 >
+//   for the Dirac equation, < p^2 / 2m > for Schroedinger's. The energy of the
+//   state is kinetic + Obs::potential.
+//
+// vel: the mean velocity <dT/dp> = d<r>/dt: < c alpha > for the Dirac equation,
+//   < p > / m for Schroedinger's. It is the integral of the current density
+//   (current_density below) over the box.
+//
+// The other three belong to the Dirac equation. For the Schroedinger equation
+// they take the values of its limit c -> infinity: p_minus = 0,
+// mean_spin = <sigma>, soc_factor = 1.
 //
 // p_minus: weight of the negative-energy solutions of the free Dirac equation,
 //   P_minus = <Psi| (1 - K/E) / 2 |Psi> / <Psi|Psi>,   K = c hbar alpha.k + beta m c^2.
@@ -142,6 +156,7 @@ struct KObs {
     double mean_spin[3];
     double soc_factor;
     double kinetic;
+    double vel[3];
 };
 
 // fk = Fourier transform of psi. Done once per output row and shared by
@@ -151,10 +166,45 @@ inline void to_momentum(const Grid& g, const Fft& fft, const Field4& psi, Field4
     fft_field4(g, fft, fk, false);
 }
 
+// The Schroedinger equation: T = q^2 / 2 m c^2 and dT/dp = q / m c are numbers
+// for every k. work: the Fourier transform of Psi.
+inline KObs observe_k_schroedinger(const Grid& g, const Params& p, const Field4& work) {
+    const double mc2 = rest_energy(p);
+    double total = 0.0, kin = 0.0, vel[3] = {}, spin[3] = {};
+    for (int iz = 0; iz < g.n[2]; ++iz) {
+        for (int iy = 0; iy < g.n[1]; ++iy) {
+            for (int ix = 0; ix < g.n[0]; ++ix) {
+                const long i = ix + g.stride[1] * iy + g.stride[2] * iz;
+                const int j[3] = {ix, iy, iz};
+                double q[3];
+                kinetic_vector(g, p, nullptr, j, q);
+                const Local l = local_densities(work.c[0][i], work.c[1][i], work.c[2][i], work.c[3][i]);
+                total += l.rho;
+                kin += l.rho * (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]) / (2.0 * mc2);
+                for (int d = 0; d < 3; ++d) {
+                    vel[d] += l.rho * q[d] / (p.m * p.c);
+                    spin[d] += l.s[d];
+                }
+            }
+        }
+    }
+    KObs o{};
+    o.soc_factor = 1.0;
+    o.kinetic = kin / total;
+    for (int d = 0; d < 3; ++d) {
+        o.vel[d] = vel[d] / total;
+        o.mean_spin[d] = spin[d] / total;
+    }
+    return o;
+}
+
 // work: the Fourier transform of Psi (see to_momentum).
 inline KObs observe_k(const Grid& g, const Params& p, const Field4& work) {
+    if (p.equation == kSchroedinger) {
+        return observe_k_schroedinger(g, p, work);
+    }
     const double mc2 = rest_energy(p);
-    double total = 0.0, signed_sum = 0.0, spin[3] = {}, factor = 0.0, kin = 0.0;
+    double total = 0.0, signed_sum = 0.0, spin[3] = {}, factor = 0.0, kin = 0.0, vel[3] = {};
     for (int iz = 0; iz < g.n[2]; ++iz) {
         for (int iy = 0; iy < g.n[1]; ++iy) {
             for (int ix = 0; ix < g.n[0]; ++ix) {
@@ -175,6 +225,11 @@ inline KObs observe_k(const Grid& g, const Params& p, const Field4& work) {
                 factor += (up + lo) * 2.0 * mc2 * mc2 / (E * (E + mc2));
                 signed_sum += (mc2 * (up - lo) + 2.0 * cross) / E;
                 kin += mc2 * (up - lo) + 2.0 * cross;
+                // dT/dp = c alpha is the same matrix for every k
+                const Local l = local_densities(a, b, u, v);
+                for (int d = 0; d < 3; ++d) {
+                    vel[d] += l.j[d];
+                }
                 // U Psi = ((E + mc^2) upper + (sigma.q) lower, (E + mc^2) lower - (sigma.q) upper) / n
                 const double w = 1.0 / (2.0 * E * (E + mc2));
                 const cplx f[4] = {(E + mc2) * a + su, (E + mc2) * b + sv, (E + mc2) * u - sa, (E + mc2) * v - sb};
@@ -190,6 +245,7 @@ inline KObs observe_k(const Grid& g, const Params& p, const Field4& work) {
     o.soc_factor = factor / total;
     o.kinetic = kin / total - mc2;
     for (int d = 0; d < 3; ++d) {
+        o.vel[d] = p.c * vel[d] / total;
         o.mean_spin[d] = spin[d] / total;
     }
     return o;
@@ -343,6 +399,53 @@ inline void turn_add(TurnMeter& m, double t, const double spin[3], const double 
     }
 }
 
+// The probability current density along axis d over the grid,
+//
+//   j_d = Re Psi^+ v_d Psi,   v = dH/dp, the velocity operator of the equation:
+//
+//   Dirac          v = c alpha    a matrix, so j is a local quadratic form (local_densities)
+//   Schroedinger   v = p / m      a derivative: j = (hbar / m) Im Psi^+ grad Psi, taken
+//                                 exactly by Fourier transform
+//
+// With it d(rho)/dt + div j = 0, and its integral over the box is the mean
+// velocity (KObs::vel) times the norm. The Dirac current also contains the
+// current of the spin magnetisation, curl of (hbar / 2m) Psi^+ sigma Psi to
+// lowest order in 1/c; the Schroedinger current does not. That part has no
+// divergence and no flux through a whole plane of the box.
+// work is scratch (used for the Schroedinger equation only).
+inline void current_density(const Grid& g, const Params& p, const Fft& fft, const Field4& psi, int d,
+                            Field4& work, double* out) {
+    if (p.equation == kDirac) {
+        for (long i = 0; i < g.N; ++i) {
+            out[i] = p.c * local_densities(psi.c[0][i], psi.c[1][i], psi.c[2][i], psi.c[3][i]).j[d];
+        }
+        return;
+    }
+    to_momentum(g, fft, psi, work);
+    for (int iz = 0; iz < g.n[2]; ++iz) {
+        for (int iy = 0; iy < g.n[1]; ++iy) {
+            for (int ix = 0; ix < g.n[0]; ++ix) {
+                const long i = ix + g.stride[1] * iy + g.stride[2] * iz;
+                const int j[3] = {ix, iy, iz};
+                double q[3];
+                kinetic_vector(g, p, nullptr, j, q);
+                const double k = q[d] / (p.c * p.hbar);
+                for (int a = 0; a < 4; ++a) {
+                    work.c[a][i] = cplx{-k * work.c[a][i].im, k * work.c[a][i].re};  // i k F
+                }
+            }
+        }
+    }
+    fft_field4(g, fft, work, true);
+    for (long i = 0; i < g.N; ++i) {
+        double s = 0.0;
+        for (int a = 0; a < 4; ++a) {
+            s += (conj(psi.c[a][i]) * work.c[a][i]).im;
+        }
+        out[i] = p.hbar * s / p.m;
+    }
+}
+
 // A slab lo <= x_axis < hi of the box, used as a detector: how much of the
 // electron is inside, with which spin, and the probability current through
 // its two faces. Then  d(norm)/dt = flux_lo - flux_hi.
@@ -358,7 +461,8 @@ struct ProbeObs {
     double flux_hi;  // current through the hi face, positive along +axis
 };
 
-inline ProbeObs observe_probe(const Grid& g, const Params& p, const Probe& pr, const Field4& psi) {
+// jn: the current density of psi along the axis of the slab (current_density).
+inline ProbeObs observe_probe(const Grid& g, const Probe& pr, const Field4& psi, const double* jn) {
     const int ax = pr.axis;
     if (g.n[ax] == 1) {
         fail("probe: axis is switched off");
@@ -389,9 +493,9 @@ inline ProbeObs observe_probe(const Grid& g, const Params& p, const Probe& pr, c
                     }
                 }
                 // a face sits half a cell below its index: average the two neighbouring planes
-                const double jn = 0.5 * p.c * q.j[ax] * dA;
-                if (k == jlo || k == (jlo + n - 1) % n) o.flux_lo += jn;
-                if (k == jhi || k == (jhi + n - 1) % n) o.flux_hi += jn;
+                const double flux = 0.5 * jn[i] * dA;
+                if (k == jlo || k == (jlo + n - 1) % n) o.flux_lo += flux;
+                if (k == jhi || k == (jhi + n - 1) % n) o.flux_hi += flux;
             }
         }
     }
