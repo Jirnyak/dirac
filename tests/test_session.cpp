@@ -1,7 +1,8 @@
 // The run on a thread (gui/session.hpp) against the plain loop of the console
 // program: the rows must be the same to the last bit, whatever the window does
 // in between - pausing, asking for other pictures, starting over. The picture
-// is checked against run_reduce on a run advanced to the same time.
+// is checked against run_reduce on a run advanced to the same time, and so is
+// every frame of the film: an earlier moment of the run looked at afterwards.
 
 #include "../gui/session.hpp"
 
@@ -71,6 +72,18 @@ void wait_for(Session& s, Stage stage) {
     }
 }
 
+// Asks for a picture and waits until it is the one published.
+void look_and_wait(Session& s, const View& view) {
+    session_look(s, view);
+    for (;;) {
+        {
+            std::lock_guard<std::mutex> hold(s.lock);
+            if (!s.look_changed && std::memcmp(&s.view, &view, sizeof view) == 0) return;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+}
+
 bool same_rows(Session& s, const double* rows, long n) {
     std::lock_guard<std::mutex> hold(s.lock);
     return s.series.nrows == n
@@ -99,7 +112,7 @@ int main() {
 
     std::printf("\nA run on a thread gives the rows of the console loop\n");
     long n = reference(cfg_bound, rows);
-    session_look(s, View{0, {kKeep, kKeep, 0}});
+    session_look(s, View{0, {kKeep, kKeep, 0}, kNow});
     session_start(s, cfg_bound);
     wait_for(s, Stage::Finished);
     check(n == 17 && same_rows(s, rows, n), "2D, filter and detector: all rows identical");
@@ -113,7 +126,7 @@ int main() {
     session_start(s, cfg_bound);
     for (int k = 0; k < 40; ++k) {
         session_pause(s, k % 2 == 0);
-        session_look(s, View{k % kNumFields, {kKeep, (k % 3 == 0) ? kSum : kKeep, 0}});
+        session_look(s, View{k % kNumFields, {kKeep, (k % 3 == 0) ? kSum : kKeep, 0}, (k % 4 == 0) ? kNow : k % 7});
         std::this_thread::sleep_for(std::chrono::milliseconds(3));
     }
     session_pause(s, false);
@@ -121,13 +134,19 @@ int main() {
     check(same_rows(s, rows, n), "paused, resumed and looked at 40 times: all rows identical");
 
     // a run dropped half-way does not leak into the next one
+    // (the run is held as soon as it is started: a stage that only passes by,
+    // like Running, may come and go between two looks at the session)
     session_start(s, cfg_bound);
-    wait_for(s, Stage::Running);
+    session_pause(s, true);
+    while (stage_of(s) == Stage::Empty) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    const bool half_way = stage_of(s) != Stage::Finished;
     n = reference(cfg_moving, rows);
-    session_look(s, View{0, {kKeep, kSum, 4}});
+    session_look(s, View{0, {kKeep, kSum, 4}, kNow});
     session_start(s, cfg_moving);
     wait_for(s, Stage::Finished);
-    check(n == 13 && same_rows(s, rows, n), "3D, RK4, started over a run in progress: all rows identical");
+    check(half_way && n == 13 && same_rows(s, rows, n), "3D, RK4, started over a run in progress: all rows identical");
 
     std::printf("\nThe picture is the field of the final state\n");
     {
@@ -138,12 +157,12 @@ int main() {
         run_advance(run, run.steps);
         const int at[3] = {kKeep, kSum, 4};
         double line[16], potential[16];
-        run_reduce(run, 0, at, line);
-        run_reduce(run, kNumFields - 1, at, potential);
+        run_reduce(run, run.psi, 0, at, line);
+        run_reduce(run, run.psi, kNumFields - 1, at, potential);
         // the density summed over y at one z, integrated over x and z, is the norm
         const int all[3] = {kSum, kSum, kSum};
         double total = 0.0;
-        run_reduce(run, 0, all, &total);
+        run_reduce(run, run.psi, 0, all, &total);
         check(std::fabs(total - 1.0) < 1e-9, "run_reduce: the density integrated over the box is 1");
         std::lock_guard<std::mutex> hold(s.lock);
         check(s.ndim == 1 && s.axis[0] == 0 && std::memcmp(s.picture, line, sizeof line) == 0
@@ -151,6 +170,89 @@ int main() {
               "density along x and the potential under it: identical to run_reduce");
         check(s.t == run.dt * static_cast<double>(run.steps), "and stamped with the final time");
         run_destroy(run);
+    }
+
+    std::printf("\nThe film: an earlier moment of the run, looked at when the run is over\n");
+    {
+        // the run above is over; a second copy of it is advanced row by row beside the film
+        Run run;
+        char why[kTextLen];
+        run_create(run, cfg_moving, nullptr, why);
+        run_prepare(run, kNoLimit, nullptr);
+        const int at[3] = {kKeep, kSum, 4};
+        long frames = 0;
+        {
+            std::lock_guard<std::mutex> hold(s.lock);
+            frames = s.nframes;
+        }
+        check(frames == 13, "one frame for each of the 13 rows");
+        bool same = true, stamped = true;
+        double line[16];
+        for (long k = 0; k < frames; ++k) {
+            run_reduce(run, run.psi, 0, at, line);
+            look_and_wait(s, View{0, {kKeep, kSum, 4}, k});
+            {
+                std::lock_guard<std::mutex> hold(s.lock);
+                same = same && s.ndim == 1 && std::memcmp(s.picture, line, sizeof line) == 0;
+                stamped = stamped && s.t == run.dt * static_cast<double>(run.step);
+            }
+            run_advance(run, run_steps_to_row(run));
+        }
+        check(same, "every frame: the density the run had at that row, to the last bit");
+        check(stamped, "and stamped with the time of that row");
+        look_and_wait(s, View{0, {kKeep, kSum, 4}, kNow});
+        {
+            std::lock_guard<std::mutex> hold(s.lock);
+            check(s.ndim == 1 && std::memcmp(s.picture, line, sizeof line) == 0, "the present state is still the final one");
+        }
+        look_and_wait(s, View{0, {kKeep, kSum, 4}, frames});
+        {
+            std::lock_guard<std::mutex> hold(s.lock);
+            check(s.ndim == 0, "a frame that is not there gives no picture");
+        }
+        run_destroy(run);
+    }
+    {
+        // Memory for five frames only: 12 rows after the first are kept every 4th,
+        // rows 0, 4, 8, 12; for 13 rows, every 5th and the last, rows 0, 5, 10, 13.
+        const double frame_mb = 4.0 * 16 * 16 * 16 * sizeof(cplx) / 1048576.0;
+        const Film a = film_plan(16 * 16 * 16, 12, 5.5 * frame_mb);
+        const Film b = film_plan(16 * 16 * 16, 13, 5.5 * frame_mb);
+        check(a.every == 4 && a.cap == 4 && b.every == 5 && b.cap == 4, "a film short of memory keeps equally spaced rows and the last");
+        check(film_plan(16 * 16 * 16, 12, 2.5 * frame_mb).cap == 0, "and none if three frames do not fit");
+        {
+            std::lock_guard<std::mutex> hold(s.lock);
+            s.film_room = 5.5 * frame_mb;
+        }
+        Config odd = cfg_moving;
+        odd.rows = 13;
+        session_start(s, odd);
+        wait_for(s, Stage::Finished);
+        Run run;
+        char why[kTextLen];
+        run_create(run, odd, nullptr, why);
+        run_prepare(run, kNoLimit, nullptr);
+        const int at[3] = {kKeep, kSum, 4};
+        const long kept[4] = {0, 5, 10, 13};
+        bool same = true;
+        long frames = 0;
+        {
+            std::lock_guard<std::mutex> hold(s.lock);
+            frames = s.nframes;
+        }
+        for (long k = 0; k < 4 && frames == 4; ++k) {
+            run_advance(run, kept[k] * run.every - run.step);
+            double line[16];
+            run_reduce(run, run.psi, 0, at, line);
+            look_and_wait(s, View{0, {kKeep, kSum, 4}, k});
+            std::lock_guard<std::mutex> hold(s.lock);
+            same = same && s.ndim == 1 && std::memcmp(s.picture, line, sizeof line) == 0
+                   && s.t == run.dt * static_cast<double>(run.step);
+        }
+        check(frames == 4 && same, "the run with that memory: frames are rows 0, 5, 10 and 13");
+        run_destroy(run);
+        std::lock_guard<std::mutex> hold(s.lock);
+        s.film_room = kFilmMegabytes;
     }
 
     std::printf("\nWhat cannot be run is refused with the reason\n");

@@ -5,7 +5,8 @@
 // On the left every parameter of a run, drawn from the same tables as the
 // command line of dirac_sim (params.hpp, packet.hpp, potential.hpp), and the
 // same config files, loaded and saved. On the right the wave function of the
-// run in progress and its observables against time. The run itself lives on a
+// run and its observables against time; the strip under the wave function
+// plays the run again or goes to any moment of it. The run itself lives on a
 // thread of its own (session.hpp); nothing in the engine knows about this file.
 //
 //   --run          start the run at once; of several files, one run after another,
@@ -186,6 +187,14 @@ struct App {
     long painted;              // the serial of the picture that is in the texture
     bool painted_polarity;     // and the scale of colours it was painted with
 
+    // which moment of the run the picture shows
+    long frame;                // a frame of the film, or kNow: the present state
+    bool playing;              // the film is being played
+    bool loop;                 // and starts again at its end
+    float seconds;             // the time in which the whole film is played
+    double play_began;         // when the play began, on the clock of the window
+    long play_from;            // and at which frame
+
     Panel panel[kNumPanels];
     Ramp magnitude, polarity;
 };
@@ -200,6 +209,7 @@ struct Status {
     Grid g;
     double dt, seconds_per_step;
     long step, steps, prep_done, prep_total, nrows;
+    long nframes, film_every;
 };
 
 Status status_of(Session& s) {
@@ -218,6 +228,8 @@ Status status_of(Session& s) {
     st.prep_done = s.prep_done;
     st.prep_total = s.prep_total;
     st.nrows = s.series.nrows;
+    st.nframes = s.nframes;
+    st.film_every = s.film_every;
     return st;
 }
 
@@ -313,6 +325,8 @@ void start_run(App& app) {
     std::snprintf(app.label, sizeof app.label, "%d%s%s", app.runs, diff[0] != '\0' ? ": " : "", diff);
     app.slot = (app.runs - 1) % kNumSlots;
     app.ran = app.cfg;
+    app.frame = kNow;
+    app.playing = false;
     session_start(s, app.cfg);
 }
 
@@ -436,7 +450,9 @@ void edit_potential(Config& c) {
         ImGui::AlignTextToFramePadding();
         ImGui::TextColored(rgb(kInkSoft), "%d  %s", t + 1, c.pot[t].shape->name);
         help_tip(c.pot[t].shape->what);
-        ImGui::SameLine(ImGui::GetContentRegionAvail().x - ImGui::GetFontSize() * 3.2f);
+        ImGui::SameLine();  // at the right edge, and not beyond it
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize("remove").x
+                             - 2.0f * ImGui::GetStyle().FramePadding.x);
         if (ImGui::SmallButton("remove")) remove = t;
         if (table_begin("term")) {
             for (int k = 0; k < c.pot[t].shape->npar; ++k) {
@@ -576,7 +592,18 @@ void panel_left(App& app, const Status& st, const ImVec2& pos, const ImVec2& siz
         ImGui::SameLine();
         ImGui::TextDisabled("%s about %.0f s left", st.paused ? "(paused)" : "", static_cast<double>(left) * st.seconds_per_step);
     }
-    ImGui::TextDisabled("the parameters below need %.3g MB", run_megabytes(app.cfg));
+    {
+        const Film film = film_plan(app.cfg, kFilmMegabytes);
+        const double mb = film_megabytes(film, static_cast<long>(app.cfg.n[0]) * app.cfg.n[1] * app.cfg.n[2]);
+        if (film.cap == 0) {
+            ImGui::TextDisabled("the parameters below need %.3g MB; too large to keep a film", run_megabytes(app.cfg));
+        } else if (film.every == 1) {
+            ImGui::TextDisabled("the parameters below need %.3g MB, the film %.3g MB", run_megabytes(app.cfg), mb);
+        } else {
+            ImGui::TextDisabled("the parameters below need %.3g MB, the film of every %ld rows %.3g MB",
+                                run_megabytes(app.cfg), film.every, mb);
+        }
+    }
     ImGui::PushTextWrapPos(0.0f);
     char diff[160] = "";
     if (app.runs > 0) {
@@ -616,6 +643,7 @@ void panel_left(App& app, const Status& st, const ImVec2& pos, const ImVec2& siz
 void picture_update(App& app, const Status& st) {
     View want{};
     want.field = app.field;
+    want.frame = app.frame;
     int active = 0;
     for (int d = 0; d < 3; ++d) {
         want.at[d] = (st.g.n[d] > 1) ? kKeep : 0;
@@ -631,9 +659,12 @@ void picture_update(App& app, const Status& st) {
         app.has_asked = true;
     }
 
+    // The picture published is taken if it is this field on this line or plane.
+    // It may be of another moment than the one just asked for: while the film
+    // plays, the frame shown is the one asked for a moment ago.
     Session& s = app.session;
     std::lock_guard<std::mutex> hold(s.lock);
-    if (s.has_next || s.ndim == 0 || std::memcmp(&s.view, &want, sizeof want) != 0) {
+    if (s.has_next || s.ndim == 0 || s.view.field != want.field || std::memcmp(s.view.at, want.at, sizeof want.at) != 0) {
         app.ndim = 0;  // no picture, or not yet the one asked for
         return;
     }
@@ -714,6 +745,92 @@ void draw_detector(const Status& st, const int axis[2], int ndim) {
     }
 }
 
+// --------------------------------------------------------------------- film
+// The thread keeps the wave function of the output rows of the run. The strip
+// under the picture goes to any of them and plays them in order; left alone,
+// the picture shows the present state.
+
+// Where the picture stands along the film; the present state counts as its last frame.
+long film_position(const App& app, long nframes) {
+    return (app.frame == kNow || app.frame >= nframes) ? nframes - 1 : app.frame;
+}
+
+void film_go(App& app, long nframes, long frame) {
+    app.playing = false;
+    app.frame = (frame >= nframes - 1) ? kNow : (frame < 0) ? 0 : frame;
+}
+
+// Plays from where the picture stands, or from the first frame if it stands at the last; or stops.
+void film_play(App& app, long nframes, bool on) {
+    app.playing = on && nframes > 1;
+    if (app.playing) {
+        const long at = film_position(app, nframes);
+        app.play_from = (at >= nframes - 1) ? 0 : at;
+        app.play_began = ImGui::GetTime();
+        app.frame = app.play_from;
+    }
+}
+
+// Once per frame of the window: a film that is playing moves on by the clock.
+void film_advance(App& app, const Status& st) {
+    if ((st.stage != Stage::Running && st.stage != Stage::Finished) || st.nframes < 2) {
+        app.playing = false;
+        app.frame = kNow;
+        return;
+    }
+    if (!app.playing) {
+        return;
+    }
+    const double per_frame = static_cast<double>(app.seconds) / static_cast<double>(st.nframes - 1);
+    long at = app.play_from + static_cast<long>((ImGui::GetTime() - app.play_began) / per_frame);
+    if (at > st.nframes - 1) {  // the last frame has had its time
+        if (!app.loop) {
+            app.playing = false;
+            app.frame = kNow;
+            return;
+        }
+        app.play_from = at = 0;
+        app.play_began = ImGui::GetTime();
+    }
+    app.frame = at;
+}
+
+// The strip at the bottom of the picture: the time it shows, and the film.
+void film_strip(App& app, const Status& st) {
+    ImGui::SetCursorPosY(ImGui::GetWindowHeight() - ImGui::GetStyle().WindowPadding.y - ImGui::GetFrameHeight());
+    const bool run = st.stage == Stage::Running || st.stage == Stage::Finished;
+    if (run && st.film_every == 0) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("t = %.6g   this grid is too large to keep a film of the run: only its present state is seen", app.t);
+        return;
+    }
+    const long n = run ? st.nframes : 0;
+    ImGui::BeginDisabled(n < 2);
+    if (ImGui::Button(app.playing ? "Stop" : "Play", ImVec2(ImGui::GetFontSize() * 3.4f, 0.0f))) film_play(app, n, !app.playing);
+    help_tip("show the run again from its beginning (the space bar, once the run is over)");
+    ImGui::SameLine();
+    char label[48] = "";
+    if (run && app.ndim != 0) std::snprintf(label, sizeof label, "t = %.6g", app.t);
+    int at = static_cast<int>(n > 0 ? film_position(app, n) : 0);
+    ImGui::SetNextItemWidth(-ImGui::GetFontSize() * 10.5f);
+    if (ImGui::SliderInt("##moment", &at, 0, n > 1 ? static_cast<int>(n - 1) : 1, label,
+                         ImGuiSliderFlags_NoInput | ImGuiSliderFlags_AlwaysClamp)) {
+        film_go(app, n, at);
+    }
+    char tip[160];
+    std::snprintf(tip, sizeof tip, "the moment of the run that is shown: one of its %ld output rows%s%s\ndrag, or step with the arrow keys",
+                  n, st.film_every > 1 ? " kept" : "", st.film_every > 1 ? " (the film keeps as many as its memory holds)" : "");
+    help_tip(tip);
+    ImGui::SameLine();
+    ImGui::Checkbox("loop", &app.loop);
+    help_tip("at its end the film starts again");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::DragFloat("##seconds", &app.seconds, 0.1f, 1.0f, 120.0f, "in %.0f s", ImGuiSliderFlags_AlwaysClamp);
+    help_tip("the whole film is played in this many seconds; drag to change");
+    ImGui::EndDisabled();
+}
+
 void panel_picture(App& app, const Status& st, const ImVec2& pos, const ImVec2& size) {
     ImGui::SetNextWindowPos(pos);
     ImGui::SetNextWindowSize(size);
@@ -755,12 +872,13 @@ void panel_picture(App& app, const Status& st, const ImVec2& pos, const ImVec2& 
     ImGui::SameLine();
     ImGui::Checkbox("follow the scale", &app.fit);
     help_tip("the scale follows the data; switch off to hold it and to zoom freely");
-    if (app.ndim != 0) {
+    if (app.ndim != 0 && st.stage == Stage::Preparing) {
         ImGui::SameLine();
-        ImGui::TextDisabled(st.stage == Stage::Preparing ? "filter in progress" : "t = %.6g", app.t);
+        ImGui::TextDisabled("filter in progress");
     }
 
     const bool polarity = app.field != 0;  // everything but the density has a sign
+    const float strip = ImGui::GetFrameHeightWithSpacing();  // kept free under the picture for the film
     if (app.ndim == 0) {
         ImGui::TextDisabled(alive ? "..." : "the wave function of the run appears here");
     } else if (app.ndim == 1) {
@@ -768,7 +886,7 @@ void panel_picture(App& app, const Status& st, const ImVec2& pos, const ImVec2& 
         const bool with_v = st.cfg.npot > 0 && app.field != kNumFields - 1;
         float ratios[2] = {3.0f, 1.0f};
         char xlabel[2] = {axes[app.axis[0]], '\0'};
-        if (ImPlot::BeginSubplots("##line", with_v ? 2 : 1, 1, ImVec2(-1.0f, -1.0f),
+        if (ImPlot::BeginSubplots("##line", with_v ? 2 : 1, 1, ImVec2(-1.0f, -strip),
                                   ImPlotSubplotFlags_LinkAllX | ImPlotSubplotFlags_NoResize, ratios)) {
             const ImPlotAxisFlags fit = app.fit ? ImPlotAxisFlags_AutoFit : 0;
             if (ImPlot::BeginPlot("##field", ImVec2(-1.0f, 0.0f), ImPlotFlags_NoLegend)) {
@@ -801,7 +919,7 @@ void panel_picture(App& app, const Status& st, const ImVec2& pos, const ImVec2& 
         const ImPlotPoint hi(lo.x + st.g.L[a], lo.y + st.g.L[b]);
         const float bar = ImGui::GetFontSize() * 6.0f;
         char xlabel[2] = {axes[a], '\0'}, ylabel[2] = {axes[b], '\0'};
-        if (ImPlot::BeginPlot("##plane", ImVec2(-bar, -1.0f), ImPlotFlags_Equal | ImPlotFlags_NoLegend)) {
+        if (ImPlot::BeginPlot("##plane", ImVec2(-bar, -strip), ImPlotFlags_Equal | ImPlotFlags_NoLegend)) {
             ImPlot::SetupAxes(xlabel, ylabel, ImPlotAxisFlags_NoGridLines, ImPlotAxisFlags_NoGridLines);
             ImPlot::SetupAxesLimits(lo.x, hi.x, lo.y, hi.y, app.fit ? ImPlotCond_Always : ImPlotCond_Once);
             ImPlot::PlotImage("##field", static_cast<ImTextureID>(app.texture), lo, hi, ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
@@ -818,9 +936,10 @@ void panel_picture(App& app, const Status& st, const ImVec2& pos, const ImVec2& 
             ImPlot::EndPlot();
         }
         ImGui::SameLine();
-        ImPlot::ColormapScale(kFields[app.field], polarity ? -app.scale : 0.0, app.scale, ImVec2(bar - 8.0f, -1.0f), "%.3g", 0,
+        ImPlot::ColormapScale(kFields[app.field], polarity ? -app.scale : 0.0, app.scale, ImVec2(bar - 8.0f, -strip), "%.3g", 0,
                               polarity ? app.polarity.map : app.magnitude.map);
     }
+    film_strip(app, st);
     ImGui::End();
 }
 
@@ -905,6 +1024,11 @@ void panel_series(App& app, int which, const ImVec2& pos, const ImVec2& size) {
             if (by_run) std::snprintf(label, sizeof label, "%.30s%s##now", app.label, std::strlen(app.label) > 30 ? "..." : "");
             else std::snprintf(label, sizeof label, "%s", kColumns[col]);
             draw_series(s.series, col, label, rgb(kSeriesColour[by_run ? app.slot : p.slot[col]]), 2.0f);
+        }
+        // the moment the picture of the wave function shows, when it is not the present one
+        if (app.ndim != 0 && app.frame != kNow) {
+            ImPlot::SetNextLineStyle(rgb(kInkSoft), 1.0f);
+            ImPlot::PlotInfLines("##moment", &app.t, 1);
         }
         // the row of the present run nearest to the pointer
         if (ImPlot::IsPlotHovered() && s.series.nrows > 1 && shown > 0) {
@@ -1002,6 +1126,8 @@ int main(int argc, char** argv) {
     app.sum = true;
     app.painted = -1;
     app.cut = -1;
+    app.frame = kNow;
+    app.seconds = 6.0f;
     for (int k = 0; k < kNumPanels; ++k) {
         app.panel[k].fit = true;
     }
@@ -1095,11 +1221,21 @@ int main(int argc, char** argv) {
         ImGui_ImplSDL2_NewFrame();
         ImGui::NewFrame();
 
+        // The space bar holds whatever is moving: the run while it is going, the
+        // film once the run is over. The arrow keys step through the film.
         const Status st = status_of(app.session);
-        if (!io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Space, false)
-            && (st.stage == Stage::Preparing || st.stage == Stage::Running)) {
-            session_pause(app.session, !st.paused);
+        if (!io.WantTextInput) {
+            const bool going = st.stage == Stage::Preparing || st.stage == Stage::Running;
+            if (ImGui::IsKeyPressed(ImGuiKey_Space, false)) {
+                if (going) session_pause(app.session, !st.paused);
+                else film_play(app, st.nframes, !app.playing);
+            }
+            const int move = (ImGui::IsKeyPressed(ImGuiKey_RightArrow) ? 1 : 0) - (ImGui::IsKeyPressed(ImGuiKey_LeftArrow) ? 1 : 0);
+            if (move != 0 && st.nframes > 1 && st.stage != Stage::Preparing) {
+                film_go(app, st.nframes, film_position(app, st.nframes) + move);
+            }
         }
+        film_advance(app, st);
 
         // the parameters on the left; the wave function over two plots of observables on the right
         const ImGuiViewport* view = ImGui::GetMainViewport();

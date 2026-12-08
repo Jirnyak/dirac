@@ -112,6 +112,22 @@ DIRAC_HD inline double wrap(const Grid& g, int d, double x) {
     return g.n[d] > 1 ? std::remainder(x, g.L[d]) : 0.0;
 }
 
+// The same averaged over the grid cell (x - h/2, x + h/2). It differs from
+// wrap only in the one cell that holds the far point of the torus, where the
+// displacement jumps by L: there the two sides of the jump count by their
+// shares of the cell. A sum over grid points of (density) x (this) is the
+// integral for a density constant within each cell; unlike the sum with wrap,
+// it does not jump by L x (density at the far point) x h when the centre moves
+// past a grid point.
+DIRAC_HD inline double wrap_cell(const Grid& g, int d, double x) {
+    if (g.n[d] == 1) {
+        return 0.0;
+    }
+    const double s = std::remainder(x, g.L[d]);
+    const double beyond = (std::fabs(s) + 0.5 * g.h[d] - 0.5 * g.L[d]) / g.h[d];  // share of the cell past the far point
+    return beyond > 0.0 ? s - std::copysign(g.L[d] * beyond, s) : s;
+}
+
 // Wavenumber of Fourier index j on axis d (standard FFT ordering).
 DIRAC_HD inline double wavenumber(const Grid& g, int d, int j) {
     if (g.n[d] == 1) {

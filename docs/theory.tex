@@ -63,8 +63,10 @@ there. The negative-energy \emph{solutions} are something else; their weight in 
 \begin{equation}
 P_-=\Bigl\langle\Psi\Bigm|\tfrac12\bigl(1-K/E\bigr)\Bigm|\Psi\Bigr\rangle,\qquad K=c\hbar\,\vect\alpha\!\cdot\!\vect k+\beta\mc .
 \end{equation}
-A state $(g\chi,0)$ with \emph{empty} lower components has $P_-=\langle(E-\mc)/2E\rangle\simeq(\lambda_C/4\sigma)^2$
-for a Gaussian of width $\sigma$, with $\lambda_C=\hbar/mc$. While $P_-$ is negligible the one-particle reading is safe;
+A state $(g\chi,0)$ with \emph{empty} lower components has
+$P_-=\langle(E-\mc)/2E\rangle\simeq\langle p^2\rangle/4m^2c^2$. For a Gaussian at rest of width $\sigma$ in one
+dimension this is $(\lambda_C/4\sigma)^2$, with $\lambda_C=\hbar/mc$; in $d$ dimensions it is $d$ times that, and a mean
+momentum $p_0$ adds $p_0^2/4m^2c^2$. While $P_-$ is negligible the one-particle reading is safe;
 the code prints it in every run. \emph{Check:} Test 5.
 
 \step{3}{A free packet spreads and moves like a relativistic particle}
@@ -77,9 +79,10 @@ With the physical $c$ and $\sigma=1.5\,a_0$ the width differs from the Schr\"odi
 In one dimension, spin up and spin down are two identical copies of this motion. \emph{Check:} Tests 4 and 8.
 
 \step{4}{Zitterbewegung exists only with negative energies}
-For the state $(g\chi,0)$, with $\vect s=\chi^\dagger\vect\sigma\chi$,
+For the state $(g\chi,0)$, with $\vect s=\chi^\dagger\vect\sigma\chi$, the weight $W_{\rm low}$ of the two lower
+components and the mean velocity are
 \begin{align}
-\text{weight of lower components}(t) &= \Bigl\langle \frac{c^2p^2}{E^2}\sin^2\frac{Et}{\hbar}\Bigr\rangle, \\
+W_{\rm low}(t) &= \Bigl\langle \frac{c^2p^2}{E^2}\sin^2\frac{Et}{\hbar}\Bigr\rangle, \\
 \langle\vect v\rangle(t) &= c\,\Bigl\langle 2\sin^2\!\frac{Et}{\hbar}\,\frac{\mc\,c\vect p}{E^2}
  +\sin\frac{2Et}{\hbar}\,\frac{c\,\vect p\times\vect s}{E}\Bigr\rangle .
 \end{align}
@@ -136,6 +139,9 @@ so in first order the spin precesses at the rate
 \vect\Omega_{\rm P}=\frac{\langle\nabla V\times\vect p\rangle}{2m^2c^2}.
 \label{eq:omega}
 \end{equation}
+In the usual language this rate is the sum of two things: the Larmor precession of the magnetic moment ($g=2$) in
+the magnetic field that the moving electron sees, $\langle\nabla V\times\vect p\rangle/m^2c^2$, and the Thomas
+precession of its accelerated rest frame, which is $-\tfrac12$ of that.
 The code evaluates \eqref{eq:omega} on the actual wave function in every run (``first-order rate''). The
 displacement behind the force is governed by $\kappa(p)$ of \eqref{eq:shift}, not by its slow-electron limit
 $\hbar/4m^2c^2$; the two differ by the factor
@@ -157,13 +163,17 @@ $c=10$ and $c=20$, and falls as $1/c^2$; spin up and down are exact mirror image
 \noindent\textbf{3D} is needed for a helix.
 
 \step{9}{A curved channel: the helix}\label{st:helix}
-A particle forced round a curve of curvature $\kappa_c$ at speed $v$ feels $\nabla V=$ centripetal force, and
-\eqref{eq:omega} gives the Thomas precession $\Omega=v^3\kappa_c/2c^2$ about the binormal. For a helix of radius
+A particle forced round a curve of curvature $\kappa_c$ at speed $v$ is held on it by the force $-\nabla V$, of
+magnitude $mv^2\kappa_c$ and directed to the centre of curvature. Then \eqref{eq:omega} gives a precession
+$\Omega=v^3\kappa_c/2c^2$ about the binormal, in the sense in which the particle goes round. (The Thomas
+precession alone has this magnitude and the opposite sense; the Larmor part is twice as large,
+Step~7.) For a helix of radius
 $R$ and pitch $2\pi/q$, with $N=\sqrt{1+R^2q^2}$, the part that accumulates is about the helix axis:
 \begin{equation}
 \Omega_z=\frac{v^3\kappa_c}{2c^2}\,\frac{Rq}{N},\qquad \kappa_c=\frac{Rq^2}{N^2}.
-\label{eq:thomas}
+\label{eq:helix}
 \end{equation}
+This is an estimate for a point on the centre line of a thin channel moving at constant speed.
 \emph{Numerical experiment} (\texttt{examples/helix\_spin.sh}; $R=2$, channel depth 4, width 1.5, $v\approx1$,
 spin across the motion, time 10). ``Turn'' is the angle by which the mean spin has turned about the helix axis;
 ``first order'' is the time integral of \eqref{eq:omega} for the same wave function.
@@ -181,13 +191,24 @@ ratio & $0.942$ & $0.985$ & $0.996$ & $0.975$ & -- & $1.027$ & $0.987$\\
 \end{tabular}
 \end{center}
 
-\noindent Equation~\eqref{eq:thomas} gives $0.589$ for pitch 16 and $1.50$ for pitch 8 at $v=1$. So in every variant
+\noindent In every variant
 the turn is the first-order one within $3\%$ for $c\ge10$ ($6\%$ at $c=5$), and the ratio tends to 1 as $c$ grows:
 the turn falls as $1/c^2$, changes sign with the handedness and vanishes
-without curvature. A term that survives $c\to\infty$ would make turn$\,\times c^2$ grow as $c^2$; none is seen. The
-narrower channel (width 1.0, depth 6) did not turn the spin more. For spin along the axis the same coupling makes
+without curvature. A term that survives $c\to\infty$ would make turn$\,\times c^2$ grow as $c^2$; none is seen.
+The estimate~\eqref{eq:helix} gives $0.589$ for pitch 16 and $1.50$ for pitch 8 at $v=1$; the first-order values
+found for the actual wave function are $0.62$ and $1.08$. Only the order of magnitude can be expected to agree:
+the channel is nearly as wide as the helix ($w=1.5$, $R=2$) and the packet spreads along it.
+For spin along the axis the same coupling makes
 spin up travel slightly faster than spin down in a right-handed helix (path difference $0.010$ out of $7.3$ at
 $c=10$).
+
+\emph{The narrower channel} (width 1.0, depth 6) did not turn the spin more, and this run does not decide the
+question of the width. In the estimate~\eqref{eq:helix} the width does not enter at all: the force is whatever
+holds the electron on the curve. In this run the packet, the same as in the others, does not
+fit the narrower channel and swings across it, so that the first-order rate changes sign in time and half of the
+turn cancels; the mean velocity is the same as in the wide channel within $1\%$. For $c=10$ turn and first order
+differ by $0.008$ to $0.016$ in every variant, with either sign, and a ratio above 1 in this column is that
+difference over a smaller total. A packet matched to the channel is needed (next paragraph).
 
 \emph{Not done.} A systematic scan of the channel width on a finer grid (\texttt{examples/helix\_width.sh}) is too
 slow on a single processor and was not completed.
@@ -238,7 +259,8 @@ splitting $\times\,c^2$ & 2.980 & 2.975 & 2.963 & 2.939 & 2.893 & 2.805 & 2.644 
 \end{center}
 
 \noindent The ratio tends to 1 as $c\to\infty$; the deficit is $3.55/(wc)^2$ and nine tenths of it is the average of
-the factor~\eqref{eq:factor} over the momenta of the state (second row). The scaling statement is confirmed
+the factor~\eqref{eq:factor} over the momenta of the state (second row). At $wc=3$ the state has
+$\langle\gamma\rangle=1.25$, that is $v/c\approx0.6$. The scaling statement is confirmed
 directly in exact energies: the well with $w=0.5$ at $c=10$ has the splitting $0.42297350$, and four times the
 splitting of the well with $w=1$ at $c=5$ is $0.42297352$. The same quantity measured earlier as the turn of the
 mean spin of a non-stationary packet gave the same ratios to three digits. The splitting times $c^2$ falls by
@@ -295,8 +317,8 @@ different senses that must be kept apart:
 \item At first order, as $1/w^4$ under narrowing at fixed shape. This is by far the larger effect and it needs
 nothing beyond the Pauli term.
 \item Beyond first order the full equation changes the result by percents to tens of percents, and the sign depends
-on the shape: a decrease for a smooth well (up to $-25\%$ at $v/c\approx0.8$), an increase (up to $+12\%$ in the
-runs above) only when the potential
+on the shape: a decrease for a smooth well (to $0.70$ of first order at $v/c\approx0.6$, the last column of the
+table), an increase (up to $+12\%$ in the runs above) only when the potential
 keeps getting steeper towards its centre.
 \end{enumerate}
 For the smooth well both statements rest on stationary states (table above). For the steep cores the numbers are
@@ -310,14 +332,14 @@ wavevector 3 along $x$ hits a round Gaussian well of width $0.5$ head-on; the sp
 The run with spin down is the mirror image of the run with spin up, so its count is what spin up sends to the
 right. ``Asymmetry'' is (left $-$ right)/(left $+$ right).
 
-\begin{center}
-\begin{tabular}{lccccc}
+\begin{center}\small
+\begin{tabular}{lccccccccc}
 \toprule
-depth $-V_0$ at $c=10$ & 4.5 & 9 & 18 & 36 & 72\\
+depth $-V_0$ at $c=10$ & 0 & 1.5 & 3 & 4.5 & 6 & 9 & 18 & 36 & 72\\
 \midrule
-scattered to the left & 0.095 & 0.199 & 0.246 & 0.238 & 0.271\\
-left $-$ right & $-4\times10^{-7}$ & $0.0023$ & $0.0077$ & $0.0082$ & $0.0092$\\
-asymmetry & $-2\times10^{-6}$ & $0.6\%$ & $1.6\%$ & $1.7\%$ & $1.7\%$\\
+in the slab on the left & 0.021 & 0.031 & 0.059 & 0.095 & 0.134 & 0.199 & 0.246 & 0.238 & 0.271\\
+(left $-$ right) $\times10^{3}$ & $-0.29$ & $-0.36$ & $-0.28$ & $-0.0004$ & $0.52$ & $2.3$ & $7.7$ & $8.2$ & $9.2$\\
+asymmetry & $-0.7\%$ & $-0.6\%$ & $-0.2\%$ & $0.0\%$ & $0.2\%$ & $0.6\%$ & $1.6\%$ & $1.7\%$ & $1.7\%$\\
 \bottomrule
 \end{tabular}
 
@@ -328,6 +350,8 @@ $c$ at depth 36 & 20 & 14.1 & 10 & 7.1 & 5\\
 \midrule
 asymmetry & $0.58\%$ & $1.12\%$ & $1.74\%$ & $0.29\%$ & $-1.78\%$\\
 (left $-$ right) $\times\,c^2$ & 1.10 & 1.06 & 0.82 & 0.06 & $-0.15$\\
+the same with no well & $-0.033$ & $-0.031$ & $-0.029$ & $-0.025$ & $-0.019$\\
+largest $P_-$ during the run & $1\times10^{-7}$ & $9\times10^{-7}$ & $5\times10^{-6}$ & $2\times10^{-5}$ & $6\times10^{-5}$\\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -336,14 +360,23 @@ asymmetry & $0.58\%$ & $1.12\%$ & $1.74\%$ & $0.29\%$ & $-1.78\%$\\
 \begin{enumerate}
 \item A narrow well sends spin up and spin down to the two sides unequally, with nothing about spin--orbit
 coupling in the code.
-\item The effect is absent for a shallow well and reaches about $1.7\%$ for a deep one: between depth 4.5 and 18 it
-grows by four orders of magnitude, then saturates.
+\item With no well at all the slab already counts unequally (first column): the packet sits off its axis by
+\eqref{eq:shift}, to opposite sides for the two spins, and the slab holds its tail. This offset, not scattering, is
+what the shallow wells show; the zero at depth 4.5 is where the two cancel, not an absence of the effect. The
+scattering takes over above depth 6 and saturates at about $1.7\%$ (left $-$ right near $0.008$, thirty times the
+offset). This detector cannot resolve the scattering asymmetry of a shallow well.
 \item For large $c$ the difference times $c^2$ tends to a constant: the origin is the ordinary $1/c^2$ coupling.
 \item Once the depth is comparable to $\mc$ (here $c\le10$) that scaling fails and the asymmetry even changes sign:
-the scattering itself has become relativistic. A deeper or narrower well does not simply mean ``more''.
+the scattering itself has become relativistic. A deeper or narrower well does not simply mean ``more''. The
+offset of the empty run is several times smaller than the negative value at $c=5$ and does not explain it.
+\item The one-particle reading holds throughout: even at $c=5$, where the well is $1.44\,\mc$ deep, the weight of
+negative-energy solutions (the free projector of Step~2) never exceeds $6\times10^{-5}$. The well is smooth on the
+scale of the Compton length ($w=2.5\,\lambda_C$).
 \end{enumerate}
-The slab also holds a tail of the unscattered packet, equal for both spins: it lowers the asymmetry but not the
-difference.
+The tail of the unscattered packet in the slab lowers the asymmetry of the deep wells; its own left--right
+difference is the offset of the first column. At the end of these runs the scattered wave has spread over much
+of the box. The count in the slab does not suffer: in a box twice as long across the slab the
+difference and the asymmetry at depth 36, $c=10$ are the same to three digits ($0.00817$ and $1.74\%$).
 
 \step{13}{Units and the role of $c$}\label{st:units}
 The parameters are $(\hbar,m,c)$. Atomic units are $\hbar=m=1$, $c=137.036$.
@@ -371,7 +404,8 @@ $4\times4$ matrix, and $V$ diagonal in $\vect r$~\cite{Braun1999,Mocken2008,Bauk
 \Psi(t+\Delta t)=e^{-iV\Delta t/2\hbar}\,\mathcal F^{-1}e^{-iT(\vect k)\Delta t/\hbar}\mathcal F\,e^{-iV\Delta t/2\hbar}\,\Psi(t),
 \qquad e^{-iKt/\hbar}=\cos\frac{Et}{\hbar}-i\sin\frac{Et}{\hbar}\,\frac{K}{E}.
 \end{equation}
-Each factor is unitary. For $V=0$ the step is exact. For $V\neq0$ the error is governed by the phase
+The two exponentials differ by a phase, $e^{-iT\Delta t/\hbar}=e^{+i\mc\Delta t/\hbar}\,e^{-iK\Delta t/\hbar}$,
+which only moves the zero of energy to $\mc$. Each factor is unitary. For $V=0$ the step is exact. For $V\neq0$ the error is governed by the phase
 $(2\mc+\max|V|)\Delta t/\hbar$, the one number that sets the step (\texttt{--phase}, $0.2$ unless given): $0.4$ gives
 about $0.1\%$ on spin--orbit effects, and the error falls by four when the step is
 halved; hence $\Delta t\approx10^{-5}$ a.u.\ at the physical $c$.
@@ -384,7 +418,13 @@ Brillouin zone~\cite{FillionGourdeau2012}.
 
 \noindent\textbf{Box.} The grid is periodic. The state must stay well inside: an initial Gaussian cut by the box
 edge produces errors of order $\exp(-L^2/8\sigma^2)$, and the orbital angular momentum weighs far tails with their
-distance.
+distance. Position, width and angular momentum are counted the shortest way round the box from the centre of the
+state, so the coordinate jumps by $L$ at the point opposite to that centre. A plain sum over grid points then adds
+$\mp L\rho_{\rm far}h/2$ to the mean position ($\rho_{\rm far}$ the density per unit length at that point), with
+the sign of the offset of the centre from a grid point, that is, of the spin: in a box five packet widths across
+this was larger than the spin--orbit shift~\eqref{eq:shift} itself. The grid cell that holds the far point is
+therefore shared between the two sides of the jump (Test 10). What cannot be cured is the meaning of a position
+once the state has spread round the box: moving the cut by $d$ moves the mean position by $L\rho_{\rm far}d$.
 
 \step{15}{How it is checked}
 \begin{center}
@@ -400,6 +440,7 @@ RK4 damping of $P_-$ vs the formula & $2\times10^{-5}$\\
 split-operator vs RK4 on the same discrete equations (1D, 2D, 3D helix) & $<10^{-6}$, falling as $\Delta t^2$\\
 current through a detector plane vs probability arrived & $10^{-5}$, falling as $h^2$\\
 sideways shift \eqref{eq:shift}; mean spin of a free packet & $10^{-15}$\\
+the same shift with the tail of the packet at the far side of the box & $0.4\%$ of the jump term\\
 $J=L+\Sigma/2$ in free flight and in a round well & $10^{-13}$\\
 Pauli rate \eqref{eq:omega} of a ring current vs closed form & $10^{-15}$\\
 spin turn of a ring current in a shallow well vs \eqref{eq:omega} & $0.4\%$\\
@@ -433,7 +474,7 @@ several outgoing channels is covered by neither statement, and the simulation is
 direction). None of this has been tested here: the code so far measures spin rotation, not polarisation.
 \item \textbf{Experiments.} Reported polarisations are large, e.g.\ $35$--$57\%$ for $40$--$78$ base pairs of
 DNA~\cite{Gohler2011} and $6$--$9\%$ for one turn of helicene on Cu, Ag and Au~\cite{Kettner2018}. For comparison,
-\eqref{eq:thomas} at the physical $c$ gives about $10^{-5}$ rad of spin rotation per turn for a smooth DNA-sized
+\eqref{eq:helix} at the physical $c$ gives about $10^{-5}$ rad of spin rotation per turn for a smooth DNA-sized
 helix and a 1~eV electron. See also~\cite{Michaeli2019,Gao2026a,Gao2026b}.
 \end{itemize}
 

@@ -31,8 +31,8 @@ which override the file:
     ./build/dirac_sim configs/well.cfg --c 5 --spin 0 0 -1 --save mine.cfg
 
     # configs/well.cfg
-    n = 64 32 1                     # points per axis; 1 switches the axis off
-    L = 32 16 1                     # box lengths
+    n = 64 64 1                     # points per axis; 1 switches the axis off
+    L = 32 32 1                     # box lengths
     c = 10
     r0 = -6 0 0
     k0 = 2 0 0
@@ -56,7 +56,7 @@ Ready-made runs are in `configs/`:
 |---|---|
 | `free.cfg` | a free electron at rest, physical `c`, 1D: the packet spreads |
 | `zitterbewegung.cfg` | a packet with empty lower components at `c = 1`: the trembling and its cause |
-| `well.cfg` | 2D, a packet passing a round well: spin up and down are deflected oppositely |
+| `well.cfg` | 2D, a packet passing through a shallow round well: spin up and down are deflected oppositely |
 | `flyby.cfg` | 2D, a packet hitting a narrow deep well, with a detector |
 | `ring_current.cfg` | 2D, the stationary p-like state of a round well (energy filter) |
 | `ring_core.cfg` | 2D, a ring current in a soft-core Coulomb potential |
@@ -82,13 +82,22 @@ it up from there.
 
 On the left, every parameter of the run, drawn from the same tables as the
 command line, and the same config files, loaded and saved. On the right, the
-wave function of the run in progress - any of `rho`, `j`, `s`, `V` on the line
-of a 1D grid, the plane of a 2D grid, or a plane through a 3D grid (cut at a
-point or integrated across) - and two plots of the observables against time.
+wave function of the run - any of `rho`, `j`, `s`, `V` on the line of a 1D
+grid, the plane of a 2D grid, or a plane through a 3D grid (cut at a point or
+integrated across) - and two plots of the observables against time.
 `Run` starts a run of the parameters as they stand; with `keep earlier runs`
 the rows of the runs before stay in the plots, each named by what it changed.
-A plot showing a single observable tells the runs apart by colour. The space
-bar pauses.
+A plot showing a single observable tells the runs apart by colour.
+
+The window keeps the wave function of every output row (the film), so the
+run can be looked at again while it goes on and when it is over. The strip
+under the picture shows the time of the picture: drag it to any moment of the
+run, or step with the arrow keys; `Play` shows the run from its beginning in
+the number of seconds set at the right, once or in a loop. A line in the plots
+of observables marks the moment shown. The field and the plane can be changed
+at any moment of the film. The film takes up to 1 GB; of a run too large for
+that, equally spaced rows are kept. The space bar pauses the run while it is
+going and plays or stops the film afterwards.
 
 The run lives on a thread of its own and is the same sequence of engine calls
 as `dirac_sim` makes, so the numbers are the same; `series` and `snap` are
@@ -153,7 +162,7 @@ depths, widths or spins, and prints a table.
 | `src/params.hpp` | every parameter, described once: the table behind the command line, the config files, the help and the window | host |
 | `src/run.hpp` | the engine: one run from a configuration to rows of observables | host |
 | `src/main.cpp` | `dirac_sim`: command line and output | host |
-| `gui/session.hpp` | a run on a thread of its own | host |
+| `gui/session.hpp` | a run on a thread of its own, and the film of its rows | host |
 | `gui/main.cpp` | `dirac_gui`: the window | host |
 | `tests/test_dirac.cpp` | checks against independent references | - |
 | `tests/test_session.cpp` | the run on a thread against the loop of `dirac_sim` | - |

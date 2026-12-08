@@ -949,6 +949,34 @@ void test_spin_orbit_2d() {
         below("sideways shift of a moving packet: <y> - closed form", o.pos[1] - ref, 1e-12);
         sim_free(s);
     }
+    {
+        // The same packet, wider across, in a box so narrow in y that its tail
+        // reaches the far side: there the periodic coordinate jumps by L. A plain
+        // sum over grid points would add  -+ L rho(far point) h / 2  to <y>, with
+        // the sign of the tiny offset of the centre - that is, of the spin - and
+        // of the size of the shift itself. Counting the cell that holds the far
+        // point by the shares of its two sides (wrap_cell) leaves the closed form:
+        // what remains is the departure of the density from a constant within
+        // that one cell, smaller by (h / width)^2.
+        const Params p = {1.0, 1.0, 10.0};
+        Sim s = sim_make(64, 32, 1, 32.0, 16.0, 1, p);
+        const double wide = 2.4;
+        const Packet pk = gauss({kSocX0, 0, 0}, {kSocS0, wide, 1}, {kSocK0, 0, 0}, {0, 0, 1}, true);
+        packet_init(s.g, s.p, s.fft, pk, s.psi);
+        const Obs o = observe(s.g, s.p, s.V, s.psi);
+        const double ref = k_average(s.g, s.p, s.fft, s.psi, s.work, [&](const double* q, double E) {
+            return -p.hbar * p.c * q[0] / (2.0 * E * (E + rest_energy(p)));
+        });
+        // linear density at the far point, L/2 from the centre (the packet is laid on the
+        // torus by the shortest displacement: one Gaussian, not a sum of images)
+        const double far = std::exp(-s.g.L[1] * s.g.L[1] / (8.0 * wide * wide)) / (std::sqrt(2.0 * kPi) * wide);
+        const double jump = 0.5 * s.g.L[1] * far * s.g.h[1];
+        std::printf("       tail at the far side of the box: closed form %+.6e, jump term %.3e, <y> off by %+.3e\n",
+                    ref, jump, o.pos[1] - ref);
+        below("its <y> - closed form, in units of the jump term", (o.pos[1] - ref) / jump,
+              (s.g.h[1] / wide) * (s.g.h[1] / wide));
+        sim_free(s);
+    }
     Field4 up{}, dn{};
     const double v_up = soc_run(10.0, +1.0, 0.2, &up);
     const double v_dn = soc_run(10.0, -1.0, 0.2, &dn);

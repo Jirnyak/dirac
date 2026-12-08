@@ -337,9 +337,11 @@ inline void run_write_row(std::FILE* f, const double row[kNumColumns]) {
     std::fprintf(f, "\n");
 }
 
-// The local quantities at grid point i, in the order of kFields.
-inline void run_fields(const Run& r, long i, double f[kNumFields]) {
-    const Local q = local_densities(r.psi.c[0][i], r.psi.c[1][i], r.psi.c[2][i], r.psi.c[3][i]);
+// The local quantities of the wave function psi at grid point i, in the order
+// of kFields. psi is the present state r.psi, or a state of this run kept
+// from an earlier time.
+inline void run_fields(const Run& r, const Field4& psi, long i, double f[kNumFields]) {
+    const Local q = local_densities(psi.c[0][i], psi.c[1][i], psi.c[2][i], psi.c[3][i]);
     const double c = r.cfg.par.c;
     f[0] = q.rho;
     for (int d = 0; d < 3; ++d) {
@@ -349,14 +351,15 @@ inline void run_fields(const Run& r, long i, double f[kNumFields]) {
     f[7] = r.V[i];
 }
 
-// One field on a line or a plane through the grid. at[d] says what happens to
-// axis d: it runs (kKeep), it is integrated over (kSum), or it is fixed at a
-// grid index. `out` receives the kept axes in the order of the grid, the first
-// of them running fastest, and must hold the product of their n.
+// One field of the wave function psi (as in run_fields) on a line or a plane
+// through the grid. at[d] says what happens to axis d: it runs (kKeep), it is
+// integrated over (kSum), or it is fixed at a grid index. `out` receives the
+// kept axes in the order of the grid, the first of them running fastest, and
+// must hold the product of their n.
 constexpr int kKeep = -1;
 constexpr int kSum = -2;
 
-inline void run_reduce(const Run& r, int which, const int at[3], double* out) {
+inline void run_reduce(const Run& r, const Field4& psi, int which, const int at[3], double* out) {
     const Grid& g = r.g;
     long size = 1;
     long stride[3] = {0, 0, 0};
@@ -379,14 +382,14 @@ inline void run_reduce(const Run& r, int which, const int at[3], double* out) {
             for (int ix = 0; ix < g.n[0]; ++ix) {
                 if (at[0] >= 0 && ix != at[0]) continue;
                 double f[kNumFields];
-                run_fields(r, ix + g.stride[1] * iy + g.stride[2] * iz, f);
+                run_fields(r, psi, ix + g.stride[1] * iy + g.stride[2] * iz, f);
                 out[ix * stride[0] + iy * stride[1] + iz * stride[2]] += weight * f[which];
             }
         }
     }
 }
 
-// All fields at every grid point, as CSV. False if the file cannot be written.
+// All fields of the present state at every grid point, as CSV. False if the file cannot be written.
 inline bool run_snapshot(const Run& r, const char* path) {
     std::FILE* f = std::fopen(path, "w");
     if (f == nullptr) {
@@ -402,7 +405,7 @@ inline bool run_snapshot(const Run& r, const char* path) {
         for (int iy = 0; iy < g.n[1]; ++iy) {
             for (int ix = 0; ix < g.n[0]; ++ix) {
                 double q[kNumFields];
-                run_fields(r, ix + g.stride[1] * iy + g.stride[2] * iz, q);
+                run_fields(r, r.psi, ix + g.stride[1] * iy + g.stride[2] * iz, q);
                 std::fprintf(f, "%.10g,%.10g,%.10g", coord(g, 0, ix), coord(g, 1, iy), coord(g, 2, iz));
                 for (int k = 0; k < kNumFields; ++k) {
                     std::fprintf(f, ",%.10g", q[k]);

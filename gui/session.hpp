@@ -4,7 +4,10 @@
 // The window never touches the memory of the engine. It hands a Config to the
 // session and reads what the session publishes: how far the run is, the rows
 // of observables so far, the notes the engine wrote about the run, and one
-// picture of the present wave function - a field on a line or on a plane.
+// picture of the wave function - a field on a line or on a plane. The picture
+// is of the present state or of an earlier one: the thread keeps the wave
+// function of the output rows (the film), so that the run can be looked at
+// again from its start when it has moved on or is over.
 //
 // The thread does exactly what the console program does: run_create,
 // run_prepare, then a row, the steps to the next row, a row, and so on. The
@@ -25,6 +28,7 @@ namespace dirac {
 
 constexpr long kMaxRows = 200000;         // rows the window is willing to keep for one run
 constexpr double kMaxMegabytes = 8192.0;  // memory the window is willing to give to one run
+constexpr double kFilmMegabytes = 1024.0; // and to the film of that run
 constexpr int kLogLen = 4096;
 
 enum class Stage {
@@ -35,12 +39,62 @@ enum class Stage {
     Finished,
 };
 
-// Which picture of the wave function is wanted: one of kFields, and for every
-// axis whether it runs (kKeep), is integrated over (kSum) or is cut at an index.
+// Which picture of the wave function is wanted: one of kFields, for every axis
+// whether it runs (kKeep), is integrated over (kSum) or is cut at an index, and
+// of which state: a frame of the film, or the present one (kNow).
+constexpr long kNow = -1;
+
 struct View {
     int field;
     int at[3];
+    long frame;
 };
+
+// The film of a run: the wave function at its output rows, every one of them
+// or as many, equally spaced, as the memory given to it holds. The last row is
+// always kept.
+struct Film {
+    cplx* data;  // cap frames; a frame is the four components, N points each
+    long cap;    // frames there is room for (0: not even three would fit - no film)
+    long count;  // frames kept so far
+    long every;  // a frame is kept every so many rows
+};
+
+// How the film of a run of `rows` rows after the first on N grid points is
+// laid out in that many megabytes: sets cap and every.
+inline Film film_plan(long N, long rows, double megabytes) {
+    const double frame = 4.0 * static_cast<double>(N) * sizeof(cplx);
+    const double room = std::floor(megabytes * 1048576.0 / frame);
+    Film f{};
+    f.every = 1;
+    if (room >= static_cast<double>(rows + 1)) {
+        f.cap = rows + 1;
+    } else if (room >= 3.0) {
+        // rows 0, every, 2 every, ... and the last one
+        f.cap = static_cast<long>(room);
+        f.every = (rows + f.cap - 3) / (f.cap - 2);
+        f.cap = rows / f.every + 1 + (rows % f.every != 0 ? 1 : 0);
+    }
+    return f;
+}
+
+// The same for a configuration, without building the run.
+inline Film film_plan(const Config& cfg, double megabytes) {
+    return film_plan(static_cast<long>(cfg.n[0]) * cfg.n[1] * cfg.n[2], cfg.span > 0.0 ? cfg.rows : 0, megabytes);
+}
+
+inline double film_megabytes(const Film& f, long N) {
+    return static_cast<double>(f.cap) * 4.0 * static_cast<double>(N) * sizeof(cplx) / 1048576.0;
+}
+
+// Frame k of the film as a wave function (it points into the film).
+inline Field4 film_frame(const Film& f, long N, long k) {
+    Field4 psi{};
+    for (int a = 0; a < 4; ++a) {
+        psi.c[a] = f.data + (4 * k + a) * N;
+    }
+    return psi;
+}
 
 // The rows of observables of one run.
 struct Series {
@@ -61,6 +115,7 @@ struct Session {
     bool paused;
     bool look_changed;
     View look;
+    double film_room;       // megabytes the film of the next run may take
 
     // what the thread publishes
     Stage stage;
@@ -73,6 +128,9 @@ struct Session {
     long prep_done, prep_total;
     double seconds_per_step;
     Series series;
+    long nframes;       // frames of the film kept so far
+    long film_every;    // rows between two of them (0: this run has no film)
+    double* frame_t;    // the time of each frame
     long serial;        // counts the pictures published, so that a new one is noticed
     View view;          // the picture below shows this
     double t;           // and belongs to this time
@@ -113,8 +171,9 @@ inline long plane_points(const Grid& g) {
 }
 
 // Takes the picture `v` of the run into `picture` (and V along it into
-// `profile` if it is a line); returns the number of axes that run.
-inline int take_picture(const Run& run, const View& v, double* picture, double* profile, int axis[2]) {
+// `profile` if it is a line); returns the number of axes that run, 0 if there
+// is no such picture.
+inline int take_picture(const Run& run, const Film& film, const View& v, double* picture, double* profile, int axis[2]) {
     int ndim = 0;
     for (int d = 0; d < 3; ++d) {
         if (v.at[d] == kKeep) {
@@ -126,12 +185,13 @@ inline int take_picture(const Run& run, const View& v, double* picture, double* 
             return 0;
         }
     }
-    if (ndim == 0 || v.field < 0 || v.field >= kNumFields) {
+    if (ndim == 0 || v.field < 0 || v.field >= kNumFields || v.frame < kNow || v.frame >= film.count) {
         return 0;
     }
-    run_reduce(run, v.field, v.at, picture);
+    const Field4 psi = (v.frame == kNow) ? run.psi : film_frame(film, run.g.N, v.frame);
+    run_reduce(run, psi, v.field, v.at, picture);
     if (ndim == 1) {
-        run_reduce(run, kNumFields - 1, v.at, profile);
+        run_reduce(run, psi, kNumFields - 1, v.at, profile);
     }
     return ndim;
 }
@@ -142,6 +202,7 @@ inline void thread_main(Session* s) {
     std::FILE* notes = nullptr;  // what the engine says about it
     double* back = nullptr;      // the picture being drawn; swapped with the published one
     double* back_profile = nullptr;
+    Film film{};                 // the wave function at the rows of this run
     View view{};
     bool have_view = false;
 
@@ -162,6 +223,7 @@ inline void thread_main(Session* s) {
 
         if (s->has_next) {
             const Config cfg = s->next;
+            const double film_room = s->film_room;
             s->has_next = false;
             s->stage = Stage::Empty;
             s->ndim = 0;
@@ -169,11 +231,15 @@ inline void thread_main(Session* s) {
             s->series = Series{};
             std::free(s->picture);
             std::free(s->profile);
-            s->picture = s->profile = nullptr;
+            std::free(s->frame_t);
+            s->picture = s->profile = s->frame_t = nullptr;
+            s->nframes = s->film_every = 0;
             hold.unlock();
 
             run_destroy(run);
             alive = false;
+            std::free(film.data);
+            film = Film{};
             std::free(back);
             std::free(back_profile);
             back = back_profile = nullptr;
@@ -186,6 +252,7 @@ inline void thread_main(Session* s) {
             Series series{};
             double* front = nullptr;
             double* front_profile = nullptr;
+            double* frame_t = nullptr;
             if (!config_check(cfg, why)) {
                 // refused as it stands
             } else if (cfg.rows + 1 > kMaxRows) {
@@ -207,9 +274,22 @@ inline void thread_main(Session* s) {
                     || front_profile == nullptr) {
                     fail("out of memory");
                 }
+                // the film: without it the run is still made, and only its present state is seen
+                film = film_plan(run.g.N, run.steps / run.every, film_room);
+                if (film.cap > 0) {
+                    film.data = static_cast<cplx*>(
+                        std::calloc(static_cast<std::size_t>(film.cap) * 4 * static_cast<std::size_t>(run.g.N), sizeof(cplx)));
+                    frame_t = static_cast<double*>(std::calloc(static_cast<std::size_t>(film.cap), sizeof(double)));
+                    if (film.data == nullptr || frame_t == nullptr) {
+                        std::free(film.data);
+                        std::free(frame_t);
+                        frame_t = nullptr;
+                        film = Film{};
+                    }
+                }
             }
             int axis[2] = {0, 0};
-            const int ndim = (alive && have_view) ? take_picture(run, view, back, back_profile, axis) : 0;
+            const int ndim = (alive && have_view) ? take_picture(run, film, view, back, back_profile, axis) : 0;
 
             hold.lock();
             s->cfg = cfg;
@@ -218,6 +298,8 @@ inline void thread_main(Session* s) {
             s->series = series;
             s->picture = front;
             s->profile = front_profile;
+            s->frame_t = frame_t;
+            s->film_every = (film.cap > 0) ? film.every : 0;
             s->step = s->prep_done = 0;
             s->seconds_per_step = 0.0;
             if (alive) {
@@ -274,10 +356,21 @@ inline void thread_main(Session* s) {
                     if (run.step >= run.steps) {
                         reached = Stage::Finished;
                     }
+                    // this row goes into the film if it is one of every `every`, or the last
+                    const bool frame = film.count < film.cap
+                                       && ((run.step / run.every) % film.every == 0 || reached == Stage::Finished);
+                    if (frame) {
+                        Field4 kept = film_frame(film, run.g.N, film.count);
+                        field4_copy(run.g.N, run.psi, kept);
+                    }
                     hold.lock();
                     if (s->series.nrows < s->series.cap) {
                         std::memcpy(s->series.rows + s->series.nrows * kNumColumns, values, sizeof values);
                         ++s->series.nrows;
+                    }
+                    if (frame) {
+                        s->frame_t[film.count] = values[1];
+                        s->nframes = ++film.count;
                     }
                     hold.unlock();
                 }
@@ -316,7 +409,7 @@ inline void thread_main(Session* s) {
             }
         }
         int axis[2] = {0, 0};
-        const int ndim = (alive && have_view) ? take_picture(run, view, back, back_profile, axis) : 0;
+        const int ndim = (alive && have_view) ? take_picture(run, film, view, back, back_profile, axis) : 0;
 
         hold.lock();
         if (alive) {
@@ -330,7 +423,7 @@ inline void thread_main(Session* s) {
                 read_back(notes, s->log, kLogLen);  // the filter and the end of the run add notes
             }
             s->view = view;
-            s->t = run.dt * static_cast<double>(run.step);
+            s->t = (ndim != 0 && view.frame != kNow) ? s->frame_t[view.frame] : run.dt * static_cast<double>(run.step);
             s->ndim = ndim;
             s->axis[0] = axis[0];
             s->axis[1] = axis[1];
@@ -341,6 +434,7 @@ inline void thread_main(Session* s) {
     }
     hold.unlock();
     run_destroy(run);
+    std::free(film.data);
     std::free(back);
     std::free(back_profile);
     if (notes != nullptr) {
@@ -351,6 +445,7 @@ inline void thread_main(Session* s) {
 }  // namespace session_detail
 
 inline void session_open(Session& s) {
+    s.film_room = kFilmMegabytes;
     s.thread = std::thread(session_detail::thread_main, &s);
 }
 
@@ -364,8 +459,10 @@ inline void session_close(Session& s) {
     std::free(s.series.rows);
     std::free(s.picture);
     std::free(s.profile);
+    std::free(s.frame_t);
     s.series = Series{};
-    s.picture = s.profile = nullptr;
+    s.picture = s.profile = s.frame_t = nullptr;
+    s.nframes = 0;
 }
 
 // Drops the present run, if any, and starts this one.
@@ -387,8 +484,9 @@ inline void session_pause(Session& s, bool paused) {
     s.wake.notify_one();
 }
 
-// Asks for another picture of the wave function; it is taken from the present
-// state at once, whether the run is going or not.
+// Asks for another picture of the wave function; it is taken at once, whether
+// the run is going or not: from the present state (view.frame = kNow) or from
+// a frame of the film, 0 <= view.frame < nframes.
 inline void session_look(Session& s, const View& view) {
     {
         std::lock_guard<std::mutex> hold(s.lock);

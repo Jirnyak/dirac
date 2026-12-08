@@ -3,8 +3,9 @@
 #
 # The run is configs/helix_spin.cfg: a packet is launched along the tangent of
 # the channel with its spin across the motion; the script reports how fast the
-# spin turns about the helix axis. Ordinary spin-orbit coupling (Thomas
-# precession of a particle forced round a curve) gives, for speed v on a helix
+# spin turns about the helix axis. Ordinary spin-orbit coupling (the Larmor
+# precession in the magnetic field the moving electron sees, halved by the
+# Thomas precession) gives, for a point moving at speed v along a thin helix
 # of radius R and pitch p = 2 pi / q,
 #
 #     d(phi)/dt = v^3 kappa (R q / N) / (2 c^2),
@@ -55,16 +56,16 @@ wait
 
 # turn_z: angle by which the mean spin has turned about the helix axis
 # first_z: time integral of the first-order (Pauli) rate for the same wave function
-# Thomas: the estimate v^3 kappa (R q / N) / 2 quoted above, for v = 1, times the duration
-printf '%-12s %12s %14s %8s %12s %8s\n' run 'turn*c^2' '1st order*c^2' ratio 'Thomas*c^2' 'z(T)'
+# estimate: v^3 kappa (R q / N) / 2 quoted above, for v = 1, times the duration
+printf '%-12s %12s %14s %8s %12s %8s\n' run 'turn*c^2' '1st order*c^2' ratio 'estimate*c^2' 'z(T)'
 for f in helix_c05:5:16 helix_c10:10:16 helix_c20:20:16 left_c10:10:-16 tube_c10:10:0 narrow_c10:10:16 tight_c10:10:8; do
     name=${f%%:*}; rest=${f#*:}; c=${rest%%:*}; pitch=${rest##*:}
     awk -F, -v name="$name" -v c="$c" -v p="$pitch" -v T="$T" -v R="$R" 'NR == 1 { for (i = 1; i <= NF; i++) col[$i] = i; next }
         END { turn = $col["turn_z"] * c * c; first = $col["first_z"] * c * c
               q = (p != 0) ? 6.283185307179586 / p : 0; N = sqrt(1 + R * R * q * q)
-              thomas = R * q * q / (N * N) * (R * q / N) / 2 * T
+              estimate = R * q * q / (N * N) * (R * q / N) / 2 * T
               ratio = (first > 1e-9 || first < -1e-9) ? sprintf("%8.4f", turn / first) : "       -"
-              printf "%-12s %+12.5f %+14.5f %s %+12.5f %8.4f\n", name, turn, first, ratio, thomas, $col["z"] }' "$OUT/$name.csv"
+              printf "%-12s %+12.5f %+14.5f %s %+12.5f %8.4f\n", name, turn, first, ratio, estimate, $col["z"] }' "$OUT/$name.csv"
 done
 
 # spin along the axis: the same coupling makes one spin travel faster than the other

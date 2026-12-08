@@ -48,6 +48,12 @@ struct Obs {
 };
 
 // Everything here is a sum over grid points; no derivative is involved.
+//
+// The box is a torus, so "the position" needs a state that stays on one side of
+// it. The centre is taken from the first Fourier moment of the density, and
+// position and width are the mean and the spread of the shortest displacement
+// from that centre. That displacement jumps by L at the point opposite to the
+// centre; the grid cell holding that point is counted by wrap_cell.
 inline Obs observe(const Grid& g, const Params& p, const double* V, const Field4& psi) {
     double norm = 0.0, lower = 0.0, pot = 0.0;
     double vel[3] = {}, spin[3] = {}, cs[3] = {}, sn[3] = {};
@@ -95,7 +101,7 @@ inline Obs observe(const Grid& g, const Params& p, const double* V, const Field4
                 const double rho = norm2(psi.c[0][i]) + norm2(psi.c[1][i]) + norm2(psi.c[2][i]) + norm2(psi.c[3][i]);
                 for (int d = 0; d < 3; ++d) {
                     const double dx = wrap(g, d, coord(g, d, j[d]) - centre[d]);
-                    m1[d] += rho * dx;
+                    m1[d] += rho * wrap_cell(g, d, coord(g, d, j[d]) - centre[d]);
                     m2[d] += rho * dx * dx;
                 }
             }
@@ -260,8 +266,9 @@ inline void cross_momentum(const Grid& g, const Params& p, const Fft& fft, const
     out[2] = p.hbar * (m[0][1] - m[1][0]) / norm;
 }
 
-// w = r - origin, the shortest way round the periodic box. Meaningful for a
-// state that does not reach the far side of the box.
+// w = r - origin, the shortest way round the periodic box (averaged over the
+// grid cell, see wrap_cell). Meaningful for a state that does not reach the
+// far side of the box.
 inline void position_field(const Grid& g, const double origin[3], double* const w[3]) {
     for (int iz = 0; iz < g.n[2]; ++iz) {
         for (int iy = 0; iy < g.n[1]; ++iy) {
@@ -269,7 +276,7 @@ inline void position_field(const Grid& g, const double origin[3], double* const 
                 const long i = ix + g.stride[1] * iy + g.stride[2] * iz;
                 const int j[3] = {ix, iy, iz};
                 for (int b = 0; b < 3; ++b) {
-                    w[b][i] = wrap(g, b, coord(g, b, j[b]) - origin[b]);
+                    w[b][i] = wrap_cell(g, b, coord(g, b, j[b]) - origin[b]);
                 }
             }
         }
