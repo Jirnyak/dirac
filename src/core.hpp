@@ -67,18 +67,29 @@ struct Grid {
     double dV;  // volume element over the active axes
 };
 
+// nullptr if a grid can be made of these numbers, otherwise the reason.
+inline const char* grid_check(const int n[3], const double L[3]) {
+    for (int d = 0; d < 3; ++d) {
+        const bool pow2 = n[d] > 0 && (n[d] & (n[d] - 1)) == 0;
+        if (n[d] != 1 && (n[d] < 8 || !pow2)) {
+            return "grid: every axis needs n = 1 (axis off) or a power of two >= 8";
+        }
+        if (n[d] > 1 && !(L[d] > 0.0)) {
+            return "grid: box length of an active axis must be positive";
+        }
+    }
+    return nullptr;
+}
+
 inline Grid grid_make(const int n[3], const double L[3]) {
+    const char* why = grid_check(n, L);
+    if (why != nullptr) {
+        fail(why);
+    }
     Grid g{};
     g.N = 1;
     g.dV = 1.0;
     for (int d = 0; d < 3; ++d) {
-        const bool pow2 = n[d] > 0 && (n[d] & (n[d] - 1)) == 0;
-        if (n[d] != 1 && (n[d] < 8 || !pow2)) {
-            fail("grid: every axis needs n = 1 (axis off) or a power of two >= 8");
-        }
-        if (n[d] > 1 && !(L[d] > 0.0)) {
-            fail("grid: box length of an active axis must be positive");
-        }
         g.n[d] = n[d];
         g.L[d] = n[d] > 1 ? L[d] : 1.0;
         g.h[d] = g.L[d] / static_cast<double>(n[d]);

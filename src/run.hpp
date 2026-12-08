@@ -1,8 +1,17 @@
 #pragma once
-// One simulation from start to finish: create it from a Config, advance it,
-// read a row of observables whenever wanted, destroy it. The console program
-// and the window are both thin callers of these four functions; nothing here
-// knows about either of them.
+// One simulation from start to finish: create it from a Config, prepare it,
+// advance it, read a row of observables or a field on the grid whenever
+// wanted, destroy it. The console program and the window are both thin callers
+// of these functions; nothing here knows about either of them, and nothing
+// here stops the program on bad input: a run that cannot be made is refused
+// with the reason.
+//
+//   run_create     allocate everything, build V and the packet, fix the time step
+//   run_prepare    the energy filter, if asked for (in pieces, so it can be watched)
+//   run_sample     one row of observables              run_write_row    the same as CSV
+//   run_advance    time steps                          run_steps_to_row how many to the next row
+//   run_reduce     a field on a line or a plane        run_snapshot     all fields, as CSV
+//   run_destroy
 
 #include "core.hpp"
 #include "fft.hpp"
@@ -14,6 +23,8 @@
 #include "rhs.hpp"
 #include "rk4.hpp"
 #include "split.hpp"
+
+#include <climits>
 
 namespace dirac {
 
@@ -38,6 +49,11 @@ inline const char* const kColumns[] = {
 };
 constexpr int kNumColumns = static_cast<int>(sizeof(kColumns) / sizeof(kColumns[0]));
 
+// Local quantities on the grid, in order: probability density, probability
+// current density, spin density (units of hbar/2), potential.
+inline const char* const kFields[] = {"rho", "jx", "jy", "jz", "sx", "sy", "sz", "V"};
+constexpr int kNumFields = static_cast<int>(sizeof(kFields) / sizeof(kFields[0]));
+
 struct Run {
     Config cfg;
     Grid g;
@@ -50,10 +66,22 @@ struct Run {
     double* V;
     double* field[6];  // position about `origin` (0..2) and grad V (3..5), for cross_momentum
     double max_abs_V;
-    double dt;
+    double dt;         // the time step in use
+    long every;        // steps between output rows
+    long steps;        // steps of the whole run
     long step;         // steps done since the start of the run proper
     TurnMeter meter;
+    // the preparation (energy filter); see run_prepare
+    int prep_pass;     // pass in progress, counted from 1
+    bool prep_open;    // that pass has started
+    long prep_s;       // steps of that pass already made
+    long prep_n;       // steps in one pass
+    Filter prep_flt;
+    long prep_done;    // steps of all passes made so far
+    long prep_total;   // steps of all passes
 };
+
+constexpr long kNoLimit = LONG_MAX;
 
 inline void run_step(Run& r) {
     if (r.cfg.stepper == 1) {
@@ -67,15 +95,36 @@ inline double run_energy(Run& r) {
     return observe_k(r.g, r.cfg.par, r.fft, r.psi, r.work).kinetic + observe(r.g, r.cfg.par, r.V, r.psi).potential;
 }
 
-// Allocates everything, builds the potential and the packet, fixes the time
-// step and, if asked, turns the packet into a stationary state. Notes for the
-// reader go to `log` (may be nullptr). All memory is taken here.
-inline void run_create(Run& r, const Config& cfg, std::FILE* log) {
-    const char* why = config_check(cfg);
-    if (why != nullptr) {
-        fail(why);
+// Memory a run of this configuration takes, in megabytes.
+inline double run_megabytes(const Config& cfg) {
+    const double N = static_cast<double>(cfg.n[0]) * cfg.n[1] * cfg.n[2];
+    const double fields = (cfg.stepper == 1) ? 6.0 : 3.0;  // four-component fields
+    return N * (fields * 4.0 * sizeof(cplx) + 7.0 * sizeof(double)) / 1048576.0;
+}
+
+// Frees whatever the run holds (nothing, if it was never created).
+inline void run_destroy(Run& r) {
+    rk4_free(r.rk);
+    for (int k = 0; k < 6; ++k) {
+        std::free(r.field[k]);
     }
+    std::free(r.V);
+    field4_free(r.work2);
+    field4_free(r.work);
+    field4_free(r.psi);
+    fft_free(r.fft);
     r = Run{};
+}
+
+// Allocates everything, builds the potential and the packet and fixes the time
+// step. Notes for the reader go to `log` (may be nullptr). All memory is taken
+// here. False if the run cannot be made: `why` then holds the reason and
+// nothing is left allocated.
+inline bool run_create(Run& r, const Config& cfg, std::FILE* log, char why[kTextLen]) {
+    r = Run{};
+    if (!config_check(cfg, why)) {
+        return false;
+    }
     r.cfg = cfg;
     const Params& par = r.cfg.par;
     r.g = grid_make(cfg.n, cfg.L);
@@ -102,7 +151,12 @@ inline void run_create(Run& r, const Config& cfg, std::FILE* log) {
     for (long i = 0; i < r.g.N; ++i) {
         r.max_abs_V = std::fmax(r.max_abs_V, std::fabs(r.V[i]));
     }
-    packet_init(r.g, par, r.fft, cfg.packet, r.psi);
+    const char* refusal = packet_fill(r.g, par, r.fft, cfg.packet, r.psi);
+    if (refusal != nullptr) {
+        std::snprintf(why, kTextLen, "packet '%s': %s", cfg.packet.shape->name, refusal);
+        run_destroy(r);
+        return false;
+    }
     {
         double* const pos[3] = {r.field[0], r.field[1], r.field[2]};
         double* const grad[3] = {r.field[3], r.field[4], r.field[5]};
@@ -111,22 +165,44 @@ inline void run_create(Run& r, const Config& cfg, std::FILE* log) {
     }
 
     // Time step. One rule for both integrators: the fastest phase that the
-    // integrator treats approximately advances by `phase` radians per step,
-    //   split   dt = phase * hbar / (2 m c^2 + max|V|)   (the splitting error grows as phase^2;
-    //           with V = 0 the step is exact and any dt may be given)
-    //   rk4     dt = phase * hbar / E_bound              (damping x^6 / 72 per step at x = phase)
+    // integrator treats approximately advances by at most `phase` radians per step,
+    //   split   dt <= phase * hbar / (2 m c^2 + max|V|)   (the splitting error grows as phase^2)
+    //   rk4     dt <= phase * hbar / E_bound              (damping x^6 / 72 per step at x = phase)
+    // or dt is at most what was asked for. It is then shortened so that a whole
+    // number of steps fits between two output rows. The split-operator step is
+    // exact for V = 0 whatever its length, so there one step per row is taken.
     const double mc2 = rest_energy(par);
     const double e_rk4 = rk4_energy_bound(r.g, par, r.st, r.max_abs_V);
     const double e_fast = (cfg.stepper == 1) ? e_rk4 : 2.0 * mc2 + r.max_abs_V;
-    r.dt = std::isnan(cfg.dt) ? cfg.phase * par.hbar / e_fast : cfg.dt;
+    const bool exact = cfg.stepper == 0 && r.max_abs_V == 0.0;
+    double dt_max = std::isnan(cfg.dt) ? cfg.phase * par.hbar / e_fast : cfg.dt;
+    if (cfg.span > 0.0) {
+        const double row_time = cfg.span / static_cast<double>(cfg.rows);
+        if (std::isnan(cfg.dt) && exact && !(cfg.filter_tau > 0.0)) {
+            dt_max = row_time;
+        }
+        const double per_row = std::ceil(row_time / dt_max * (1.0 - 1e-12));
+        if (!(per_row < 1e15)) {
+            std::snprintf(why, kTextLen, "the time step is too small for this span: %.3g steps per row", per_row);
+            run_destroy(r);
+            return false;
+        }
+        r.every = per_row < 1.0 ? 1 : static_cast<long>(per_row);
+        r.dt = row_time / static_cast<double>(r.every);
+        r.steps = cfg.rows * r.every;
+    } else {
+        r.every = 1;
+        r.steps = 0;
+        r.dt = dt_max;
+    }
 
     if (log != nullptr) {
         std::fprintf(log, "# grid %d x %d x %d, box %g x %g x %g, spacing %g %g %g\n",
                      r.g.n[0], r.g.n[1], r.g.n[2], r.g.L[0], r.g.L[1], r.g.L[2], r.g.h[0], r.g.h[1], r.g.h[2]);
         std::fprintf(log, "# m c^2 %.6g, Compton length hbar/mc %.6g, Zitterbewegung period pi hbar/mc^2 %.6g\n",
                      mc2, par.hbar / (par.m * par.c), kPi * par.hbar / mc2);
-        std::fprintf(log, "# dt %.6g, %ld steps, total time %.6g\n",
-                     r.dt, cfg.steps, r.dt * static_cast<double>(cfg.steps));
+        std::fprintf(log, "# dt %.6g, %ld steps, a row every %ld steps, total time %.6g\n",
+                     r.dt, r.steps, r.every, r.dt * static_cast<double>(r.steps));
     }
     if (cfg.stepper == 1) {
         const double x = e_rk4 * r.dt / par.hbar;
@@ -134,40 +210,74 @@ inline void run_create(Run& r, const Config& cfg, std::FILE* log) {
         if (log != nullptr) {
             std::fprintf(log, "# rk4: E_bound dt / hbar = %.4g (unstable above %.4g)\n", x, kRk4StabilityLimit);
             std::fprintf(log, "# rk4: fraction of the negative-energy weight removed over the run ~ %.3g\n",
-                         1.0 - std::exp(-static_cast<double>(cfg.steps) * rk4_loss_per_step(x_gap)));
+                         1.0 - std::exp(-static_cast<double>(r.steps) * rk4_loss_per_step(x_gap)));
         }
         if (x >= kRk4StabilityLimit) {
-            fail("rk4: time step is beyond the stability limit");
+            std::snprintf(why, kTextLen, "rk4: the time step is beyond the stability limit");
+            run_destroy(r);
+            return false;
         }
     } else if (log != nullptr) {
-        if (r.max_abs_V == 0.0) {
-            std::fprintf(log, "# split: V = 0, the step is exact for any dt; give dt to cover the time span you want\n");
+        if (exact) {
+            std::fprintf(log, "# split: V = 0, the step is exact whatever its length\n");
         } else {
             std::fprintf(log, "# split: (2 m c^2 + max|V|) dt / hbar = %.3g; the splitting error grows as its square\n",
                          e_fast * r.dt / par.hbar);
         }
     }
 
-    // Optional preparation: replace the packet by its stationary part (filter.hpp).
-    // Each pass centres the filter on the mean energy of the current state
-    // (the first one on filter_at if that is given).
-    for (int pass = 1; pass <= cfg.filter_passes && cfg.filter_tau > 0.0; ++pass) {
-        const double own = run_energy(r);
-        const Filter flt = {(pass == 1 && !std::isnan(cfg.filter_at)) ? cfg.filter_at : own, cfg.filter_tau};
-        const long n = static_cast<long>(std::ceil(filter_duration(flt.tau) / r.dt));
-        filter_begin(r.g, r.work2);
-        for (long s = 0; s <= n; ++s) {
-            filter_add(r.g, par, flt, r.dt * static_cast<double>(s), (s == 0 || s == n) ? 0.5 * r.dt : r.dt, r.psi, r.work2);
-            if (s < n) {
-                run_step(r);
+    r.prep_pass = 1;
+    if (cfg.filter_tau > 0.0) {
+        r.prep_n = static_cast<long>(std::ceil(filter_duration(cfg.filter_tau) / r.dt));
+        r.prep_total = r.prep_n * cfg.filter_passes;
+    }
+    why[0] = '\0';
+    return true;
+}
+
+// Optional preparation: replaces the packet by its stationary part (filter.hpp).
+// Each pass centres the filter on the mean energy of the current state (the
+// first one on filter_at if that is given). At most `max_steps` time steps are
+// made per call; true once the preparation is complete (at once if no filter
+// was asked for). Until then the state is in the middle of a pass and
+// run_sample must not be called.
+inline bool run_prepare(Run& r, long max_steps, std::FILE* log) {
+    const Config& cfg = r.cfg;
+    const Params& par = cfg.par;
+    while (cfg.filter_tau > 0.0 && r.prep_pass <= cfg.filter_passes) {
+        if (!r.prep_open) {
+            const double own = run_energy(r);
+            r.prep_flt = Filter{(r.prep_pass == 1 && !std::isnan(cfg.filter_at)) ? cfg.filter_at : own, cfg.filter_tau};
+            r.prep_s = 0;
+            filter_begin(r.g, r.work2);
+            filter_add(r.g, par, r.prep_flt, 0.0, 0.5 * r.dt, r.psi, r.work2);
+            r.prep_open = true;
+        }
+        while (r.prep_s < r.prep_n) {
+            if (max_steps == 0) {
+                return false;
             }
+            run_step(r);
+            --max_steps;
+            ++r.prep_s;
+            ++r.prep_done;
+            filter_add(r.g, par, r.prep_flt, r.dt * static_cast<double>(r.prep_s),
+                       (r.prep_s == r.prep_n) ? 0.5 * r.dt : r.dt, r.psi, r.work2);
         }
         filter_end(r.g, r.work2, r.psi);
         if (log != nullptr) {
             std::fprintf(log, "# filter pass %d: centred at E = %.10g, window hbar/tau = %.4g, new E = %.10g\n",
-                         pass, flt.E, par.hbar / flt.tau, run_energy(r));
+                         r.prep_pass, r.prep_flt.E, par.hbar / r.prep_flt.tau, run_energy(r));
         }
+        r.prep_open = false;
+        ++r.prep_pass;
     }
+    return true;
+}
+
+// Steps from the present state to the next output row; 0 when the run is over.
+inline long run_steps_to_row(const Run& r) {
+    return (r.step >= r.steps) ? 0 : r.every - r.step % r.every;
 }
 
 inline void run_advance(Run& r, long nsteps) {
@@ -211,42 +321,97 @@ inline void run_sample(Run& r, double row[kNumColumns]) {
     }
 }
 
-// Density, current, spin density and potential on the grid, as CSV.
-inline void run_snapshot(const Run& r, const char* path) {
-    std::FILE* f = std::fopen(path, "w");
-    if (f == nullptr) {
-        fail("cannot open snapshot file");
+// The time series as CSV: the names of the columns, then one line per row.
+inline void run_write_header(std::FILE* f) {
+    for (int k = 0; k < kNumColumns; ++k) {
+        std::fprintf(f, "%s%s", k == 0 ? "" : ",", kColumns[k]);
     }
+    std::fprintf(f, "\n");
+}
+
+inline void run_write_row(std::FILE* f, const double row[kNumColumns]) {
+    std::fprintf(f, "%ld", static_cast<long>(row[0]));
+    for (int k = 1; k < kNumColumns; ++k) {
+        std::fprintf(f, ",%.13g", row[k]);
+    }
+    std::fprintf(f, "\n");
+}
+
+// The local quantities at grid point i, in the order of kFields.
+inline void run_fields(const Run& r, long i, double f[kNumFields]) {
+    const Local q = local_densities(r.psi.c[0][i], r.psi.c[1][i], r.psi.c[2][i], r.psi.c[3][i]);
+    const double c = r.cfg.par.c;
+    f[0] = q.rho;
+    for (int d = 0; d < 3; ++d) {
+        f[1 + d] = c * q.j[d];
+        f[4 + d] = q.s[d];
+    }
+    f[7] = r.V[i];
+}
+
+// One field on a line or a plane through the grid. at[d] says what happens to
+// axis d: it runs (kKeep), it is integrated over (kSum), or it is fixed at a
+// grid index. `out` receives the kept axes in the order of the grid, the first
+// of them running fastest, and must hold the product of their n.
+constexpr int kKeep = -1;
+constexpr int kSum = -2;
+
+inline void run_reduce(const Run& r, int which, const int at[3], double* out) {
     const Grid& g = r.g;
-    std::fprintf(f, "x,y,z,rho,jx,jy,jz,sx,sy,sz,V\n");
+    long size = 1;
+    long stride[3] = {0, 0, 0};
+    double weight = 1.0;
+    for (int d = 0; d < 3; ++d) {
+        if (at[d] == kKeep) {
+            stride[d] = size;
+            size *= g.n[d];
+        } else if (at[d] == kSum && g.n[d] > 1) {
+            weight *= g.h[d];
+        }
+    }
+    for (long o = 0; o < size; ++o) {
+        out[o] = 0.0;
+    }
     for (int iz = 0; iz < g.n[2]; ++iz) {
+        if (at[2] >= 0 && iz != at[2]) continue;
         for (int iy = 0; iy < g.n[1]; ++iy) {
+            if (at[1] >= 0 && iy != at[1]) continue;
             for (int ix = 0; ix < g.n[0]; ++ix) {
-                const long i = ix + g.stride[1] * iy + g.stride[2] * iz;
-                const Local q = local_densities(r.psi.c[0][i], r.psi.c[1][i], r.psi.c[2][i], r.psi.c[3][i]);
-                const double c = r.cfg.par.c;
-                std::fprintf(f, "%.10g,%.10g,%.10g,%.10g,%.10g,%.10g,%.10g,%.10g,%.10g,%.10g,%.10g\n",
-                             coord(g, 0, ix), coord(g, 1, iy), coord(g, 2, iz), q.rho,
-                             c * q.j[0], c * q.j[1], c * q.j[2], q.s[0], q.s[1], q.s[2], r.V[i]);
+                if (at[0] >= 0 && ix != at[0]) continue;
+                double f[kNumFields];
+                run_fields(r, ix + g.stride[1] * iy + g.stride[2] * iz, f);
+                out[ix * stride[0] + iy * stride[1] + iz * stride[2]] += weight * f[which];
             }
         }
     }
-    std::fclose(f);
 }
 
-inline void run_destroy(Run& r) {
-    if (r.cfg.stepper == 1) {
-        rk4_free(r.rk);
+// All fields at every grid point, as CSV. False if the file cannot be written.
+inline bool run_snapshot(const Run& r, const char* path) {
+    std::FILE* f = std::fopen(path, "w");
+    if (f == nullptr) {
+        return false;
     }
-    for (int k = 0; k < 6; ++k) {
-        std::free(r.field[k]);
+    const Grid& g = r.g;
+    std::fprintf(f, "x,y,z");
+    for (int k = 0; k < kNumFields; ++k) {
+        std::fprintf(f, ",%s", kFields[k]);
     }
-    std::free(r.V);
-    field4_free(r.work2);
-    field4_free(r.work);
-    field4_free(r.psi);
-    fft_free(r.fft);
-    r = Run{};
+    std::fprintf(f, "\n");
+    for (int iz = 0; iz < g.n[2]; ++iz) {
+        for (int iy = 0; iy < g.n[1]; ++iy) {
+            for (int ix = 0; ix < g.n[0]; ++ix) {
+                double q[kNumFields];
+                run_fields(r, ix + g.stride[1] * iy + g.stride[2] * iz, q);
+                std::fprintf(f, "%.10g,%.10g,%.10g", coord(g, 0, ix), coord(g, 1, iy), coord(g, 2, iz));
+                for (int k = 0; k < kNumFields; ++k) {
+                    std::fprintf(f, ",%.10g", q[k]);
+                }
+                std::fprintf(f, "\n");
+            }
+        }
+    }
+    return std::fclose(f) == 0;
 }
 
 }  // namespace dirac

@@ -5,7 +5,7 @@
 #include "core.hpp"
 #include "fft.hpp"
 #include "rhs.hpp"
-#include "split.hpp"
+#include "kinetic.hpp"
 
 namespace dirac {
 

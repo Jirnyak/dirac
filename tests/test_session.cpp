@@ -1,0 +1,198 @@
+// The run on a thread (gui/session.hpp) against the plain loop of the console
+// program: the rows must be the same to the last bit, whatever the window does
+// in between - pausing, asking for other pictures, starting over. The picture
+// is checked against run_reduce on a run advanced to the same time.
+
+#include "../gui/session.hpp"
+
+using namespace dirac;
+
+namespace {
+
+int g_checks = 0;
+int g_failed = 0;
+
+void check(bool ok, const char* name) {
+    ++g_checks;
+    if (!ok) ++g_failed;
+    std::printf("  %s %s\n", ok ? "ok  " : "FAIL", name);
+}
+
+Config make(const char* const* lines, int count) {
+    Config c = config_default();
+    for (int i = 0; i < count; ++i) {
+        char line[256];
+        std::snprintf(line, sizeof line, "%s", lines[i]);
+        const char* tok[32];
+        int ntok = 0;
+        char* name = std::strtok(line, " ");
+        for (char* t = std::strtok(nullptr, " "); t != nullptr && ntok < 32; t = std::strtok(nullptr, " ")) {
+            tok[ntok++] = t;
+        }
+        const char* why = config_set(c, name, ntok, tok);
+        if (why != nullptr) {
+            std::fprintf(stderr, "test_session: %s: %s\n", lines[i], why);
+            std::exit(2);
+        }
+    }
+    return c;
+}
+
+// The rows the console program would print.
+long reference(const Config& cfg, double* rows) {
+    Run run;
+    char why[kTextLen];
+    if (!run_create(run, cfg, nullptr, why)) {
+        std::fprintf(stderr, "test_session: %s\n", why);
+        std::exit(2);
+    }
+    run_prepare(run, kNoLimit, nullptr);
+    long n = 0;
+    for (;;) {
+        run_sample(run, rows + n * kNumColumns);
+        ++n;
+        const long steps = run_steps_to_row(run);
+        if (steps == 0) break;
+        run_advance(run, steps);
+    }
+    run_destroy(run);
+    return n;
+}
+
+// The stage of the run asked for last (Empty while it is still being set up).
+Stage stage_of(Session& s) {
+    std::lock_guard<std::mutex> hold(s.lock);
+    return s.has_next ? Stage::Empty : s.stage;
+}
+
+void wait_for(Session& s, Stage stage) {
+    while (stage_of(s) != stage) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+}
+
+bool same_rows(Session& s, const double* rows, long n) {
+    std::lock_guard<std::mutex> hold(s.lock);
+    return s.series.nrows == n
+           && std::memcmp(s.series.rows, rows, static_cast<std::size_t>(n) * kNumColumns * sizeof(double)) == 0;
+}
+
+}  // namespace
+
+int main() {
+    // a ring current in a well, made stationary by the filter, with a detector
+    const char* const bound[] = {
+        "n 32 32 1", "L 16 16 1", "c 5", "pot gauss V0=-9 w=1", "packet ring s=0.4 M=1",
+        "filter_tau 0.5", "probe_axis x", "probe_lo 2", "probe_hi 6", "span 0.4", "rows 16",
+    };
+    // a packet moving through a 3D box with a slab of potential, RK4
+    const char* const moving[] = {
+        "n 16 16 16", "L 12 12 12", "c 10", "k0 1 0 0", "packet gauss sx=1 sy=1 sz=1",
+        "pot slab V0=0.3 w=0.6 axis=x s0=2 len=3", "stepper rk4", "span 0.3", "rows 12",
+    };
+    const Config cfg_bound = make(bound, static_cast<int>(sizeof bound / sizeof bound[0]));
+    const Config cfg_moving = make(moving, static_cast<int>(sizeof moving / sizeof moving[0]));
+
+    double* rows = static_cast<double*>(std::calloc(64 * kNumColumns, sizeof(double)));
+    Session s{};
+    session_open(s);
+
+    std::printf("\nA run on a thread gives the rows of the console loop\n");
+    long n = reference(cfg_bound, rows);
+    session_look(s, View{0, {kKeep, kKeep, 0}});
+    session_start(s, cfg_bound);
+    wait_for(s, Stage::Finished);
+    check(n == 17 && same_rows(s, rows, n), "2D, filter and detector: all rows identical");
+    {
+        std::lock_guard<std::mutex> hold(s.lock);
+        check(std::strstr(s.log, "filter pass 2") != nullptr, "the notes of the engine are published");
+        check(s.prep_done == s.prep_total && s.prep_total > 0 && s.step == s.steps, "progress counters are at their ends");
+    }
+
+    // the same again, disturbed: paused and resumed, other pictures asked for
+    session_start(s, cfg_bound);
+    for (int k = 0; k < 40; ++k) {
+        session_pause(s, k % 2 == 0);
+        session_look(s, View{k % kNumFields, {kKeep, (k % 3 == 0) ? kSum : kKeep, 0}});
+        std::this_thread::sleep_for(std::chrono::milliseconds(3));
+    }
+    session_pause(s, false);
+    wait_for(s, Stage::Finished);
+    check(same_rows(s, rows, n), "paused, resumed and looked at 40 times: all rows identical");
+
+    // a run dropped half-way does not leak into the next one
+    session_start(s, cfg_bound);
+    wait_for(s, Stage::Running);
+    n = reference(cfg_moving, rows);
+    session_look(s, View{0, {kKeep, kSum, 4}});
+    session_start(s, cfg_moving);
+    wait_for(s, Stage::Finished);
+    check(n == 13 && same_rows(s, rows, n), "3D, RK4, started over a run in progress: all rows identical");
+
+    std::printf("\nThe picture is the field of the final state\n");
+    {
+        Run run;
+        char why[kTextLen];
+        run_create(run, cfg_moving, nullptr, why);
+        run_prepare(run, kNoLimit, nullptr);
+        run_advance(run, run.steps);
+        const int at[3] = {kKeep, kSum, 4};
+        double line[16], potential[16];
+        run_reduce(run, 0, at, line);
+        run_reduce(run, kNumFields - 1, at, potential);
+        // the density summed over y at one z, integrated over x and z, is the norm
+        const int all[3] = {kSum, kSum, kSum};
+        double total = 0.0;
+        run_reduce(run, 0, all, &total);
+        check(std::fabs(total - 1.0) < 1e-9, "run_reduce: the density integrated over the box is 1");
+        std::lock_guard<std::mutex> hold(s.lock);
+        check(s.ndim == 1 && s.axis[0] == 0 && std::memcmp(s.picture, line, sizeof line) == 0
+              && std::memcmp(s.profile, potential, sizeof potential) == 0,
+              "density along x and the potential under it: identical to run_reduce");
+        check(s.t == run.dt * static_cast<double>(run.steps), "and stamped with the final time");
+        run_destroy(run);
+    }
+
+    std::printf("\nWhat cannot be run is refused with the reason\n");
+    Config bad = cfg_bound;
+    bad.n[0] = 30;
+    session_start(s, bad);
+    wait_for(s, Stage::Refused);
+    {
+        std::lock_guard<std::mutex> hold(s.lock);
+        check(std::strstr(s.why, "power of two") != nullptr, "a grid that is not a power of two");
+    }
+    bad = cfg_bound;
+    bad.rows = kMaxRows;
+    session_start(s, bad);
+    wait_for(s, Stage::Refused);
+    {
+        std::lock_guard<std::mutex> hold(s.lock);
+        check(std::strstr(s.why, "rows") != nullptr, "more rows than the window keeps");
+    }
+    bad = cfg_moving;
+    bad.dt = 1.0;
+    session_start(s, bad);
+    wait_for(s, Stage::Refused);
+    {
+        std::lock_guard<std::mutex> hold(s.lock);
+        check(std::strstr(s.why, "stability") != nullptr, "an RK4 step beyond the stability limit");
+    }
+    session_start(s, cfg_bound);
+    wait_for(s, Stage::Finished);
+    n = reference(cfg_bound, rows);
+    check(same_rows(s, rows, n), "and the session runs again afterwards");
+
+    const Series taken = session_take_series(s);
+    {
+        std::lock_guard<std::mutex> hold(s.lock);
+        check(taken.nrows == n && s.stage == Stage::Finished && s.series.rows == nullptr,
+              "the rows can be taken away for keeping");
+    }
+    std::free(taken.rows);
+
+    session_close(s);
+    std::free(rows);
+    std::printf("\n%s: %d of %d checks passed\n", g_failed == 0 ? "PASS" : "FAIL", g_checks - g_failed, g_checks);
+    return g_failed == 0 ? 0 : 1;
+}

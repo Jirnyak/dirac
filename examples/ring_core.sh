@@ -3,9 +3,10 @@
 # equation give more spin-orbit coupling than its c -> infinity limit?
 # (toy units hbar = m = 1, two dimensions, axis z)
 #
-# Soft-core Coulomb potential -Z / sqrt(r^2 + a^2), Z = 2, for three core sizes
-# a. The same p-like packet (ring current, spin in the plane) is released for
-# several values of c and the turn of its mean spin after time T (1.2 unless set) is printed,
+# The run is configs/ring_core.cfg: soft-core Coulomb potential
+# -Z / sqrt(r^2 + a^2), Z = 2, for three core sizes a. The same p-like packet
+# (ring current, spin in the plane) is released for several values of c and
+# the turn of its mean spin after time T (1.2 unless set) is printed,
 # multiplied by c^2. The packet is not a stationary state, so the numbers hold
 # for that time; across c they are directly comparable, because the
 # non-relativistic motion is identical in all runs.
@@ -13,24 +14,19 @@
 #   turn * c^2 falls with Z/c    relativity weakens the coupling (smooth core)
 #   turn * c^2 rises with Z/c    it strengthens it (sharp core)
 #
-# Usage: examples/ring_core.sh             (a few minutes)
+# Usage: examples/ring_core.sh             (from the top of the repository; a few minutes)
 #        SIM=path/to/dirac_sim OUT=dir T=2.4 examples/ring_core.sh
 
 SIM=${SIM:-./build/dirac_sim}
 OUT=${OUT:-runs}
 T=${T:-1.2}
+CFG=$(dirname "$0")/../configs/ring_core.cfg
 mkdir -p "$OUT"
 
 # core A C N L      (N x N points in a box L x L)
 core() {
-    a=$1; c=$2; n=$3; L=$4
-    set -- $(awk -v c="$c" -v a="$a" -v T="$T" 'BEGIN {
-        dt = 0.4 / (2 * c * c + 2 / a)
-        steps = int(T / dt + 0.5); every = int(steps / 120); if (every < 1) every = 1
-        printf "%.10g %d %d", T / steps, steps, every }')
-    "$SIM" --n "$n" "$n" 1 --L "$L" "$L" 1 --c "$c" --pot coulomb Z=2 a="$a" \
-        --sigma 0.6 0.6 1 --vortex 1 --spin 1 0 0 \
-        --dt "$1" --steps "$2" --every "$3" --series "$OUT/core_a${a}_c$c.csv" 2> "$OUT/core_a${a}_c$c.log" &
+    "$SIM" "$CFG" --n "$3" "$3" 1 --L "$4" "$4" 1 --c "$2" --pot none --pot coulomb Z=2 a="$1" --span "$T" \
+        --series "$OUT/core_a$1_c$2.csv" 2> "$OUT/core_a$1_c$2.log" &
 }
 
 for c in 20 10 7.0711 5 4 3; do core 0.2 "$c" 256 16; done

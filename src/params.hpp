@@ -12,7 +12,11 @@
 //                  n = 64 32 1                                --n 64 32 1
 //                  packet = ring s=0.4 M=1                    --packet ring s=0.4 M=1
 //                  pot = gauss V0=-9 w=1                      --pot gauss V0=-9 w=1
-// `pot` may be repeated; the terms add up. `#` starts a comment in a file.
+// `pot` may be repeated; the terms add up, and `pot = none` forgets those given
+// so far. `#` starts a comment in a file.
+//
+// Nothing in this file stops the program: a value that cannot be accepted is
+// answered with the reason, and the caller decides what to do with it.
 
 #include "core.hpp"
 #include "packet.hpp"
@@ -34,10 +38,10 @@ struct Config {
     int npot;
     int stepper;       // 0 split, 1 rk4
     int fd;            // finite-difference order of the rk4 path
+    double span;       // total time of the run
+    long rows;         // output rows after the first one
     double dt;         // NaN: from `phase`
     double phase;
-    long steps;
-    long every;
     double filter_tau;
     int filter_passes;
     double filter_at;  // NaN: the mean energy of the state itself
@@ -57,10 +61,10 @@ inline Config config_default() {
     c.packet = packet_make("gauss");
     c.stepper = 0;
     c.fd = 6;
+    c.span = 20.0;
+    c.rows = 100;
     c.dt = std::nan("");
     c.phase = 0.2;
-    c.steps = 1000;
-    c.every = 100;
     c.filter_tau = 0.0;
     c.filter_passes = 2;
     c.filter_at = std::nan("");
@@ -103,11 +107,12 @@ inline const ParDesc kParams[] = {
      "naive: lower components empty; positive: no negative-energy part"},
     {"stepper", "time", ParKind::Choice, DIRAC_AT(stepper), "split|rk4", "time integrator"},
     {"fd", "time", ParKind::Int, DIRAC_AT(fd), nullptr, "finite-difference order 2, 4 or 6 (rk4 only)"},
-    {"dt", "time", ParKind::OptReal, DIRAC_AT(dt), nullptr, "time step; auto: from phase"},
+    {"span", "time", ParKind::Real, DIRAC_AT(span), nullptr, "total time of the run (0: prepare the state, write one row)"},
+    {"rows", "time", ParKind::Long, DIRAC_AT(rows), nullptr, "output rows after the first, equally spaced in time"},
+    {"dt", "time", ParKind::OptReal, DIRAC_AT(dt), nullptr,
+     "largest time step, shortened so that a whole number fits between rows; auto: from phase"},
     {"phase", "time", ParKind::Real, DIRAC_AT(phase), nullptr,
      "radians per step of the fastest phase treated approximately, (2mc^2 + max|V|) dt / hbar"},
-    {"steps", "time", ParKind::Long, DIRAC_AT(steps), nullptr, "number of time steps"},
-    {"every", "time", ParKind::Long, DIRAC_AT(every), nullptr, "steps between output rows"},
     {"filter_tau", "prepare", ParKind::Real, DIRAC_AT(filter_tau), nullptr,
      "0: off; otherwise first keep the part of the packet within hbar/tau of its mean energy"},
     {"filter_passes", "prepare", ParKind::Int, DIRAC_AT(filter_passes), nullptr, "number of filter passes (8 tau each)"},
@@ -190,30 +195,44 @@ inline const char* set_pairs(int ntok, const char* const* tok, Setter set) {
     return nullptr;
 }
 
-// Applies one `name = tokens` assignment. Returns nullptr, or what is wrong.
+// Applies one `name = tokens` assignment. Returns nullptr, or what is wrong
+// (the configuration is then unchanged).
 inline const char* config_set(Config& c, const char* name, int ntok, const char* const* tok) {
     if (ntok < 1) {
         return "a value is missing";
     }
     if (std::strcmp(name, "packet") == 0) {
-        const double keep_r0[3] = {c.packet.r0[0], c.packet.r0[1], c.packet.r0[2]};
-        const double keep_k0[3] = {c.packet.k0[0], c.packet.k0[1], c.packet.k0[2]};
-        const double keep_spin[3] = {c.packet.spin[0], c.packet.spin[1], c.packet.spin[2]};
-        const int keep_state = c.packet.positive;
-        c.packet = packet_make(tok[0]);
-        for (int d = 0; d < 3; ++d) {
-            c.packet.r0[d] = keep_r0[d];
-            c.packet.k0[d] = keep_k0[d];
-            c.packet.spin[d] = keep_spin[d];
+        const Envelope* shape = envelope_find(tok[0]);
+        if (shape == nullptr) {
+            return "no packet shape of that name";
         }
-        c.packet.positive = keep_state;
-        return set_pairs(ntok - 1, tok + 1, [&](const char* k, double v) { return packet_set(c.packet, k, v); });
+        // the shape changes; where the packet is, how it moves and its spin stay
+        Packet pk = packet_of(shape);
+        for (int d = 0; d < 3; ++d) {
+            pk.r0[d] = c.packet.r0[d];
+            pk.k0[d] = c.packet.k0[d];
+            pk.spin[d] = c.packet.spin[d];
+        }
+        pk.positive = c.packet.positive;
+        const char* why = set_pairs(ntok - 1, tok + 1, [&](const char* k, double v) { return packet_set(pk, k, v); });
+        if (why == nullptr) {
+            c.packet = pk;
+        }
+        return why;
     }
     if (std::strcmp(name, "pot") == 0) {
+        if (std::strcmp(tok[0], "none") == 0) {
+            c.npot = 0;  // forget the terms given so far, e.g. those of the config file
+            return (ntok == 1) ? nullptr : "`none` takes no parameters";
+        }
         if (c.npot == kMaxTerms) {
             return "too many potential terms";
         }
-        PotTerm t = pot_term(tok[0]);
+        const PotShape* shape = shape_find(tok[0]);
+        if (shape == nullptr) {
+            return "no potential shape of that name";
+        }
+        PotTerm t = pot_term_of(shape);
         const char* why = set_pairs(ntok - 1, tok + 1, [&](const char* k, double v) { return pot_set(t, k, v); });
         if (why == nullptr) {
             c.pot[c.npot++] = t;
@@ -267,27 +286,51 @@ inline const char* config_set(Config& c, const char* name, int ntok, const char*
     return "no such parameter";
 }
 
-// What cannot be simulated, in words; nullptr if the values make sense.
-inline const char* config_check(const Config& c) {
-    if (!(c.par.c > 0.0 && c.par.m > 0.0 && c.par.hbar > 0.0)) return "c, m and hbar must be positive";
-    if (!(c.phase > 0.0)) return "phase must be positive";
-    if (c.dt <= 0.0) return "dt must be positive (or auto)";
-    if (c.fd != 2 && c.fd != 4 && c.fd != 6) return "fd must be 2, 4 or 6";
-    if (c.steps < 0 || c.every < 1) return "steps must not be negative and every must be at least 1";
-    if (c.filter_tau < 0.0 || c.filter_passes < 1) return "filter_tau must not be negative and filter_passes at least 1";
-    if (c.probe_axis != 0 && !(c.probe_lo < c.probe_hi)) return "the detector needs probe_lo < probe_hi";
-    return nullptr;
+// Whether a run can be made of these values, as far as can be told without
+// building it; if not, `why` holds the reason in words.
+inline bool config_check(const Config& c, char why[kTextLen]) {
+    const char* w = nullptr;
+    if (!(c.par.c > 0.0 && c.par.m > 0.0 && c.par.hbar > 0.0)) w = "c, m and hbar must be positive";
+    else if (!(c.span >= 0.0) || c.rows < 1) w = "span must not be negative and rows must be at least 1";
+    else if (!(c.phase > 0.0)) w = "phase must be positive";
+    else if (c.dt <= 0.0) w = "dt must be positive (or auto)";
+    else if (c.fd != 2 && c.fd != 4 && c.fd != 6) w = "fd must be 2, 4 or 6";
+    else if (!(c.filter_tau >= 0.0) || c.filter_passes < 1) w = "filter_tau must not be negative and filter_passes at least 1";
+    else if (c.probe_axis != 0 && !(c.probe_lo < c.probe_hi)) w = "the detector needs probe_lo < probe_hi";
+    else if (c.probe_axis != 0 && c.n[c.probe_axis - 1] == 1) w = "the detector axis is switched off";
+    else w = grid_check(c.n, c.L);
+    if (w != nullptr) {
+        std::snprintf(why, kTextLen, "%s", w);
+        return false;
+    }
+    const Grid g = grid_make(c.n, c.L);
+    w = packet_check(g, c.packet);
+    if (w != nullptr) {
+        std::snprintf(why, kTextLen, "packet '%s': %s", c.packet.shape->name, w);
+        return false;
+    }
+    for (int t = 0; t < c.npot; ++t) {
+        w = c.pot[t].shape->check(g, c.pot[t].p);
+        if (w != nullptr) {
+            std::snprintf(why, kTextLen, "potential term %d '%s': %s", t + 1, c.pot[t].shape->name, w);
+            return false;
+        }
+    }
+    why[0] = '\0';
+    return true;
 }
 
-// Reads a config file line by line. Stops the program on the first error.
-inline void config_read_file(Config& c, const char* path) {
+// Reads a config file line by line into c. False on the first line that cannot
+// be accepted; `why` then names the file, the line and the reason.
+inline bool config_read_file(Config& c, const char* path, char why[kTextLen]) {
     std::FILE* f = std::fopen(path, "r");
     if (f == nullptr) {
-        std::fprintf(stderr, "dirac: cannot open config file %s\n", path);
-        std::exit(2);
+        std::snprintf(why, kTextLen, "cannot open config file %s", path);
+        return false;
     }
     char line[1024];
-    for (int number = 1; std::fgets(line, sizeof line, f) != nullptr; ++number) {
+    bool ok = true;
+    for (int number = 1; ok && std::fgets(line, sizeof line, f) != nullptr; ++number) {
         char* hash = std::strchr(line, '#');
         if (hash != nullptr) *hash = '\0';
         char* eq = std::strchr(line, '=');
@@ -297,23 +340,68 @@ inline void config_read_file(Config& c, const char* path) {
         if (name == nullptr) {
             continue;  // empty line
         }
-        const char* why = (eq == nullptr) ? "expected  name = value" : nullptr;
-        if (why == nullptr) {
+        const char* w = (eq == nullptr) ? "expected  name = value" : nullptr;
+        if (w == nullptr) {
             // everything after the first '=' is the value; later '=' belong to name=number pairs
             for (char* t = std::strtok(eq + 1, " \t\r\n"); t != nullptr && ntok < 64; t = std::strtok(nullptr, " \t\r\n")) {
                 tok[ntok++] = t;
             }
-            why = config_set(c, name, ntok, tok);
+            w = config_set(c, name, ntok, tok);
         }
-        if (why != nullptr) {
-            std::fprintf(stderr, "dirac: %s line %d (%s): %s\n", path, number, name, why);
-            std::exit(2);
+        if (w != nullptr) {
+            std::snprintf(why, kTextLen, "%s line %d (%s): %s", path, number, name, w);
+            ok = false;
         }
     }
     std::fclose(f);
+    return ok;
 }
 
 // ------------------------------------------------------------------ writing
+
+// The value of one parameter as it is written in a config file.
+inline void par_format(const Config& c, const ParDesc& d, char* out, std::size_t cap) {
+    switch (d.kind) {
+        case ParKind::Real: std::snprintf(out, cap, "%.12g", *par_ptr<double>(c, d)); break;
+        case ParKind::OptReal: {
+            const double v = *par_ptr<double>(c, d);
+            if (std::isnan(v)) std::snprintf(out, cap, "auto");
+            else std::snprintf(out, cap, "%.12g", v);
+            break;
+        }
+        case ParKind::Int: std::snprintf(out, cap, "%d", *par_ptr<int>(c, d)); break;
+        case ParKind::Long: std::snprintf(out, cap, "%ld", *par_ptr<long>(c, d)); break;
+        case ParKind::Vec3:
+            std::snprintf(out, cap, "%.12g %.12g %.12g", par_ptr<double>(c, d)[0], par_ptr<double>(c, d)[1], par_ptr<double>(c, d)[2]);
+            break;
+        case ParKind::Int3:
+            std::snprintf(out, cap, "%d %d %d", par_ptr<int>(c, d)[0], par_ptr<int>(c, d)[1], par_ptr<int>(c, d)[2]);
+            break;
+        case ParKind::Choice: choice_word(d.choices, *par_ptr<int>(c, d), out, cap); break;
+        case ParKind::Text: std::snprintf(out, cap, "%s", par_ptr<char>(c, d)); break;
+    }
+}
+
+// One parameter of a module line. A parameter called `axis` is an axis of the
+// box and is written as a letter.
+inline void module_par_format(const char* name, double value, char* out, std::size_t cap) {
+    if (std::strcmp(name, "axis") == 0 && (value == 0.0 || value == 1.0 || value == 2.0)) {
+        std::snprintf(out, cap, "%c", "xyz"[static_cast<int>(value)]);
+    } else {
+        std::snprintf(out, cap, "%.12g", value);
+    }
+}
+
+// A module line after the `=`: the shape and its parameters.
+inline void module_write(std::FILE* f, const char* shape, int npar, const char* const* names, const double* p) {
+    std::fprintf(f, "%s", shape);
+    for (int k = 0; k < npar; ++k) {
+        char value[32];
+        module_par_format(names[k], p[k], value, sizeof value);
+        std::fprintf(f, " %s=%s", names[k], value);
+    }
+    std::fprintf(f, "\n");
+}
 
 // The whole configuration in the grammar config_read_file understands, each
 // line preceded by `prefix` ("" for a config file, "# " inside a log).
@@ -325,45 +413,73 @@ inline void config_write(std::FILE* f, const Config& c, const char* prefix) {
             group = d.group;
             if (std::strcmp(group, "time") == 0) {
                 // module lines sit between the packet group and the time group
-                std::fprintf(f, "%spacket = %s", prefix, c.packet.shape->name);
-                for (int k = 0; k < c.packet.shape->npar; ++k) {
-                    std::fprintf(f, " %s=%.12g", c.packet.shape->par[k], c.packet.p[k]);
-                }
-                std::fprintf(f, "\n");
+                std::fprintf(f, "%spacket = ", prefix);
+                module_write(f, c.packet.shape->name, c.packet.shape->npar, c.packet.shape->par, c.packet.p);
                 for (int t = 0; t < c.npot; ++t) {
-                    std::fprintf(f, "%spot = %s", prefix, c.pot[t].shape->name);
-                    for (int k = 0; k < c.pot[t].shape->npar; ++k) {
-                        std::fprintf(f, " %s=%.12g", c.pot[t].shape->par[k], c.pot[t].p[k]);
-                    }
-                    std::fprintf(f, "\n");
+                    std::fprintf(f, "%spot = ", prefix);
+                    module_write(f, c.pot[t].shape->name, c.pot[t].shape->npar, c.pot[t].shape->par, c.pot[t].p);
                 }
             }
         }
         if (d.kind == ParKind::Text && par_ptr<char>(c, d)[0] == '\0') {
             continue;
         }
-        std::fprintf(f, "%s%s =", prefix, d.name);
-        switch (d.kind) {
-            case ParKind::Real: std::fprintf(f, " %.12g", *par_ptr<double>(c, d)); break;
-            case ParKind::OptReal: {
-                const double v = *par_ptr<double>(c, d);
-                if (std::isnan(v)) std::fprintf(f, " auto");
-                else std::fprintf(f, " %.12g", v);
-                break;
-            }
-            case ParKind::Int: std::fprintf(f, " %d", *par_ptr<int>(c, d)); break;
-            case ParKind::Long: std::fprintf(f, " %ld", *par_ptr<long>(c, d)); break;
-            case ParKind::Vec3: for (int k = 0; k < 3; ++k) std::fprintf(f, " %.12g", par_ptr<double>(c, d)[k]); break;
-            case ParKind::Int3: for (int k = 0; k < 3; ++k) std::fprintf(f, " %d", par_ptr<int>(c, d)[k]); break;
-            case ParKind::Choice: {
-                char word[32];
-                choice_word(d.choices, *par_ptr<int>(c, d), word, sizeof word);
-                std::fprintf(f, " %s", word);
-                break;
-            }
-            case ParKind::Text: std::fprintf(f, " %s", par_ptr<char>(c, d)); break;
+        char value[kTextLen];
+        par_format(c, d, value, sizeof value);
+        std::fprintf(f, "%s%s = %s\n", prefix, d.name, value);
+    }
+}
+
+// In words, what `now` sets differently from `before`: "c = 5, pot1.V0 = -18".
+// File names of the output are left out. Empty if nothing differs.
+inline void config_diff(const Config& before, const Config& now, char* out, std::size_t cap) {
+    std::size_t len = 0;
+    out[0] = '\0';
+    auto add = [&](const char* name, const char* sub, const char* value) {
+        if (len < cap) {
+            const int n = std::snprintf(out + len, cap - len, "%s%s%s%s = %s", len > 0 ? ", " : "", name,
+                                        sub[0] != '\0' ? "." : "", sub, value);
+            len += static_cast<std::size_t>(n > 0 ? n : 0);
         }
-        std::fprintf(f, "\n");
+    };
+    char a[kTextLen], b[kTextLen];
+    for (int i = 0; i < kNumParams; ++i) {
+        const ParDesc& d = kParams[i];
+        if (std::strcmp(d.group, "output") == 0) {
+            continue;
+        }
+        par_format(before, d, a, sizeof a);
+        par_format(now, d, b, sizeof b);
+        if (std::strcmp(a, b) != 0) {
+            add(d.name, "", b);
+        }
+    }
+    if (before.packet.shape != now.packet.shape) {
+        add("packet", "", now.packet.shape->name);
+    } else {
+        for (int k = 0; k < now.packet.shape->npar; ++k) {
+            if (before.packet.p[k] != now.packet.p[k]) {
+                module_par_format(now.packet.shape->par[k], now.packet.p[k], b, sizeof b);
+                add("packet", now.packet.shape->par[k], b);
+            }
+        }
+    }
+    if (before.npot != now.npot) {
+        std::snprintf(b, sizeof b, "%d", now.npot);
+        add("potential terms", "", b);
+    }
+    for (int t = 0; t < now.npot && t < before.npot; ++t) {
+        std::snprintf(a, sizeof a, "pot%d", t + 1);
+        if (before.pot[t].shape != now.pot[t].shape) {
+            add(a, "", now.pot[t].shape->name);
+            continue;
+        }
+        for (int k = 0; k < now.pot[t].shape->npar; ++k) {
+            if (before.pot[t].p[k] != now.pot[t].p[k]) {
+                module_par_format(now.pot[t].shape->par[k], now.pot[t].p[k], b, sizeof b);
+                add(a, now.pot[t].shape->par[k], b);
+            }
+        }
     }
 }
 
@@ -373,38 +489,21 @@ inline void config_help(std::FILE* f) {
     const Config c = config_default();
     for (int i = 0; i < kNumParams; ++i) {
         const ParDesc& d = kParams[i];
-        char value[96] = "";
-        switch (d.kind) {
-            case ParKind::Real: std::snprintf(value, sizeof value, "%g", *par_ptr<double>(c, d)); break;
-            case ParKind::OptReal: std::snprintf(value, sizeof value, "auto"); break;
-            case ParKind::Int: std::snprintf(value, sizeof value, "%d", *par_ptr<int>(c, d)); break;
-            case ParKind::Long: std::snprintf(value, sizeof value, "%ld", *par_ptr<long>(c, d)); break;
-            case ParKind::Vec3:
-                std::snprintf(value, sizeof value, "%g %g %g", par_ptr<double>(c, d)[0], par_ptr<double>(c, d)[1], par_ptr<double>(c, d)[2]);
-                break;
-            case ParKind::Int3:
-                std::snprintf(value, sizeof value, "%d %d %d", par_ptr<int>(c, d)[0], par_ptr<int>(c, d)[1], par_ptr<int>(c, d)[2]);
-                break;
-            case ParKind::Choice: choice_word(d.choices, *par_ptr<int>(c, d), value, sizeof value); break;
-            case ParKind::Text: break;
-        }
+        char value[kTextLen];
+        par_format(c, d, value, sizeof value);
         std::fprintf(f, "  %-9s %-14s %-16s %s%s%s%s\n", d.group, d.name, value, d.help,
                      d.choices != nullptr ? "  (" : "", d.choices != nullptr ? d.choices : "", d.choices != nullptr ? ")" : "");
     }
     std::fprintf(f, "\npacket = SHAPE [name=number ...]     the envelope of the initial packet\n");
     for (int s = 0; s < kNumEnvelopes; ++s) {
-        std::fprintf(f, "  %-8s %s\n          ", kEnvelopes[s].name, kEnvelopes[s].what);
-        for (int k = 0; k < kEnvelopes[s].npar; ++k) std::fprintf(f, " %s=%g", kEnvelopes[s].par[k], kEnvelopes[s].def[k]);
-        std::fprintf(f, "\n");
+        std::fprintf(f, "  %-8s %s\n           ", kEnvelopes[s].name, kEnvelopes[s].what);
+        module_write(f, "", kEnvelopes[s].npar, kEnvelopes[s].par, kEnvelopes[s].def);
     }
-    std::fprintf(f, "\npot = SHAPE [name=number ...]        a term of the potential; repeat to add terms\n");
+    std::fprintf(f, "\npot = SHAPE [name=number ...]        a term of the potential; repeat to add terms,\n"
+                    "                                     `pot = none` forgets the terms given so far\n");
     for (int s = 0; s < kNumShapes; ++s) {
-        std::fprintf(f, "  %-8s %s\n          ", kShapes[s].name, kShapes[s].what);
-        for (int k = 0; k < kShapes[s].npar; ++k) {
-            if (std::strcmp(kShapes[s].par[k], "axis") == 0) std::fprintf(f, " axis=%c", "xyz"[static_cast<int>(kShapes[s].def[k])]);
-            else std::fprintf(f, " %s=%g", kShapes[s].par[k], kShapes[s].def[k]);
-        }
-        std::fprintf(f, "\n");
+        std::fprintf(f, "  %-8s %s\n           ", kShapes[s].name, kShapes[s].what);
+        module_write(f, "", kShapes[s].npar, kShapes[s].par, kShapes[s].def);
     }
 }
 

@@ -3,11 +3,12 @@
 # and to the right equally for spin up and spin down?
 # (toy units hbar = m = 1, two dimensions, motion along x, spin along z)
 #
-# A packet of positive energy with wavevector 3 hits a round Gaussian well
-# V0 exp(-r^2 / 2 w^2) at the origin head-on. A detector slab on the left,
-# 5 <= y < 15, counts the probability scattered there by the end of the run.
-# The run with spin down is the mirror image of the run with spin up, so its
-# count equals what spin up sends to the right. The printed numbers are
+# The run is configs/flyby.cfg: a packet of positive energy with wavevector 3
+# hits a round Gaussian well V0 exp(-r^2 / 2 w^2) at the origin head-on. A
+# detector slab on the left, 5 <= y < 15, counts the probability scattered
+# there by the end of the run. The run with spin down is the mirror image of
+# the run with spin up, so its count equals what spin up sends to the right.
+# The printed numbers are
 #
 #   left     probability in the slab for spin up
 #   right    the same for spin down ( = spin up scattered to the right)
@@ -19,23 +20,18 @@
 # diff * c^2 constant). Second block: wells of the same width and increasing
 # depth at c = 10.
 #
-# Usage: examples/flyby.sh
+# Usage: examples/flyby.sh                 (from the top of the repository)
 #        SIM=path/to/dirac_sim OUT=dir examples/flyby.sh
 
 SIM=${SIM:-./build/dirac_sim}
 OUT=${OUT:-runs}
-W=0.5
+CFG=$(dirname "$0")/../configs/flyby.cfg
 mkdir -p "$OUT"
 
 # fly NAME C V0 SPINZ
 fly() {
-    name=$1; c=$2; V0=$3; sz=$4
-    set -- $(awk -v c="$c" -v V0="$V0" 'BEGIN {
-        a = (V0 < 0) ? -V0 : V0; dt = 0.2 / (2 * c * c + a); T = 6
-        steps = int(T / dt + 0.5); printf "%.10g %d", T / steps, steps }')
-    "$SIM" --n 256 256 1 --L 32 32 1 --c "$c" --pot gauss V0="$V0" w="$W" \
-        --r0 -8 0 0 --sigma 1.5 1.5 1 --k0 3 0 0 --spin 0 0 "$sz" --probe y 5 15 \
-        --dt "$1" --steps "$2" --every "$2" --series "$OUT/$name.csv" 2> "$OUT/$name.log" &
+    "$SIM" "$CFG" --c "$2" --pot none --pot gauss V0="$3" w=0.5 --spin 0 0 "$4" \
+        --series "$OUT/$1.csv" 2> "$OUT/$1.log" &
 }
 
 CSCAN="5 7.0711 10 14.142 20"

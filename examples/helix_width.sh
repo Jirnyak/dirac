@@ -2,43 +2,45 @@
 # Does squeezing a helical channel strengthen the spin-orbit coupling?
 # (toy units hbar = m = 1)
 #
-# The same helix (radius 2, pitch 16) is made narrower, w = 1.5 ... 0.5, with
-# the depth scaled as V0 = -9 / w^2 so that the electron stays bound. The
-# packet is a cigar along the channel whose width across matches the channel's
-# ground state, sigma = w / sqrt(6); its spin is across the motion. The angle
-# phi is that of the mean spin (columns mx, my). The angle of the plain <Sigma>
-# is printed next to it: in a narrow channel the large transverse momenta move
-# the direction of <Sigma> without any rotation of the spin itself.
+# The run is configs/helix_width.cfg. The same helix (radius 2, pitch 16) is
+# made narrower, w = 1.5 ... 0.5, with the depth scaled as V0 = -9 / w^2 so
+# that the electron stays bound. The packet is a cigar along the channel whose
+# width across matches the channel's ground state, sigma = w / sqrt(6); its
+# spin is across the motion. The angle phi is that of the mean spin (columns
+# mx, my). The angle of the plain <Sigma> is printed next to it: in a narrow
+# channel the large transverse momenta move the direction of <Sigma> without
+# any rotation of the spin itself.
 #
 # Ordinary spin-orbit coupling predicts an angle that does not depend on w and
 # falls as 1/c^2. The last block repeats one width for three values of c.
 #
-# Usage: examples/helix_width.sh           (about half an hour on one machine)
+# Usage: examples/helix_width.sh           (from the top of the repository;
+#                                           about half an hour on one machine)
 #        SIM=path/to/dirac_sim OUT=dir examples/helix_width.sh
 
 SIM=${SIM:-./build/dirac_sim}
 OUT=${OUT:-runs}
-R=2; PITCH=16; T=5.1
+CFG=$(dirname "$0")/../configs/helix_width.cfg
+R=2; PITCH=16
 mkdir -p "$OUT"
 
 # squeeze NAME C SHAPE W
 squeeze() {
     name=$1; c=$2; shape=$3; w=$4
-    set -- $(awk -v R="$R" -v p="$PITCH" -v s="$shape" -v c="$c" -v w="$w" -v T="$T" 'BEGIN {
+    # unit tangent of the channel at the starting point, depth and packet width for this w
+    set -- $(awk -v R="$R" -v p="$PITCH" -v s="$shape" -v w="$w" 'BEGIN {
         q = (s == "helix") ? 6.283185307179586 / p : 0
         N = sqrt(1 + R * R * q * q)
-        dt = 0.4 / (2 * c * c)                  # 2 m c^2 dt / hbar = 0.4
-        steps = int(T / dt + 0.5)
-        printf "%.10g %.10g %.10g %d %d %.10g %.10g", R * q / N, 1 / N, dt, steps, steps / 60, -9 / (w * w), w / sqrt(6) }')
-    ty=$1; tz=$2; dt=$3; steps=$4; every=$5; V0=$6; sig=$7
+        printf "%.10g %.10g %.10g %.10g", R * q / N, 1 / N, -9 / (w * w), w / sqrt(6) }')
+    ty=$1; tz=$2; V0=$3; sig=$4
     if [ "$shape" = helix ]; then
         pot="--pot helix V0=$V0 w=$w R=$R pitch=$PITCH"
     else
         pot="--pot tube V0=$V0 w=$w x0=$R"
     fi
-    "$SIM" --n 64 64 128 --L 16 16 32 --c "$c" $pot \
-        --r0 "$R" 0 0 --cigar 0 "$ty" "$tz" 1.5 "$sig" --k0 0 "$ty" "$tz" --spin 1 0 0 \
-        --dt "$dt" --steps "$steps" --every "$every" --series "$OUT/$name.csv" 2> "$OUT/$name.log" &
+    "$SIM" "$CFG" --c "$c" --pot none $pot --k0 0 "$ty" "$tz" \
+        --packet cigar ax=0 ay="$ty" az="$tz" along=1.5 across="$sig" \
+        --series "$OUT/$name.csv" 2> "$OUT/$name.log" &
 }
 
 #        name        c        shape  w

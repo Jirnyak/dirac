@@ -1,0 +1,1157 @@
+// dirac_gui: the window.
+//
+//   dirac_gui [file.cfg ...] [--run] [--shot FILE.bmp]
+//
+// On the left every parameter of a run, drawn from the same tables as the
+// command line of dirac_sim (params.hpp, packet.hpp, potential.hpp), and the
+// same config files, loaded and saved. On the right the wave function of the
+// run in progress and its observables against time. The run itself lives on a
+// thread of its own (session.hpp); nothing in the engine knows about this file.
+//
+//   --run          start the run at once; of several files, one run after another,
+//                  the earlier ones kept in the plots for comparison
+//   --shot FILE    when the runs are over, write the window to FILE (BMP) and leave
+
+#include "params.hpp"
+#include "session.hpp"
+
+#include <SDL.h>
+#if defined(__APPLE__)
+#include <OpenGL/gl3.h>
+#else
+#include <SDL_opengl.h>
+#endif
+
+#include "imgui.h"
+#include "imgui_impl_opengl3.h"
+#include "imgui_impl_sdl2.h"
+#include "implot.h"
+
+#include <filesystem>
+
+using namespace dirac;
+
+namespace {
+
+// ------------------------------------------------------------------ colours
+// One dark surface. Lines take the eight series colours in fixed order; a
+// magnitude is drawn in one hue rising out of the surface, a signed quantity
+// in two hues around a neutral grey.
+
+ImVec4 rgb(unsigned hex, float alpha = 1.0f) {
+    return ImVec4(static_cast<float>((hex >> 16) & 255) / 255.0f, static_cast<float>((hex >> 8) & 255) / 255.0f,
+                  static_cast<float>(hex & 255) / 255.0f, alpha);
+}
+
+constexpr unsigned kPage = 0x0d0d0d, kSurface = 0x1a1a19, kRaised = 0x2c2c2a, kEdge = 0x383835;
+constexpr unsigned kInk = 0xf0efec, kInkSoft = 0xc3c2b7, kInkMuted = 0x898781;
+constexpr unsigned kAccent = 0x3987e5, kCritical = 0xd03b3b;
+constexpr int kNumSlots = 8;
+constexpr unsigned kSeriesColour[kNumSlots] = {0x3987e5, 0xd95926, 0x199e70, 0xc98500, 0xd55181, 0x008300, 0x9085e9, 0xe66767};
+constexpr unsigned kMagnitude[] = {0x1a1a19, 0x0d366b, 0x184f95, 0x256abf, 0x3987e5, 0x6da7ec, 0x9ec5f4, 0xcde2fb};
+constexpr unsigned kSigned[] = {0x9ec5f4, 0x3987e5, 0x1c5cab, 0x383835, 0x9a2f2f, 0xe66767, 0xf4b3b2};
+
+void theme() {
+    ImGuiStyle& s = ImGui::GetStyle();
+    s.WindowRounding = 6.0f;
+    s.FrameRounding = 4.0f;
+    s.GrabRounding = 4.0f;
+    s.PopupRounding = 4.0f;
+    s.WindowBorderSize = 0.0f;
+    s.FrameBorderSize = 0.0f;
+    s.WindowPadding = ImVec2(12.0f, 10.0f);
+    s.ItemSpacing = ImVec2(8.0f, 6.0f);
+    ImVec4* c = s.Colors;
+    c[ImGuiCol_WindowBg] = rgb(kSurface);
+    c[ImGuiCol_ChildBg] = rgb(kSurface);
+    c[ImGuiCol_PopupBg] = rgb(0x222221);
+    c[ImGuiCol_Text] = rgb(kInk);
+    c[ImGuiCol_TextDisabled] = rgb(kInkMuted);
+    c[ImGuiCol_Border] = ImVec4(1.0f, 1.0f, 1.0f, 0.10f);
+    c[ImGuiCol_Separator] = rgb(kEdge);
+    c[ImGuiCol_FrameBg] = rgb(kRaised);
+    c[ImGuiCol_FrameBgHovered] = rgb(kEdge);
+    c[ImGuiCol_FrameBgActive] = rgb(kEdge);
+    c[ImGuiCol_TitleBg] = c[ImGuiCol_TitleBgActive] = c[ImGuiCol_TitleBgCollapsed] = rgb(kSurface);
+    c[ImGuiCol_Button] = rgb(kRaised);
+    c[ImGuiCol_ButtonHovered] = rgb(kEdge);
+    c[ImGuiCol_ButtonActive] = rgb(0x4a4a46);
+    c[ImGuiCol_Header] = rgb(kRaised);
+    c[ImGuiCol_HeaderHovered] = rgb(kEdge);
+    c[ImGuiCol_HeaderActive] = rgb(kEdge);
+    c[ImGuiCol_CheckMark] = rgb(kAccent);
+    c[ImGuiCol_SliderGrab] = c[ImGuiCol_SliderGrabActive] = rgb(kAccent);
+    c[ImGuiCol_PlotHistogram] = rgb(kAccent);
+    c[ImGuiCol_ScrollbarBg] = rgb(kSurface);
+    c[ImGuiCol_ScrollbarGrab] = rgb(kEdge);
+    c[ImGuiCol_ScrollbarGrabHovered] = c[ImGuiCol_ScrollbarGrabActive] = rgb(0x4a4a46);
+    c[ImGuiCol_TableBorderLight] = c[ImGuiCol_TableBorderStrong] = rgb(kRaised);
+
+    ImPlotStyle& p = ImPlot::GetStyle();
+    p.LineWeight = 2.0f;
+    p.PlotBorderSize = 0.0f;
+    p.PlotPadding = ImVec2(8.0f, 8.0f);
+    p.FitPadding = ImVec2(0.0f, 0.08f);  // a constant observable is not drawn on the frame
+    p.Colors[ImPlotCol_FrameBg] = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+    p.Colors[ImPlotCol_PlotBg] = rgb(kSurface);
+    p.Colors[ImPlotCol_AxisGrid] = rgb(kRaised);
+    p.Colors[ImPlotCol_AxisTick] = rgb(kEdge);
+    p.Colors[ImPlotCol_AxisText] = rgb(kInkMuted);
+    p.Colors[ImPlotCol_InlayText] = rgb(kInkSoft);
+    p.Colors[ImPlotCol_LegendText] = rgb(kInkSoft);
+    p.Colors[ImPlotCol_LegendBg] = rgb(kSurface, 0.85f);
+    p.Colors[ImPlotCol_LegendBorder] = ImVec4(1.0f, 1.0f, 1.0f, 0.10f);
+    p.Colors[ImPlotCol_Crosshairs] = rgb(kInkMuted);
+    p.Colors[ImPlotCol_AxisBgHovered] = rgb(kRaised, 0.6f);
+    p.Colors[ImPlotCol_AxisBgActive] = rgb(kRaised);
+}
+
+// A scale of colours for the picture, sampled once into a table of bytes.
+struct Ramp {
+    ImPlotColormap map;
+    unsigned char rgba[256][4];
+};
+
+Ramp ramp_make(const char* name, const unsigned* stops, int count) {
+    ImVec4 cols[8];
+    for (int i = 0; i < count; ++i) {
+        cols[i] = rgb(stops[i]);
+    }
+    Ramp r{};
+    r.map = ImPlot::AddColormap(name, cols, count, false);
+    for (int i = 0; i < 256; ++i) {
+        const ImVec4 c = ImPlot::SampleColormap(static_cast<float>(i) / 255.0f, r.map);
+        r.rgba[i][0] = static_cast<unsigned char>(c.x * 255.0f + 0.5f);
+        r.rgba[i][1] = static_cast<unsigned char>(c.y * 255.0f + 0.5f);
+        r.rgba[i][2] = static_cast<unsigned char>(c.z * 255.0f + 0.5f);
+        r.rgba[i][3] = 255;
+    }
+    return r;
+}
+
+// -------------------------------------------------------------------- state
+
+constexpr int kMaxKept = kNumSlots - 1;  // earlier runs kept beside the present one
+constexpr int kMaxFound = 32;
+constexpr int kNumPanels = 2;
+
+struct Kept {
+    Series series;
+    char label[96];
+    int slot;
+};
+
+struct Panel {  // one plot of observables against time
+    bool shown[kNumColumns];
+    int slot[kNumColumns];
+    bool fit;
+};
+
+struct App {
+    Config cfg;                // what the panel shows; the next run is made of it
+    char path[kTextLen];
+    char note[kTextLen];       // what happened to the last file
+    bool note_bad;
+    char found[kMaxFound][96]; // config files lying in ./configs
+    int nfound;
+
+    Session session;
+    int runs;                  // runs started so far
+    char label[96];            // of the present run
+    int slot;
+    Config ran;                // the configuration of the present run
+    bool keep;
+    Kept kept[kMaxKept];
+    int nkept;
+
+    // the picture of the wave function
+    int field;
+    int normal;                // 3D: the axis the picture is taken across
+    int cut;                   // and where
+    bool sum;                  // or integrated over it
+    bool fit;
+    View asked;
+    bool has_asked;
+    long serial;               // of the picture held below
+    int ndim, nu, nv, axis[2];
+    double t;
+    double* values;            // nu x nv
+    double* profile;           // a line: the potential along it
+    double* coords;            // a line: the coordinate of each point
+    unsigned char* pixels;
+    long cap;
+    double peak;               // largest |value| in the picture
+    double scale;              // what the colours are scaled to
+    unsigned texture;
+    long painted;              // the serial of the picture that is in the texture
+    bool painted_polarity;     // and the scale of colours it was painted with
+
+    Panel panel[kNumPanels];
+    Ramp magnitude, polarity;
+};
+
+// What the session says about the run, copied once per frame.
+struct Status {
+    Stage stage;
+    bool paused;
+    char why[kTextLen];
+    char log[kLogLen];
+    Config cfg;
+    Grid g;
+    double dt, seconds_per_step;
+    long step, steps, prep_done, prep_total, nrows;
+};
+
+Status status_of(Session& s) {
+    std::lock_guard<std::mutex> hold(s.lock);
+    Status st{};
+    st.stage = s.has_next ? Stage::Empty : s.stage;
+    st.paused = s.paused;
+    std::memcpy(st.why, s.why, sizeof st.why);
+    std::memcpy(st.log, s.log, sizeof st.log);
+    st.cfg = s.cfg;
+    st.g = s.g;
+    st.dt = s.dt;
+    st.seconds_per_step = s.seconds_per_step;
+    st.step = s.step;
+    st.steps = s.steps;
+    st.prep_done = s.prep_done;
+    st.prep_total = s.prep_total;
+    st.nrows = s.series.nrows;
+    return st;
+}
+
+int column_index(const char* name) {
+    for (int k = 0; k < kNumColumns; ++k) {
+        if (std::strcmp(kColumns[k], name) == 0) return k;
+    }
+    return 0;
+}
+
+void panel_show(Panel& p, int column, bool on) {
+    if (!on) {
+        p.shown[column] = false;
+        return;
+    }
+    // a column keeps the colour it is given here for as long as it is shown
+    bool taken[kNumSlots] = {};
+    int count = 0;
+    for (int k = 0; k < kNumColumns; ++k) {
+        if (p.shown[k]) {
+            taken[p.slot[k]] = true;
+            ++count;
+        }
+    }
+    if (count == kNumSlots) {
+        return;  // eight lines are as many as can be told apart
+    }
+    int slot = 0;
+    while (taken[slot]) ++slot;
+    p.shown[column] = true;
+    p.slot[column] = slot;
+}
+
+void scan_configs(App& app) {
+    app.nfound = 0;
+    std::error_code ec;
+    for (const auto& entry : std::filesystem::directory_iterator("configs", ec)) {
+        const std::string name = entry.path().filename().string();
+        if (entry.path().extension() == ".cfg" && name.size() < sizeof app.found[0] && app.nfound < kMaxFound) {
+            std::snprintf(app.found[app.nfound++], sizeof app.found[0], "%s", name.c_str());
+        }
+    }
+    std::qsort(app.found, static_cast<std::size_t>(app.nfound), sizeof app.found[0],
+               [](const void* a, const void* b) { return std::strcmp(static_cast<const char*>(a), static_cast<const char*>(b)); });
+}
+
+void load_config(App& app, const char* path) {
+    Config c = config_default();
+    char why[kTextLen];
+    if (config_read_file(c, path, why)) {
+        app.cfg = c;
+        std::snprintf(app.note, sizeof app.note, "loaded %s", path);
+        app.note_bad = false;
+    } else {
+        std::snprintf(app.note, sizeof app.note, "%s", why);
+        app.note_bad = true;
+    }
+}
+
+void save_config(App& app, const char* path) {
+    std::FILE* f = std::fopen(path, "w");
+    if (f != nullptr) {
+        config_write(f, app.cfg, "");
+        std::fclose(f);
+        scan_configs(app);
+    }
+    std::snprintf(app.note, sizeof app.note, f != nullptr ? "saved %s" : "cannot write %s", path);
+    app.note_bad = (f == nullptr);
+}
+
+void start_run(App& app) {
+    Session& s = app.session;
+    const Series old = session_take_series(s);
+    if (app.keep && old.nrows > 1) {
+        if (app.nkept == kMaxKept) {  // the oldest makes room
+            std::free(app.kept[0].series.rows);
+            std::memmove(&app.kept[0], &app.kept[1], sizeof(Kept) * static_cast<std::size_t>(kMaxKept - 1));
+            --app.nkept;
+        }
+        Kept& k = app.kept[app.nkept++];
+        k.series = old;
+        std::snprintf(k.label, sizeof k.label, "%s", app.label);
+        k.slot = app.slot;
+    } else {
+        std::free(old.rows);
+    }
+    // a run is called by its number and by what it changed
+    char diff[72] = "";
+    if (app.runs > 0) {
+        config_diff(app.ran, app.cfg, diff, sizeof diff);
+    }
+    ++app.runs;
+    std::snprintf(app.label, sizeof app.label, "%d%s%s", app.runs, diff[0] != '\0' ? ": " : "", diff);
+    app.slot = (app.runs - 1) % kNumSlots;
+    app.ran = app.cfg;
+    session_start(s, app.cfg);
+}
+
+void forget_runs(App& app) {
+    for (int k = 0; k < app.nkept; ++k) {
+        std::free(app.kept[k].series.rows);
+    }
+    app.nkept = 0;
+}
+
+// --------------------------------------------------------------- parameters
+
+void help_tip(const char* text) {
+    if (text != nullptr && text[0] != '\0' && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+        ImGui::SetTooltip("%s", text);
+    }
+}
+
+// A row of the parameter table: the name on the left, then the caller's widget.
+void row_begin(const char* name, const char* help) {
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(name);
+    help_tip(help);
+    ImGui::TableNextColumn();
+    ImGui::SetNextItemWidth(-FLT_MIN);
+}
+
+void edit_param(Config& c, const ParDesc& d) {
+    row_begin(d.name, d.help);
+    char id[80];
+    std::snprintf(id, sizeof id, "##%s", d.name);
+    switch (d.kind) {
+        case ParKind::Real: ImGui::InputDouble(id, par_ptr<double>(c, d), 0.0, 0.0, "%.12g"); break;
+        case ParKind::OptReal: {
+            // a number or the word `auto`, read by the parser of the config file
+            char text[64];
+            par_format(c, d, text, sizeof text);
+            if (ImGui::InputText(id, text, sizeof text)) {
+                const char* tok[1] = {text};
+                config_set(c, d.name, 1, tok);
+            }
+            help_tip("a number, or auto");
+            break;
+        }
+        case ParKind::Int: ImGui::InputInt(id, par_ptr<int>(c, d), 0); break;
+        case ParKind::Long: {
+            long long v = *par_ptr<long>(c, d);
+            if (ImGui::InputScalar(id, ImGuiDataType_S64, &v)) *par_ptr<long>(c, d) = static_cast<long>(v);
+            break;
+        }
+        case ParKind::Vec3: ImGui::InputScalarN(id, ImGuiDataType_Double, par_ptr<double>(c, d), 3, nullptr, nullptr, "%.12g"); break;
+        case ParKind::Int3: ImGui::InputInt3(id, par_ptr<int>(c, d)); break;
+        case ParKind::Choice: {
+            char items[128];
+            std::snprintf(items, sizeof items - 1, "%s", d.choices);
+            const std::size_t len = std::strlen(items);
+            for (std::size_t i = 0; i < len; ++i) {
+                if (items[i] == '|') items[i] = '\0';
+            }
+            items[len + 1] = '\0';
+            ImGui::Combo(id, par_ptr<int>(c, d), items);
+            break;
+        }
+        case ParKind::Text: ImGui::InputText(id, par_ptr<char>(c, d), kTextLen); break;
+    }
+}
+
+// One parameter of a packet or potential shape.
+void edit_module_par(const char* name, double& value) {
+    row_begin(name, nullptr);
+    char id[48];
+    std::snprintf(id, sizeof id, "##%s", name);
+    if (std::strcmp(name, "axis") == 0) {
+        int axis = static_cast<int>(value);
+        if (ImGui::Combo(id, &axis, "x\0y\0z\0")) value = static_cast<double>(axis);
+    } else {
+        ImGui::InputDouble(id, &value, 0.0, 0.0, "%.12g");
+    }
+}
+
+bool table_begin(const char* id) {
+    if (!ImGui::BeginTable(id, 2, ImGuiTableFlags_SizingFixedFit)) {
+        return false;
+    }
+    ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 6.5f);
+    ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch);
+    return true;
+}
+
+void edit_packet(Config& c) {
+    if (!table_begin("envelope")) return;
+    row_begin("packet", "the envelope of the initial packet");
+    int shape = static_cast<int>(c.packet.shape - kEnvelopes);
+    if (ImGui::BeginCombo("##shape", c.packet.shape->name)) {
+        for (int s = 0; s < kNumEnvelopes; ++s) {
+            if (ImGui::Selectable(kEnvelopes[s].name, s == shape) && s != shape) {
+                Packet pk = packet_of(&kEnvelopes[s]);  // where it is, how it moves and its spin stay
+                std::memcpy(pk.r0, c.packet.r0, sizeof pk.r0);
+                std::memcpy(pk.k0, c.packet.k0, sizeof pk.k0);
+                std::memcpy(pk.spin, c.packet.spin, sizeof pk.spin);
+                pk.positive = c.packet.positive;
+                c.packet = pk;
+            }
+            help_tip(kEnvelopes[s].what);
+        }
+        ImGui::EndCombo();
+    }
+    help_tip(c.packet.shape->what);
+    for (int k = 0; k < c.packet.shape->npar; ++k) {
+        edit_module_par(c.packet.shape->par[k], c.packet.p[k]);
+    }
+    ImGui::EndTable();
+}
+
+void edit_potential(Config& c) {
+    int remove = -1;
+    for (int t = 0; t < c.npot; ++t) {
+        ImGui::PushID(t);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(rgb(kInkSoft), "%d  %s", t + 1, c.pot[t].shape->name);
+        help_tip(c.pot[t].shape->what);
+        ImGui::SameLine(ImGui::GetContentRegionAvail().x - ImGui::GetFontSize() * 3.2f);
+        if (ImGui::SmallButton("remove")) remove = t;
+        if (table_begin("term")) {
+            for (int k = 0; k < c.pot[t].shape->npar; ++k) {
+                edit_module_par(c.pot[t].shape->par[k], c.pot[t].p[k]);
+            }
+            ImGui::EndTable();
+        }
+        ImGui::PopID();
+    }
+    if (remove >= 0) {
+        std::memmove(&c.pot[remove], &c.pot[remove + 1], sizeof(PotTerm) * static_cast<std::size_t>(c.npot - 1 - remove));
+        --c.npot;
+    }
+    if (c.npot == 0) {
+        ImGui::TextDisabled("no potential: a free electron");
+    }
+    ImGui::BeginDisabled(c.npot == kMaxTerms);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::BeginCombo("##add", "add a term")) {
+        for (int s = 0; s < kNumShapes; ++s) {
+            char line[160];
+            std::snprintf(line, sizeof line, "%s - %s", kShapes[s].name, kShapes[s].what);
+            if (ImGui::Selectable(line)) c.pot[c.npot++] = pot_term_of(&kShapes[s]);
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::EndDisabled();
+}
+
+// Every parameter, group by group, in the order of the table.
+void edit_config(Config& c) {
+    const char* group = "";
+    bool open = false;
+    bool table = false;
+    for (int i = 0; i <= kNumParams; ++i) {
+        const char* next = (i < kNumParams) ? kParams[i].group : "";
+        if (std::strcmp(group, next) != 0) {
+            if (table) ImGui::EndTable();
+            table = false;
+            if (open && std::strcmp(group, "packet") == 0) edit_packet(c);
+            if (std::strcmp(group, "packet") == 0 && ImGui::CollapsingHeader("potential", ImGuiTreeNodeFlags_DefaultOpen)) {
+                edit_potential(c);
+            }
+            group = next;
+            if (i == kNumParams) break;
+            const bool folded = std::strcmp(group, "observe") == 0 || std::strcmp(group, "output") == 0;
+            open = ImGui::CollapsingHeader(group, folded ? 0 : ImGuiTreeNodeFlags_DefaultOpen);
+            table = open && table_begin(group);
+        }
+        if (table) edit_param(c, kParams[i]);
+    }
+}
+
+void panel_left(App& app, const Status& st, const ImVec2& pos, const ImVec2& size) {
+    ImGui::SetNextWindowPos(pos);
+    ImGui::SetNextWindowSize(size);
+    ImGui::Begin("Run", nullptr, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse
+                                     | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoBringToFrontOnFocus);
+
+    // config file
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::BeginCombo("##found", app.nfound > 0 ? "configs/" : "no ./configs here")) {
+        for (int k = 0; k < app.nfound; ++k) {
+            if (ImGui::Selectable(app.found[k])) {
+                std::snprintf(app.path, sizeof app.path, "configs/%s", app.found[k]);
+                load_config(app, app.path);
+            }
+        }
+        ImGui::EndCombo();
+    }
+    const float button = ImGui::GetFontSize() * 3.4f;
+    ImGui::SetNextItemWidth(-2.0f * (button + ImGui::GetStyle().ItemSpacing.x));
+    ImGui::InputText("##path", app.path, sizeof app.path);
+    ImGui::SameLine();
+    if (ImGui::Button("Load", ImVec2(button, 0.0f)) && app.path[0] != '\0') load_config(app, app.path);
+    ImGui::SameLine();
+    if (ImGui::Button("Save", ImVec2(button, 0.0f)) && app.path[0] != '\0') save_config(app, app.path);
+    if (app.note[0] != '\0') {
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextColored(rgb(app.note_bad ? kCritical : kInkMuted), "%s%s", app.note_bad ? "! " : "", app.note);
+        ImGui::PopTextWrapPos();
+    }
+    ImGui::Separator();
+
+    // run
+    char why[kTextLen];
+    const bool ok = config_check(app.cfg, why);
+    const bool going = st.stage == Stage::Preparing || st.stage == Stage::Running;
+    ImGui::BeginDisabled(!ok);
+    ImGui::PushStyleColor(ImGuiCol_Button, rgb(0x256abf));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, rgb(kAccent));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, rgb(0x1c5cab));
+    if (ImGui::Button(st.stage == Stage::Empty && app.runs == 0 ? "Run" : "Run anew", ImVec2(button * 1.7f, 0.0f))) start_run(app);
+    ImGui::PopStyleColor(3);
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!going);
+    if (ImGui::Button(st.paused && going ? "Resume" : "Pause", ImVec2(button * 1.3f, 0.0f))) {
+        session_pause(app.session, !st.paused);
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::Checkbox("keep earlier runs", &app.keep);
+    help_tip("the rows of the run before stay in the plots when a new run starts");
+    if (app.nkept > 0) {
+        ImGui::SameLine();
+        if (ImGui::SmallButton("forget")) forget_runs(app);
+    }
+
+    // how far the run is
+    char text[160];
+    float fraction = 0.0f;
+    switch (st.stage) {
+        case Stage::Empty:
+            std::snprintf(text, sizeof text, app.runs == 0 ? "no run yet" : "setting up");
+            break;
+        case Stage::Refused:
+            std::snprintf(text, sizeof text, "refused");
+            break;
+        case Stage::Preparing:
+            fraction = st.prep_total > 0 ? static_cast<float>(st.prep_done) / static_cast<float>(st.prep_total) : 0.0f;
+            std::snprintf(text, sizeof text, "preparing the state: step %ld of %ld", st.prep_done, st.prep_total);
+            break;
+        case Stage::Running:
+        case Stage::Finished:
+            fraction = st.steps > 0 ? static_cast<float>(st.step) / static_cast<float>(st.steps) : 1.0f;
+            std::snprintf(text, sizeof text, "%st = %.6g, step %ld of %ld", st.stage == Stage::Finished ? "done: " : "",
+                          st.dt * static_cast<double>(st.step), st.step, st.steps);
+            break;
+    }
+    ImGui::ProgressBar(fraction, ImVec2(-FLT_MIN, 0.0f), "");
+    // a block of fixed height, so that a message does not push the parameters about
+    ImGui::BeginChild("status", ImVec2(0.0f, ImGui::GetTextLineHeightWithSpacing() * 4.2f));
+    ImGui::TextUnformatted(text);
+    if (going && st.seconds_per_step > 0.0) {
+        const long left = (st.prep_total - st.prep_done) + (st.steps - st.step);
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s about %.0f s left", st.paused ? "(paused)" : "", static_cast<double>(left) * st.seconds_per_step);
+    }
+    ImGui::TextDisabled("the parameters below need %.3g MB", run_megabytes(app.cfg));
+    ImGui::PushTextWrapPos(0.0f);
+    char diff[160] = "";
+    if (app.runs > 0) {
+        config_diff(app.ran, app.cfg, diff, sizeof diff);
+    }
+    if (!ok) {
+        ImGui::TextColored(rgb(kCritical), "! cannot run: %s", why);
+    } else if (st.stage == Stage::Refused) {
+        ImGui::TextColored(rgb(kCritical), "! %s", st.why);
+    } else if (diff[0] != '\0') {
+        ImGui::TextColored(rgb(kInkMuted), "changed since this run: %s", diff);
+    }
+    ImGui::PopTextWrapPos();
+    ImGui::EndChild();
+    ImGui::Separator();
+
+    // parameters, and under them what the engine said about the run
+    const float notes = ImGui::GetTextLineHeightWithSpacing() * 7.5f;
+    ImGui::BeginChild("parameters", ImVec2(0.0f, -notes));
+    edit_config(app.cfg);
+    ImGui::EndChild();
+    ImGui::Separator();
+    ImGui::BeginChild("notes");
+    ImGui::PushStyleColor(ImGuiCol_Text, rgb(kInkSoft));
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextUnformatted(st.log[0] != '\0' ? st.log : "notes about the run appear here");
+    ImGui::PopTextWrapPos();
+    ImGui::PopStyleColor();
+    ImGui::EndChild();
+    ImGui::End();
+}
+
+// ------------------------------------------------------------------ picture
+
+// Asks the session for the picture the controls describe and takes over the
+// one it has published, if it is that picture.
+void picture_update(App& app, const Status& st) {
+    View want{};
+    want.field = app.field;
+    int active = 0;
+    for (int d = 0; d < 3; ++d) {
+        want.at[d] = (st.g.n[d] > 1) ? kKeep : 0;
+        active += (st.g.n[d] > 1) ? 1 : 0;
+    }
+    if (active == 3) {
+        if (app.cut < 0 || app.cut >= st.g.n[app.normal]) app.cut = st.g.n[app.normal] / 2;  // the middle
+        want.at[app.normal] = app.sum ? kSum : app.cut;
+    }
+    if (!app.has_asked || std::memcmp(&want, &app.asked, sizeof want) != 0) {
+        session_look(app.session, want);
+        app.asked = want;
+        app.has_asked = true;
+    }
+
+    Session& s = app.session;
+    std::lock_guard<std::mutex> hold(s.lock);
+    if (s.has_next || s.ndim == 0 || std::memcmp(&s.view, &want, sizeof want) != 0) {
+        app.ndim = 0;  // no picture, or not yet the one asked for
+        return;
+    }
+    if (s.serial == app.serial && app.ndim != 0) {
+        return;
+    }
+    app.serial = s.serial;
+    app.ndim = s.ndim;
+    app.axis[0] = s.axis[0];
+    app.axis[1] = s.axis[1];
+    app.nu = s.g.n[s.axis[0]];
+    app.nv = (s.ndim == 2) ? s.g.n[s.axis[1]] : 1;
+    app.t = s.t;
+    const long count = static_cast<long>(app.nu) * app.nv;
+    if (count > app.cap) {
+        const std::size_t n = static_cast<std::size_t>(count);
+        app.values = static_cast<double*>(std::realloc(app.values, n * sizeof(double)));
+        app.profile = static_cast<double*>(std::realloc(app.profile, n * sizeof(double)));
+        app.coords = static_cast<double*>(std::realloc(app.coords, n * sizeof(double)));
+        app.pixels = static_cast<unsigned char*>(std::realloc(app.pixels, n * 4));
+        if (app.values == nullptr || app.profile == nullptr || app.coords == nullptr || app.pixels == nullptr) {
+            fail("out of memory");
+        }
+        app.cap = count;
+    }
+    std::memcpy(app.values, s.picture, static_cast<std::size_t>(count) * sizeof(double));
+    app.peak = 0.0;
+    for (long i = 0; i < count; ++i) {
+        app.peak = std::fmax(app.peak, std::fabs(app.values[i]));
+    }
+    if (s.ndim == 1) {
+        std::memcpy(app.profile, s.profile, static_cast<std::size_t>(count) * sizeof(double));
+        for (int i = 0; i < app.nu; ++i) {
+            app.coords[i] = coord(s.g, s.axis[0], i);
+        }
+    }
+}
+
+// The plane as an image: one texel per grid point.
+void picture_paint(App& app, bool polarity) {
+    const Ramp& ramp = polarity ? app.polarity : app.magnitude;
+    const double scale = (app.scale > 0.0) ? app.scale : 1.0;
+    const long count = static_cast<long>(app.nu) * app.nv;
+    for (long i = 0; i < count; ++i) {
+        const double v = app.values[i] / scale;
+        const double x = polarity ? 0.5 + 0.5 * v : v;
+        const int k = (x <= 0.0) ? 0 : (x >= 1.0) ? 255 : static_cast<int>(x * 255.0 + 0.5);
+        std::memcpy(app.pixels + 4 * i, ramp.rgba[k], 4);
+    }
+    if (app.texture == 0) {
+        glGenTextures(1, &app.texture);
+        glBindTexture(GL_TEXTURE_2D, app.texture);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    }
+    glBindTexture(GL_TEXTURE_2D, app.texture);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, app.nu, app.nv, 0, GL_RGBA, GL_UNSIGNED_BYTE, app.pixels);
+}
+
+// The detector slab, if it crosses the picture: its two faces, the first one named.
+void draw_detector(const Status& st, const int axis[2], int ndim) {
+    if (st.cfg.probe_axis == 0) {
+        return;
+    }
+    const double faces[2] = {st.cfg.probe_lo, st.cfg.probe_hi};
+    const ImPlotRect seen = ImPlot::GetPlotLimits();
+    const float half = 0.5f * ImGui::CalcTextSize("detector").x + 6.0f;
+    for (int k = 0; k < ndim; ++k) {
+        if (st.cfg.probe_axis - 1 == axis[k]) {
+            ImPlot::SetNextLineStyle(rgb(kInkMuted), 1.0f);
+            ImPlot::PlotInfLines("##detector", faces, 2, k == 0 ? 0 : ImPlotInfLinesFlags_Horizontal);
+            if (k == 0) ImPlot::PlotText("detector", faces[0], seen.Y.Max, ImVec2(half, 12.0f));
+            else ImPlot::PlotText("detector", seen.X.Min, faces[0], ImVec2(half, -10.0f));
+        }
+    }
+}
+
+void panel_picture(App& app, const Status& st, const ImVec2& pos, const ImVec2& size) {
+    ImGui::SetNextWindowPos(pos);
+    ImGui::SetNextWindowSize(size);
+    ImGui::Begin("Wave function", nullptr, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse
+                                               | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoBringToFrontOnFocus);
+    const bool alive = st.stage == Stage::Preparing || st.stage == Stage::Running || st.stage == Stage::Finished;
+    if (alive) {
+        picture_update(app, st);
+    } else {
+        app.ndim = 0;
+    }
+
+    // what is shown
+    const char* const axes = "xyz";
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Wave function");
+    ImGui::SameLine(0.0f, 16.0f);
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5.0f);
+    ImGui::Combo("##field", &app.field, kFields, kNumFields);
+    help_tip("rho: probability density;  j: probability current density;\ns: spin density, in units of hbar/2;  V: the potential");
+    const bool solid = alive && st.g.n[0] > 1 && st.g.n[1] > 1 && st.g.n[2] > 1;
+    if (solid) {
+        ImGui::SameLine();
+        ImGui::TextUnformatted("across");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 3.0f);
+        ImGui::Combo("##normal", &app.normal, "x\0y\0z\0");
+        ImGui::SameLine();
+        ImGui::Checkbox("integrated", &app.sum);
+        help_tip("the field integrated along that axis; otherwise the plane at one point of it");
+        if (!app.sum) {
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.0f);
+            char at[48];
+            std::snprintf(at, sizeof at, "%c = %.4g", axes[app.normal], coord(st.g, app.normal, app.cut));
+            ImGui::SliderInt("##cut", &app.cut, 0, st.g.n[app.normal] - 1, at);
+        }
+    }
+    ImGui::SameLine();
+    ImGui::Checkbox("follow the scale", &app.fit);
+    help_tip("the scale follows the data; switch off to hold it and to zoom freely");
+    if (app.ndim != 0) {
+        ImGui::SameLine();
+        ImGui::TextDisabled(st.stage == Stage::Preparing ? "filter in progress" : "t = %.6g", app.t);
+    }
+
+    const bool polarity = app.field != 0;  // everything but the density has a sign
+    if (app.ndim == 0) {
+        ImGui::TextDisabled(alive ? "..." : "the wave function of the run appears here");
+    } else if (app.ndim == 1) {
+        // a line: the field, and the potential under it on the same coordinate
+        const bool with_v = st.cfg.npot > 0 && app.field != kNumFields - 1;
+        float ratios[2] = {3.0f, 1.0f};
+        char xlabel[2] = {axes[app.axis[0]], '\0'};
+        if (ImPlot::BeginSubplots("##line", with_v ? 2 : 1, 1, ImVec2(-1.0f, -1.0f),
+                                  ImPlotSubplotFlags_LinkAllX | ImPlotSubplotFlags_NoResize, ratios)) {
+            const ImPlotAxisFlags fit = app.fit ? ImPlotAxisFlags_AutoFit : 0;
+            if (ImPlot::BeginPlot("##field", ImVec2(-1.0f, 0.0f), ImPlotFlags_NoLegend)) {
+                ImPlot::SetupAxes(with_v ? nullptr : xlabel, kFields[app.field], fit | (with_v ? ImPlotAxisFlags_NoTickLabels : 0), fit);
+                ImPlot::SetNextLineStyle(rgb(kSeriesColour[0]), 2.0f);
+                ImPlot::PlotLine(kFields[app.field], app.coords, app.values, app.nu);
+                draw_detector(st, app.axis, 1);
+                ImPlot::EndPlot();
+            }
+            if (with_v && ImPlot::BeginPlot("##potential", ImVec2(-1.0f, 0.0f), ImPlotFlags_NoLegend)) {
+                ImPlot::SetupAxes(xlabel, "V", fit, fit);
+                ImPlot::SetNextLineStyle(rgb(kInkSoft), 2.0f);
+                ImPlot::PlotLine("V", app.coords, app.profile, app.nu);
+                ImPlot::EndPlot();
+            }
+            ImPlot::EndSubplots();
+        }
+    } else {
+        const double before = app.scale;
+        if (app.fit && app.peak > 0.0) app.scale = app.peak;
+        if (app.scale <= 0.0) app.scale = (app.peak > 0.0) ? app.peak : 1.0;
+        if (app.painted != app.serial || app.painted_polarity != polarity || before != app.scale) {
+            picture_paint(app, polarity);
+            app.painted = app.serial;
+            app.painted_polarity = polarity;
+        }
+        const int a = app.axis[0], b = app.axis[1];
+        // the point (i, j) of the grid is the centre of its cell
+        const ImPlotPoint lo(coord(st.g, a, 0) - 0.5 * st.g.h[a], coord(st.g, b, 0) - 0.5 * st.g.h[b]);
+        const ImPlotPoint hi(lo.x + st.g.L[a], lo.y + st.g.L[b]);
+        const float bar = ImGui::GetFontSize() * 6.0f;
+        char xlabel[2] = {axes[a], '\0'}, ylabel[2] = {axes[b], '\0'};
+        if (ImPlot::BeginPlot("##plane", ImVec2(-bar, -1.0f), ImPlotFlags_Equal | ImPlotFlags_NoLegend)) {
+            ImPlot::SetupAxes(xlabel, ylabel, ImPlotAxisFlags_NoGridLines, ImPlotAxisFlags_NoGridLines);
+            ImPlot::SetupAxesLimits(lo.x, hi.x, lo.y, hi.y, app.fit ? ImPlotCond_Always : ImPlotCond_Once);
+            ImPlot::PlotImage("##field", static_cast<ImTextureID>(app.texture), lo, hi, ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
+            draw_detector(st, app.axis, 2);
+            if (ImPlot::IsPlotHovered()) {
+                const ImPlotPoint m = ImPlot::GetPlotMousePos();
+                const int i = static_cast<int>(std::floor((m.x - lo.x) / st.g.h[a]));
+                const int j = static_cast<int>(std::floor((m.y - lo.y) / st.g.h[b]));
+                if (i >= 0 && i < app.nu && j >= 0 && j < app.nv) {
+                    ImGui::SetTooltip("%c = %.4g   %c = %.4g\n%s = %.6g", axes[a], coord(st.g, a, i), axes[b], coord(st.g, b, j),
+                                      kFields[app.field], app.values[i + static_cast<long>(app.nu) * j]);
+                }
+            }
+            ImPlot::EndPlot();
+        }
+        ImGui::SameLine();
+        ImPlot::ColormapScale(kFields[app.field], polarity ? -app.scale : 0.0, app.scale, ImVec2(bar - 8.0f, -1.0f), "%.3g", 0,
+                              polarity ? app.polarity.map : app.magnitude.map);
+    }
+    ImGui::End();
+}
+
+// ------------------------------------------------------------------- series
+
+// One line of a plot of observables.
+void draw_series(const Series& series, int column, const char* label, const ImVec4& colour, float weight) {
+    if (series.nrows < 1) {
+        return;
+    }
+    ImPlot::SetNextLineStyle(colour, weight);
+    ImPlot::PlotLine(label, series.rows + 1, series.rows + column, static_cast<int>(series.nrows), 0, 0,
+                     static_cast<int>(kNumColumns * sizeof(double)));
+}
+
+void panel_series(App& app, int which, const ImVec2& pos, const ImVec2& size) {
+    Panel& p = app.panel[which];
+    char title[32];
+    std::snprintf(title, sizeof title, "Observables %d", which + 1);
+    ImGui::SetNextWindowPos(pos);
+    ImGui::SetNextWindowSize(size);
+    ImGui::Begin(title, nullptr, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse
+                                     | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoBringToFrontOnFocus);
+    int shown = 0, single = 0;
+    for (int k = 2; k < kNumColumns; ++k) {
+        if (p.shown[k]) {
+            ++shown;
+            single = k;
+        }
+    }
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Observables");
+    ImGui::SameLine(0.0f, 16.0f);
+    if (ImGui::Button("columns")) ImGui::OpenPopup("choose");
+    if (ImGui::BeginPopup("choose")) {
+        if (ImGui::BeginTable("all", 6)) {
+            for (int k = 2; k < kNumColumns; ++k) {
+                ImGui::TableNextColumn();
+                bool on = p.shown[k];
+                if (ImGui::Checkbox(kColumns[k], &on)) panel_show(p, k, on);
+            }
+            ImGui::EndTable();
+        }
+        ImGui::TextDisabled("at most eight at a time; what each one means is in the README");
+        ImGui::EndPopup();
+    }
+    ImGui::SameLine();
+    ImGui::Checkbox("follow the scale", &p.fit);
+    help_tip("the axes follow the data; switch off to zoom freely");
+
+    // One column: the runs are told apart by colour and named in the legend.
+    // Several: the columns are, and the earlier runs are drawn thin and faint
+    // in the colour of their column, without names.
+    const bool by_run = shown == 1 && app.nkept > 0;
+    if (shown > 1 && app.nkept > 0) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("thin: earlier runs");
+        help_tip("show a single column to tell the runs apart by colour");
+    }
+    Session& s = app.session;
+    std::lock_guard<std::mutex> hold(s.lock);
+    const ImPlotAxisFlags fit = p.fit ? ImPlotAxisFlags_AutoFit : 0;
+    if (ImPlot::BeginPlot("##series", ImVec2(-1.0f, -1.0f), (shown > 1 || by_run) ? 0 : ImPlotFlags_NoLegend)) {
+        ImPlot::SetupAxes("t", (shown == 1) ? kColumns[single] : nullptr, fit, fit);
+        ImPlot::SetupLegend(ImPlotLocation_East, ImPlotLegendFlags_Outside);
+        char label[160];
+        for (int r = 0; r < app.nkept; ++r) {
+            const Kept& k = app.kept[r];
+            for (int col = 2; col < kNumColumns; ++col) {
+                if (!p.shown[col]) continue;
+                if (by_run) {
+                    std::snprintf(label, sizeof label, "%.30s%s##%d", k.label, std::strlen(k.label) > 30 ? "..." : "", r);
+                    draw_series(k.series, col, label, rgb(kSeriesColour[k.slot]), 2.0f);
+                } else {
+                    std::snprintf(label, sizeof label, "##%d %d", r, col);
+                    draw_series(k.series, col, label, rgb(kSeriesColour[p.slot[col]], 0.5f), 1.0f);
+                }
+            }
+        }
+        for (int col = 2; col < kNumColumns; ++col) {
+            if (!p.shown[col]) continue;
+            if (by_run) std::snprintf(label, sizeof label, "%.30s%s##now", app.label, std::strlen(app.label) > 30 ? "..." : "");
+            else std::snprintf(label, sizeof label, "%s", kColumns[col]);
+            draw_series(s.series, col, label, rgb(kSeriesColour[by_run ? app.slot : p.slot[col]]), 2.0f);
+        }
+        // the row of the present run nearest to the pointer
+        if (ImPlot::IsPlotHovered() && s.series.nrows > 1 && shown > 0) {
+            const double* rows = s.series.rows;
+            const double step = rows[kNumColumns + 1] - rows[1];
+            long i = (step > 0.0) ? std::lround((ImPlot::GetPlotMousePos().x - rows[1]) / step) : 0;
+            i = (i < 0) ? 0 : (i >= s.series.nrows) ? s.series.nrows - 1 : i;
+            const double* row = rows + i * kNumColumns;
+            ImPlot::SetNextLineStyle(rgb(kInkMuted), 1.0f);
+            ImPlot::PlotInfLines("##pointer", &row[1], 1);
+            ImGui::BeginTooltip();
+            ImGui::TextDisabled("t = %.6g", row[1]);
+            for (int col = 2; col < kNumColumns; ++col) {
+                if (!p.shown[col]) continue;
+                ImGui::ColorButton("##swatch", rgb(kSeriesColour[by_run ? app.slot : p.slot[col]]),
+                                   ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoBorder,
+                                   ImVec2(ImGui::GetFontSize() * 0.7f, ImGui::GetFontSize() * 0.7f));
+                ImGui::SameLine();
+                ImGui::Text("%s  %.8g", kColumns[col], row[col]);
+            }
+            ImGui::EndTooltip();
+        }
+        ImPlot::EndPlot();
+    }
+    ImGui::End();
+}
+
+// ------------------------------------------------------------------- window
+
+// The window as a picture file: 24-bit BMP, which stores rows bottom-up like OpenGL.
+bool write_bmp(const char* path, int w, int h) {
+    const int row = (3 * w + 3) & ~3;
+    const std::size_t bytes = static_cast<std::size_t>(row) * static_cast<std::size_t>(h);
+    unsigned char* data = static_cast<unsigned char*>(std::calloc(bytes, 1));
+    std::FILE* f = std::fopen(path, "wb");
+    if (data == nullptr || f == nullptr) {
+        std::free(data);
+        if (f != nullptr) std::fclose(f);
+        return false;
+    }
+    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    glReadPixels(0, 0, w, h, GL_RGB, GL_UNSIGNED_BYTE, data);
+    for (int y = 0; y < h; ++y) {
+        unsigned char* p = data + static_cast<std::size_t>(y) * static_cast<std::size_t>(row);
+        for (int x = 0; x < w; ++x) {
+            const unsigned char red = p[3 * x];
+            p[3 * x] = p[3 * x + 2];
+            p[3 * x + 2] = red;
+        }
+    }
+    unsigned char head[54] = {'B', 'M'};
+    auto put = [&](int at, unsigned v) {
+        for (int k = 0; k < 4; ++k) head[at + k] = static_cast<unsigned char>(v >> (8 * k));
+    };
+    put(2, static_cast<unsigned>(54 + bytes));
+    put(10, 54);
+    put(14, 40);
+    put(18, static_cast<unsigned>(w));
+    put(22, static_cast<unsigned>(h));
+    head[26] = 1;
+    head[28] = 24;
+    put(34, static_cast<unsigned>(bytes));
+    const bool ok = std::fwrite(head, 1, 54, f) == 54 && std::fwrite(data, 1, bytes, f) == bytes;
+    std::free(data);
+    return std::fclose(f) == 0 && ok;
+}
+
+// A font of the system, if one of the usual ones is there.
+void load_font(float pixels) {
+    const char* const candidates[] = {
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+        "C:\\Windows\\Fonts\\segoeui.ttf",
+    };
+    ImGuiIO& io = ImGui::GetIO();
+    for (const char* path : candidates) {
+        std::FILE* f = std::fopen(path, "rb");
+        if (f != nullptr) {
+            std::fclose(f);
+            if (io.Fonts->AddFontFromFileTTF(path, pixels) != nullptr) return;
+        }
+    }
+    ImFontConfig plain;
+    plain.SizePixels = pixels;
+    io.Fonts->AddFontDefault(&plain);
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    static App app{};  // large: it holds configurations
+    app.cfg = config_default();
+    app.fit = true;
+    app.sum = true;
+    app.painted = -1;
+    app.cut = -1;
+    for (int k = 0; k < kNumPanels; ++k) {
+        app.panel[k].fit = true;
+    }
+    for (const char* name : {"x", "y", "z"}) panel_show(app.panel[0], column_index(name), true);
+    for (const char* name : {"mx", "my", "mz"}) panel_show(app.panel[1], column_index(name), true);
+    scan_configs(app);
+
+    bool run_at_once = false;
+    const char* shot = nullptr;
+    const char* files[kMaxKept + 1];
+    int nfiles = 0;
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--run") == 0) {
+            run_at_once = true;
+        } else if (std::strcmp(argv[i], "--shot") == 0 && i + 1 < argc) {
+            shot = argv[++i];
+        } else if (std::strncmp(argv[i], "--", 2) != 0 && nfiles <= kMaxKept) {
+            files[nfiles++] = argv[i];
+        } else {
+            std::fprintf(stderr, "dirac_gui [file.cfg ...] [--run] [--shot FILE.bmp]\n"
+                                 "  --run        start the run at once; of several files, one run after another,\n"
+                                 "               the earlier ones kept in the plots for comparison\n"
+                                 "  --shot FILE  when the runs are over, write the window to FILE (BMP) and leave\n");
+            return std::strcmp(argv[i], "--help") == 0 ? 0 : 2;
+        }
+    }
+    // the first file fills the panel; the others wait for their turn
+    auto open_file = [&](int k) {
+        std::snprintf(app.path, sizeof app.path, "%s", files[k]);
+        load_config(app, app.path);
+        if (app.note_bad) fail(app.note);
+    };
+    int next_file = 0;
+    if (nfiles > 0) open_file(next_file++);
+    app.keep = run_at_once && nfiles > 1;
+
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) {
+        fail(SDL_GetError());
+    }
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 2);
+    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+    SDL_Window* window = SDL_CreateWindow("dirac", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1440, 880,
+                                          SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
+    SDL_GLContext context = (window != nullptr) ? SDL_GL_CreateContext(window) : nullptr;
+    if (context == nullptr) {
+        fail(SDL_GetError());
+    }
+    SDL_GL_MakeCurrent(window, context);
+    SDL_GL_SetSwapInterval(1);
+
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImPlot::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;  // the layout is fixed; nothing to remember between sessions
+    theme();
+    app.magnitude = ramp_make("magnitude", kMagnitude, static_cast<int>(sizeof kMagnitude / sizeof kMagnitude[0]));
+    app.polarity = ramp_make("signed", kSigned, static_cast<int>(sizeof kSigned / sizeof kSigned[0]));
+    {
+        int w = 0, h = 0, pw = 0, ph = 0;
+        SDL_GetWindowSize(window, &w, &h);
+        SDL_GL_GetDrawableSize(window, &pw, &ph);
+        const float density = (w > 0) ? static_cast<float>(pw) / static_cast<float>(w) : 1.0f;
+        load_font(15.0f * density);
+        io.FontGlobalScale = 1.0f / density;
+    }
+    ImGui_ImplSDL2_InitForOpenGL(window, context);
+    ImGui_ImplOpenGL3_Init("#version 150");
+
+    session_open(app.session);
+    if (run_at_once) {
+        start_run(app);
+    }
+
+    int frames_after_end = 0;
+    bool done = false;
+    while (!done) {
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) {
+            ImGui_ImplSDL2_ProcessEvent(&event);
+            if (event.type == SDL_QUIT) done = true;
+            if (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_CLOSE
+                && event.window.windowID == SDL_GetWindowID(window)) {
+                done = true;
+            }
+        }
+        ImGui_ImplOpenGL3_NewFrame();
+        ImGui_ImplSDL2_NewFrame();
+        ImGui::NewFrame();
+
+        const Status st = status_of(app.session);
+        if (!io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Space, false)
+            && (st.stage == Stage::Preparing || st.stage == Stage::Running)) {
+            session_pause(app.session, !st.paused);
+        }
+
+        // the parameters on the left; the wave function over two plots of observables on the right
+        const ImGuiViewport* view = ImGui::GetMainViewport();
+        const float gap = 6.0f;
+        const float left = std::fmin(430.0f, 0.4f * view->WorkSize.x);
+        const ImVec2 origin(view->WorkPos.x + gap, view->WorkPos.y + gap);
+        const float height = view->WorkSize.y - 2.0f * gap;
+        const float right = view->WorkSize.x - left - 3.0f * gap;
+        const float upper = std::floor(0.56f * height);
+        const float half = std::floor(0.5f * (right - gap));
+        panel_left(app, st, origin, ImVec2(left, height));
+        panel_picture(app, st, ImVec2(origin.x + left + gap, origin.y), ImVec2(right, upper));
+        panel_series(app, 0, ImVec2(origin.x + left + gap, origin.y + upper + gap), ImVec2(half, height - upper - gap));
+        panel_series(app, 1, ImVec2(origin.x + left + 2.0f * gap + half, origin.y + upper + gap),
+                     ImVec2(right - half - gap, height - upper - gap));
+
+        ImGui::Render();
+        int pw = 0, ph = 0;
+        SDL_GL_GetDrawableSize(window, &pw, &ph);
+        glViewport(0, 0, pw, ph);
+        const ImVec4 page = rgb(kPage);
+        glClearColor(page.x, page.y, page.z, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+
+        // The end of a run started from the command line: the next file, or the
+        // picture file - a few frames later, so that the last state is on the screen.
+        const bool over = st.stage == Stage::Finished || st.stage == Stage::Refused;
+        if (run_at_once && over && next_file < nfiles) {
+            open_file(next_file++);
+            start_run(app);
+        } else if (shot != nullptr && over && ++frames_after_end == 10) {
+            if (!write_bmp(shot, pw, ph)) {
+                std::fprintf(stderr, "dirac: cannot write %s\n", shot);
+            }
+            done = true;
+        }
+        SDL_GL_SwapWindow(window);
+    }
+
+    session_close(app.session);
+    forget_runs(app);
+    std::free(app.values);
+    std::free(app.profile);
+    std::free(app.coords);
+    std::free(app.pixels);
+    ImGui_ImplOpenGL3_Shutdown();
+    ImGui_ImplSDL2_Shutdown();
+    ImPlot::DestroyContext();
+    ImGui::DestroyContext();
+    SDL_GL_DeleteContext(context);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+    return 0;
+}

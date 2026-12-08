@@ -153,20 +153,34 @@ struct PotTerm {
     double p[kPotMaxPar];
 };
 
-// A term of the named shape with default parameters.
-inline PotTerm pot_term(const char* name) {
+// The shape of that name, or nullptr.
+inline const PotShape* shape_find(const char* name) {
     for (int s = 0; s < kNumShapes; ++s) {
         if (std::strcmp(name, kShapes[s].name) == 0) {
-            PotTerm t{};
-            t.shape = &kShapes[s];
-            for (int i = 0; i < kShapes[s].npar; ++i) {
-                t.p[i] = kShapes[s].def[i];
-            }
-            return t;
+            return &kShapes[s];
         }
     }
-    std::fprintf(stderr, "dirac: unknown potential shape '%s'\n", name);
-    std::exit(2);
+    return nullptr;
+}
+
+// A term of the given shape with default parameters.
+inline PotTerm pot_term_of(const PotShape* shape) {
+    PotTerm t{};
+    t.shape = shape;
+    for (int i = 0; i < shape->npar; ++i) {
+        t.p[i] = shape->def[i];
+    }
+    return t;
+}
+
+// The same by name; the name must exist.
+inline PotTerm pot_term(const char* name) {
+    const PotShape* shape = shape_find(name);
+    if (shape == nullptr) {
+        std::fprintf(stderr, "dirac: unknown potential shape '%s'\n", name);
+        std::exit(2);
+    }
+    return pot_term_of(shape);
 }
 
 // Sets one parameter by name; false if the shape has no such parameter.

@@ -16,7 +16,7 @@
 
 #include "core.hpp"
 #include "fft.hpp"
-#include "split.hpp"
+#include "kinetic.hpp"
 
 namespace dirac {
 
@@ -113,23 +113,37 @@ struct Packet {
     int positive;
 };
 
-// A packet of the named shape with default parameters, at the origin, at rest,
-// spin along z, positive-energy.
-inline Packet packet_make(const char* name) {
+// The envelope of that name, or nullptr.
+inline const Envelope* envelope_find(const char* name) {
     for (int s = 0; s < kNumEnvelopes; ++s) {
         if (std::strcmp(name, kEnvelopes[s].name) == 0) {
-            Packet pk{};
-            pk.shape = &kEnvelopes[s];
-            for (int i = 0; i < kEnvelopes[s].npar; ++i) {
-                pk.p[i] = kEnvelopes[s].def[i];
-            }
-            pk.spin[2] = 1.0;
-            pk.positive = 1;
-            return pk;
+            return &kEnvelopes[s];
         }
     }
-    std::fprintf(stderr, "dirac: unknown packet shape '%s'\n", name);
-    std::exit(2);
+    return nullptr;
+}
+
+// A packet of the given shape with default parameters, at the origin, at rest,
+// spin along z, positive-energy.
+inline Packet packet_of(const Envelope* shape) {
+    Packet pk{};
+    pk.shape = shape;
+    for (int i = 0; i < shape->npar; ++i) {
+        pk.p[i] = shape->def[i];
+    }
+    pk.spin[2] = 1.0;
+    pk.positive = 1;
+    return pk;
+}
+
+// The same by name; the name must exist.
+inline Packet packet_make(const char* name) {
+    const Envelope* shape = envelope_find(name);
+    if (shape == nullptr) {
+        std::fprintf(stderr, "dirac: unknown packet shape '%s'\n", name);
+        std::exit(2);
+    }
+    return packet_of(shape);
 }
 
 // Sets one shape parameter by name; false if the shape has no such parameter.
@@ -143,7 +157,8 @@ inline bool packet_set(Packet& pk, const char* key, double value) {
     return false;
 }
 
-inline void normalize(const Grid& g, Field4& psi) {
+// Scales Psi to unit norm; false if it is zero everywhere.
+inline bool normalize(const Grid& g, Field4& psi) {
     double sum = 0.0;
     for (int a = 0; a < 4; ++a) {
         for (long i = 0; i < g.N; ++i) {
@@ -151,7 +166,7 @@ inline void normalize(const Grid& g, Field4& psi) {
         }
     }
     if (!(sum > 0.0)) {
-        fail("the wave packet is identically zero on this grid");
+        return false;
     }
     const double s = 1.0 / std::sqrt(sum * g.dV);
     for (int a = 0; a < 4; ++a) {
@@ -159,19 +174,30 @@ inline void normalize(const Grid& g, Field4& psi) {
             psi.c[a][i] = s * psi.c[a][i];
         }
     }
+    return true;
 }
 
-inline void packet_init(const Grid& g, const Params& p, const Fft& fft, const Packet& pk, Field4& psi) {
+// nullptr if the packet can be put on this grid, otherwise the reason.
+inline const char* packet_check(const Grid& g, const Packet& pk) {
     const char* why = pk.shape->check(g, pk.p);
     if (why != nullptr) {
-        std::fprintf(stderr, "dirac: packet '%s': %s\n", pk.shape->name, why);
-        std::exit(2);
+        return why;
+    }
+    if (!(pk.spin[0] * pk.spin[0] + pk.spin[1] * pk.spin[1] + pk.spin[2] * pk.spin[2] > 0.0)) {
+        return "the spin direction must be a non-zero vector";
+    }
+    return nullptr;
+}
+
+// Fills psi with the packet. Returns nullptr, or the reason it cannot be done
+// (psi is then undefined).
+inline const char* packet_fill(const Grid& g, const Params& p, const Fft& fft, const Packet& pk, Field4& psi) {
+    const char* why = packet_check(g, pk);
+    if (why != nullptr) {
+        return why;
     }
     // spinor with <sigma> along pk.spin
     const double sn = std::sqrt(pk.spin[0] * pk.spin[0] + pk.spin[1] * pk.spin[1] + pk.spin[2] * pk.spin[2]);
-    if (!(sn > 0.0)) {
-        fail("packet: spin direction must be a non-zero vector");
-    }
     const double theta = std::acos(pk.spin[2] / sn);
     const double phi = std::atan2(pk.spin[1], pk.spin[0]);
     const cplx chi0{std::cos(0.5 * theta), 0.0};
@@ -222,7 +248,16 @@ inline void packet_init(const Grid& g, const Params& p, const Fft& fft, const Pa
         }
         fft_field4(g, fft, psi, true);
     }
-    normalize(g, psi);
+    return normalize(g, psi) ? nullptr : "the wave packet is zero at every grid point";
+}
+
+// The same for a caller that has no use for a refusal: stops the program.
+inline void packet_init(const Grid& g, const Params& p, const Fft& fft, const Packet& pk, Field4& psi) {
+    const char* why = packet_fill(g, p, fft, pk, psi);
+    if (why != nullptr) {
+        std::fprintf(stderr, "dirac: packet '%s': %s\n", pk.shape->name, why);
+        std::exit(2);
+    }
 }
 
 }  // namespace dirac

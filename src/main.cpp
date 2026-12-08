@@ -34,10 +34,13 @@ const char* kUsage =
 int main(int argc, char** argv) {
     Config cfg = config_default();
     const char* save_path = nullptr;
+    char why[kTextLen];
 
     int i = 1;
     if (i < argc && std::strncmp(argv[i], "--", 2) != 0 && std::strcmp(argv[i], "-h") != 0) {
-        config_read_file(cfg, argv[i++]);
+        if (!config_read_file(cfg, argv[i++], why)) {
+            fail(why);
+        }
     }
     while (i < argc) {
         const char* a = argv[i];
@@ -66,9 +69,9 @@ int main(int argc, char** argv) {
             }
             save_path = argv[first];
         } else {
-            const char* why = config_set(cfg, name, ntok, argv + first);
-            if (why != nullptr) {
-                usage_error(a, why);
+            const char* refusal = config_set(cfg, name, ntok, argv + first);
+            if (refusal != nullptr) {
+                usage_error(a, refusal);
             }
         }
         i = first + ntok;
@@ -86,7 +89,10 @@ int main(int argc, char** argv) {
     // the exact configuration of this run, then notes about it, go to the log
     config_write(stderr, cfg, "# ");
     Run run;
-    run_create(run, cfg, stderr);
+    if (!run_create(run, cfg, stderr, why)) {
+        fail(why);
+    }
+    run_prepare(run, kNoLimit, stderr);
 
     std::FILE* out = stdout;
     if (cfg.series[0] != '\0') {
@@ -95,31 +101,20 @@ int main(int argc, char** argv) {
             fail("cannot open series file");
         }
     }
-    for (int k = 0; k < kNumColumns; ++k) {
-        std::fprintf(out, "%s%s", k == 0 ? "" : ",", kColumns[k]);
-    }
-    std::fprintf(out, "\n");
-
-    double row[kNumColumns];
+    run_write_header(out);
     for (;;) {
+        double row[kNumColumns];
         run_sample(run, row);
-        std::fprintf(out, "%ld", run.step);
-        for (int k = 1; k < kNumColumns; ++k) {
-            std::fprintf(out, ",%.13g", row[k]);
-        }
-        std::fprintf(out, "\n");
-        if (run.step >= cfg.steps) {
+        run_write_row(out, row);
+        const long n = run_steps_to_row(run);
+        if (n == 0) {
             break;
         }
-        long chunk = cfg.every - run.step % cfg.every;
-        if (run.step + chunk > cfg.steps) {
-            chunk = cfg.steps - run.step;
-        }
-        run_advance(run, chunk);
+        run_advance(run, n);
     }
 
-    if (cfg.snap[0] != '\0') {
-        run_snapshot(run, cfg.snap);
+    if (cfg.snap[0] != '\0' && !run_snapshot(run, cfg.snap)) {
+        fail("cannot write the snapshot file");
     }
     if (out != stdout) {
         std::fclose(out);
