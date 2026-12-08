@@ -55,6 +55,7 @@ Ready-made runs are in `configs/`:
 | file | what it shows |
 |---|---|
 | `free.cfg` | a free electron at rest, physical `c`, 1D: the packet spreads |
+| `barrier.cfg` | 1D, the same electron packet at physical `c` hitting a smooth Gaussian barrier |
 | `zitterbewegung.cfg` | a packet with empty lower components at `c = 1`: the trembling and its cause |
 | `well.cfg` | 2D, a packet passing through a shallow round well: spin up and down are deflected oppositely |
 | `flyby.cfg` | 2D, a packet hitting a narrow deep well, with a detector |
