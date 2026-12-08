@@ -61,7 +61,6 @@ Ready-made runs are in `configs/`:
 | `ring_current.cfg` | 2D, the stationary p-like state of a round well (energy filter) |
 | `ring_core.cfg` | 2D, a ring current in a soft-core Coulomb potential |
 | `helix_spin.cfg` | 3D, an electron guided along a helical channel |
-| `helix_width.cfg` | 3D, the same channel made narrow, on a finer grid (slow) |
 
 The run has three ingredients, and the code keeps them apart:
 
@@ -142,8 +141,6 @@ depths, widths or spins, and prints a table.
 - `examples/helix_spin.sh` - an electron guided along a helical channel with
   its spin across the motion, for several values of `c`, both handednesses and
   a straight channel as control.
-- `examples/helix_width.sh` - the same helix made narrower and narrower, on a
-  finer grid (slow on one processor).
 
 ## Layout
 

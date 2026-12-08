@@ -208,10 +208,56 @@ holds the electron on the curve. In this run the packet, the same as in the othe
 fit the narrower channel and swings across it, so that the first-order rate changes sign in time and half of the
 turn cancels; the mean velocity is the same as in the wide channel within $1\%$. For $c=10$ turn and first order
 differ by $0.008$ to $0.016$ in every variant, with either sign, and a ratio above 1 in this column is that
-difference over a smaller total. A packet matched to the channel is needed (next paragraph).
+difference over a smaller total. A state of the channel itself is needed (end of this step).
 
-\emph{Not done.} A systematic scan of the channel width on a finer grid (\texttt{examples/helix\_width.sh}) is too
-slow on a single processor and was not completed.
+\emph{Towards a channel as narrow as the Compton length.} The same run for smaller $c$: the channel is then fewer
+Compton lengths wide, and deeper in units of $\mc$. Two readings of the coupling are followed, both of which the
+ordinary coupling makes fall as $1/c^2$: the turn of the mean spin as above, and, for spin along the axis, the
+difference $\Delta z$ between the paths of spin up and spin down after the same time, which needs no definition of
+the spin.
+
+\begin{center}\small
+\begin{tabular}{lccccccc}
+\toprule
+$c$ & 1 & 1.5 & 2 & 3 & 5 & 10 & 20\\
+\midrule
+width$/\lambda_C$ & 1.5 & 2.25 & 3 & 4.5 & 7.5 & 15 & 30\\
+depth$/\mc$ & 4 & 1.8 & 1 & 0.44 & 0.16 & 0.04 & 0.01\\
+turn (rad) & 0.061 & 0.068 & 0.065 & 0.046 & 0.022 & 0.0061 & 0.0016\\
+turn $\times\,c^2$ & 0.06 & 0.15 & 0.26 & 0.42 & 0.541 & 0.607 & 0.625\\
+$\Delta z\times c^2$ & 0.25 & 0.34 & 0.46 & 0.71 & 0.915 & 1.017 & 1.043\\
+largest $P_-$ & $7\times10^{-2}$ & $8\times10^{-3}$ & $2\times10^{-3}$ & $3\times10^{-4}$ & $1\times10^{-5}$ &
+$4\times10^{-7}$ & $6\times10^{-9}$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{enumerate}
+\item For $c\ge5$ both readings are $A/c^2+C/c^4$. A term that does not depend on $c$, fitted together with these
+two, comes out as $1\times10^{-6}$ for $\Delta z$ and $6\times10^{-6}$~rad for the turn, with an uncertainty of about
+$2\times10^{-5}$ from the next term of the series at $c=5$: nothing. For scale, a coupling of order $\hbar\kappa_cp/m$
+with no factor $1/c^2$ would turn the spin by about $\kappa_cvT\approx2$~rad in this run.
+\item As the channel approaches the Compton length the coupling falls \emph{below} the $1/c^2$ law (by a factor of
+three to four at $2.25\,\lambda_C$); it does not rise above it. The turn itself stops growing at about $0.07$~rad.
+\item At the same time the weight of negative-energy solutions grows to $7\%$. Holding the electron in a channel of
+width $w$ takes a depth of several $\hbar^2/mw^2$ (nine here), which passes $2\mc$ at $w\approx2\lambda_C$; an
+electrostatic well of that depth no longer holds one electron (assumption 5 of Step 0). A channel narrower than the
+Compton length cannot be reached with an electrostatic potential within the one-particle reading.
+\end{enumerate}
+
+\emph{The width of the channel: not answered.} The same helix was made narrower on a finer grid, $w=1.5$ to $0.5$
+with depth $9/w^2$, and a straight cigar-shaped packet of length $1.5$ whose width across fits the channel. This
+does not measure what it was meant to. Over its half-length a straight packet departs from the curved centre line
+by $\kappa_cs^2/2\approx0.2$, which is the width of the narrowest channel: it starts with its ends on the walls and
+swings across. The first-order rate then swings between $\pm3.8/c^2$ for $w=0.5$, against $+0.04$ to $+0.06$ for
+$w=1.5$ (between $w=1$ and $0.5$ the swing grows by a factor 14, where $1/w^4$, the law of
+Step~\ref{st:well}, gives 16), and the turn after a fixed time is what the swings leave:
+$+0.25$, $+0.06$, $-0.14$ and $-1.73$, times $1/c^2$, for $w=1.5$, $1$, $0.75$ and $0.5$. Throughout, the turn
+follows the first-order integral to about $2\%$ of the precession accumulated in both senses, and the rate scales
+as $1/c^2$: nothing beyond first order is seen. But the number wanted is that of a state of the channel itself,
+the spin splitting of a guided stationary state, prepared by the filter of Step~\ref{st:filter} as in
+Step~\ref{st:well}. On this grid that takes hours of one processor per run and was not done; the script of this
+scan was removed.
 
 
 
@@ -462,7 +508,10 @@ can be compared with it, not relied upon.
 \item \textbf{Geometric spin--orbit coupling.} Ref.~\cite{Shitade2020} obtains, for a particle confined to a curve, a
 term of order $1/m$ with no factor $1/c^2$, and notes itself that the opposite order of the two limits
 (non-relativistic first, confinement second) gives no such term. Step~\ref{st:helix} takes no limit at all and
-finds, for an electrostatic channel and the spin read in the laboratory frame, no $c$-independent term.
+finds, for an electrostatic channel and the spin read in the laboratory frame, no $c$-independent term: less than
+$2\times10^{-5}$~rad where a coupling of that order would give about 2~rad, for channels from 30 down to 7.5 Compton
+lengths wide, and a coupling below the $1/c^2$ law for narrower ones, down to 1.5 Compton lengths, where the
+one-particle reading ends.
 \item \textbf{Exact Coulomb levels.} For the hydrogen-like $n=2$ pair,
 $E_{2p_{3/2}}=\mc\sqrt{1-(Z\alpha)^2/4}$ and $E_{2p_{1/2}}=\mc\sqrt{(1+\sqrt{1-(Z\alpha)^2})/2}$~\cite{Thaller1992};
 their splitting exceeds its leading term $(Z\alpha)^4\mc/32$ by $19\%$ at $Z\alpha=0.5$. This is the limit of an
