@@ -2,17 +2,17 @@
 // The initial condition. Host-side setup code.
 //
 // The equation is of first order in time, so the wave function at t = 0 is all
-// the initial data there is: four complex functions of position. A run builds
-// them as one function of position times four numbers,
+// the initial data there is: four complex functions of position. A packet is
+// one function of position times four numbers,
 //
-//   Psi_a(r, 0) = f(r) w_a,   a = 1..4,     f(r) = envelope(r - r0) exp(i k0.(r - r0))
+//   Psi_a(r, 0) = f(r) w_a,   a = 1..4,     f(r) = envelope(r - r0) exp(i k0.(r - r0)) / |envelope|
 //
 // f      where the electron is and how it moves: an envelope (a named shape with
 //        named parameters, one module per file in packets/, listed in
 //        packets.hpp; a new shape is one file plus one line of that list)
-//        centred at r0 and carrying the mean momentum hbar k0
-// w      the spinor: four complex amplitudes. Psi is normalised afterwards, so
-//        only their ratios matter
+//        centred at r0, carrying the mean momentum hbar k0, normalised to one
+//        and of phase zero at r0
+// w      the spinor: four complex amplitudes
 // basis  what the four amplitudes are amplitudes of
 //        components (0)  the components of Psi themselves, as written above.
 //                        (1, 0, 0, 0) looks like the non-relativistic electron
@@ -38,6 +38,17 @@
 // The Schroedinger equation has two components, kept in the first two of the
 // four; the last two amplitudes must be zero. Its kinetic operator is a number
 // for every k, so the two bases coincide.
+//
+// The equation is linear, so a sum of packets is a wave function too, and the
+// run starts from the sum of those it is given, normalised:
+//
+//   Psi(r, 0) = (packet 1 + packet 2 + ...) / N.
+//
+// It is one electron, in a superposition of being in each packet, and the
+// packets interfere where they overlap. Since each f is normalised, |w|^2 of
+// a packet is its weight wherever the packets do not overlap, and the phase of
+// w is its phase at its centre; a factor common to all amplitudes does not
+// matter. A run of one packet is the case of a single term.
 
 #include "core.hpp"
 #include "fft.hpp"
@@ -114,35 +125,83 @@ inline const char* packet_check(const Grid& g, const Params& p, const Packet& pk
     return nullptr;
 }
 
-// Fills psi with the packet. Returns nullptr, or the reason it cannot be done
-// (psi is then undefined).
-inline const char* packet_fill(const Grid& g, const Params& p, const Fft& fft, const Packet& pk, Field4& psi) {
-    const char* why = packet_check(g, p, pk);
-    if (why != nullptr) {
-        return why;
+// Envelope and phase of the packet at grid point j: d is the displacement
+// from the centre (the shortest way round the box), the phase k0.d.
+inline cplx packet_envelope(const Grid& g, const Packet& pk, const int j[3], double* phase) {
+    double d[3];
+    double ph = 0.0;
+    for (int a = 0; a < 3; ++a) {
+        d[a] = wrap(g, a, coord(g, a, j[a]) - pk.r0[a]);
+        ph += pk.k0[a] * d[a];
     }
+    *phase = ph;
+    return pk.shape->value(g, d, pk.p);
+}
 
+// psi += f w for one packet, f normalised to one on the grid. False if the
+// envelope is zero at every grid point.
+inline bool packet_add(const Grid& g, const Packet& pk, Field4& psi) {
+    double sum = 0.0;
+    double ph = 0.0;
+    for (int iz = 0; iz < g.n[2]; ++iz) {
+        for (int iy = 0; iy < g.n[1]; ++iy) {
+            for (int ix = 0; ix < g.n[0]; ++ix) {
+                const int j[3] = {ix, iy, iz};
+                sum += norm2(packet_envelope(g, pk, j, &ph));
+            }
+        }
+    }
+    if (!(sum > 0.0)) {
+        return false;
+    }
+    const double s = 1.0 / std::sqrt(sum * g.dV);
     for (int iz = 0; iz < g.n[2]; ++iz) {
         for (int iy = 0; iy < g.n[1]; ++iy) {
             for (int ix = 0; ix < g.n[0]; ++ix) {
                 const long i = ix + g.stride[1] * iy + g.stride[2] * iz;
                 const int j[3] = {ix, iy, iz};
-                double d[3];
-                double ph = 0.0;
-                for (int a = 0; a < 3; ++a) {
-                    d[a] = wrap(g, a, coord(g, a, j[a]) - pk.r0[a]);
-                    ph += pk.k0[a] * d[a];
-                }
-                const cplx f = pk.shape->value(g, d, pk.p) * expi(ph);
+                const cplx e = packet_envelope(g, pk, j, &ph);
+                const cplx f = (s * e) * expi(ph);
                 for (int a = 0; a < 4; ++a) {
-                    psi.c[a][i] = f * pk.spinor[a];
+                    psi.c[a][i] = psi.c[a][i] + f * pk.spinor[a];
                 }
             }
         }
     }
+    return true;
+}
 
-    if (pk.basis == kEnergy && p.equation == kDirac) {
-        // Psi(k) = U^+(k) w f(k)
+// Fills psi with the sum of the packets pk[0 .. npk-1], normalised. Returns
+// nullptr, or the reason it cannot be done (psi is then undefined).
+//
+// U^+(k) is linear, so the packets whose amplitudes are those of the free
+// solutions are summed first and their sum is taken to components in one go,
+//   Psi(k) = U^+(k) sum_n w_n f_n(k);
+// the packets given by components are added to that.
+inline const char* packet_fill(const Grid& g, const Params& p, const Fft& fft, const Packet* pk, int npk,
+                               Field4& psi) {
+    if (npk < 1) {
+        return "there is no packet";
+    }
+    for (int n = 0; n < npk; ++n) {
+        const char* why = packet_check(g, p, pk[n]);
+        if (why != nullptr) {
+            return why;
+        }
+    }
+    for (int a = 0; a < 4; ++a) {
+        std::memset(psi.c[a], 0, static_cast<std::size_t>(g.N) * sizeof(cplx));
+    }
+    const char* zero = "an envelope is zero at every grid point";
+
+    bool energy = false;
+    for (int n = 0; n < npk; ++n) {
+        if (pk[n].basis == kEnergy && p.equation == kDirac) {
+            if (!packet_add(g, pk[n], psi)) return zero;
+            energy = true;
+        }
+    }
+    if (energy) {
         const double mc2 = rest_energy(p);
         fft_field4(g, fft, psi, false);
         for (int iz = 0; iz < g.n[2]; ++iz) {
@@ -162,7 +221,12 @@ inline const char* packet_fill(const Grid& g, const Params& p, const Fft& fft, c
         }
         fft_field4(g, fft, psi, true);
     }
-    return normalize(g, psi) ? nullptr : "the wave packet is zero at every grid point";
+    for (int n = 0; n < npk; ++n) {
+        if (!(pk[n].basis == kEnergy && p.equation == kDirac)) {
+            if (!packet_add(g, pk[n], psi)) return zero;
+        }
+    }
+    return normalize(g, psi) ? nullptr : "the packets cancel: the wave function is zero at every grid point";
 }
 
 }  // namespace dirac

@@ -138,10 +138,10 @@ inline void run_destroy(Run& r) {
     r = Run{};
 }
 
-// Allocates everything, builds the potential and the packet and fixes the time
-// step. Notes for the reader go to `log` (may be nullptr). All memory is taken
-// here. False if the run cannot be made: `why` then holds the reason and
-// nothing is left allocated.
+// Allocates everything, builds the potential and the initial state and fixes
+// the time step. Notes for the reader go to `log` (may be nullptr). All memory
+// is taken here. False if the run cannot be made: `why` then holds the reason
+// and nothing is left allocated.
 inline bool run_create(Run& r, const Config& cfg, std::FILE* log, char why[kTextLen]) {
     r = Run{};
     if (!config_check(cfg, why)) {
@@ -185,9 +185,9 @@ inline bool run_create(Run& r, const Config& cfg, std::FILE* log, char why[kText
     for (long i = 0; i < r.g.N; ++i) {
         r.max_abs_V = std::fmax(r.max_abs_V, std::fabs(r.V[i]));
     }
-    refusal = packet_fill(r.g, par, r.fft, cfg.packet, r.psi);
+    refusal = packet_fill(r.g, par, r.fft, cfg.packet, cfg.npacket, r.psi);
     if (refusal != nullptr) {
-        std::snprintf(why, kTextLen, "packet '%s': %s", cfg.packet.shape->name, refusal);
+        std::snprintf(why, kTextLen, "initial state: %s", refusal);
         run_destroy(r);
         return false;
     }
@@ -237,10 +237,12 @@ inline bool run_create(Run& r, const Config& cfg, std::FILE* log, char why[kText
                      r.g.n[0], r.g.n[1], r.g.n[2], r.g.L[0], r.g.L[1], r.g.L[2], r.g.h[0], r.g.h[1], r.g.h[2]);
         std::fprintf(log, "# m c^2 %.6g, Compton length hbar/mc %.6g, Zitterbewegung period pi hbar/mc^2 %.6g\n",
                      mc2, par.hbar / (par.m * par.c), kPi * par.hbar / mc2);
-        double v0[3];
-        group_velocity(par, cfg.packet.k0, v0);
-        std::fprintf(log, "# a packet of wavevector k0 moves with the velocity %s = %.9g %.9g %.9g\n",
-                     par.equation == kSchroedinger ? "hbar k0 / m" : "c^2 p / E", v0[0], v0[1], v0[2]);
+        for (int n = 0; n < cfg.npacket; ++n) {
+            double v0[3];
+            group_velocity(par, cfg.packet[n].k0, v0);
+            std::fprintf(log, "# packet %d: the wavevector k0 stands for the velocity %s = %.9g %.9g %.9g\n", n + 1,
+                         par.equation == kSchroedinger ? "hbar k0 / m" : "c^2 p / E", v0[0], v0[1], v0[2]);
+        }
         std::fprintf(log, "# dt %.6g, %ld steps, a row every %ld steps, total time %.6g\n",
                      r.dt, r.steps, r.every, r.dt * static_cast<double>(r.steps));
     }

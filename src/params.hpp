@@ -13,9 +13,13 @@
 //                  n = 64 32 1                                --n 64 32 1
 //                  spinor = 1 i 0 0                           --spinor 1 i 0 0
 //                  packet = ring s=0.4 M=1                    --packet ring s=0.4 M=1
+//                  plus = gauss sz=1                          --plus gauss sz=1
 //                  pot = gauss V0=-9 w=1                      --pot gauss V0=-9 w=1
 // `pot` may be repeated; the terms add up, and `pot = none` forgets those given
-// so far. `#` starts a comment in a file.
+// so far. `plus` adds a packet: the initial wave function is the sum of the
+// packets, and the packet lines that follow (packet, r0, k0, spinor, basis)
+// describe the new one; `plus = none` keeps the first packet only. `#` starts
+// a comment in a file.
 //
 // Nothing in this file stops the program: a value that cannot be accepted is
 // answered with the reason, and the caller decides what to do with it.
@@ -29,13 +33,15 @@
 namespace dirac {
 
 constexpr int kMaxTerms = 16;
+constexpr int kMaxPackets = 8;
 constexpr int kTextLen = 256;
 
 struct Config {
     int n[3];
     double L[3];
     Params par;
-    Packet packet;
+    Packet packet[kMaxPackets];  // the initial wave function is their sum
+    int npacket;                 // at least one; the lines of a packet describe the last
     PotTerm pot[kMaxTerms];
     int npot;
     int stepper;       // 0 split, 1 rk4
@@ -60,7 +66,8 @@ inline Config config_default() {
     c.n[0] = 1; c.n[1] = 1; c.n[2] = 1024;
     c.L[0] = 1.0; c.L[1] = 1.0; c.L[2] = 80.0;
     c.par = Params{1.0, 1.0, kSpeedOfLightAu};
-    c.packet = packet_of(&kEnvelopes[0]);
+    c.packet[0] = packet_of(&kEnvelopes[0]);
+    c.npacket = 1;
     c.stepper = 0;
     c.fd = 6;
     c.span = 20.0;
@@ -91,7 +98,7 @@ struct ParDesc {
     const char* name;
     const char* group;
     ParKind kind;
-    std::size_t offset;   // of the field in Config
+    std::size_t offset;   // of the field in Config (kParams) or in Packet (kPacketParams)
     const char* choices;  // Choice only: words separated by '|'
     const char* help;
 };
@@ -105,14 +112,6 @@ inline const ParDesc kParams[] = {
     {"c", "physics", ParKind::Real, DIRAC_AT(par.c), nullptr, "speed of light"},
     {"m", "physics", ParKind::Real, DIRAC_AT(par.m), nullptr, "mass"},
     {"hbar", "physics", ParKind::Real, DIRAC_AT(par.hbar), nullptr, "Planck constant"},
-    {"r0", "packet", ParKind::Vec3, DIRAC_AT(packet.r0), nullptr, "centre of the packet"},
-    {"k0", "packet", ParKind::Vec3, DIRAC_AT(packet.k0), nullptr,
-     "mean wavevector: the packet carries the momentum hbar k0 and moves with the group velocity"},
-    {"spinor", "packet", ParKind::Spinor, DIRAC_AT(packet.spinor), nullptr,
-     "the four amplitudes w1 w2 w3 w4 of Psi(r,0) = f(r) w, complex (1, -0.5, i, 1+2i); only their ratios matter"},
-    {"basis", "packet", ParKind::Choice, DIRAC_AT(packet.basis), "components|energy",
-     "what they are amplitudes of. components: psi1..psi4 themselves; "
-     "energy: the free solutions, E>0 spin up, down, then E<0 up, down"},
     {"stepper", "time", ParKind::Choice, DIRAC_AT(stepper), "split|rk4", "time integrator"},
     {"fd", "time", ParKind::Int, DIRAC_AT(fd), nullptr, "finite-difference order 2, 4 or 6 (rk4 only)"},
     {"span", "time", ParKind::Real, DIRAC_AT(span), nullptr, "total time of the run (0: prepare the state, write one row)"},
@@ -135,13 +134,33 @@ inline const ParDesc kParams[] = {
 #undef DIRAC_AT
 constexpr int kNumParams = static_cast<int>(sizeof(kParams) / sizeof(kParams[0]));
 
+// The parameters of one packet (the shape and its numbers come with the line
+// `packet = SHAPE ...`). They describe the last packet given: the first one,
+// until a line `plus` adds another.
+#define DIRAC_PK(field) offsetof(Packet, field)
+inline const ParDesc kPacketParams[] = {
+    {"r0", "packet", ParKind::Vec3, DIRAC_PK(r0), nullptr, "centre of the packet"},
+    {"k0", "packet", ParKind::Vec3, DIRAC_PK(k0), nullptr,
+     "mean wavevector: the packet carries the momentum hbar k0 and moves with the group velocity"},
+    {"spinor", "packet", ParKind::Spinor, DIRAC_PK(spinor), nullptr,
+     "the four amplitudes w1 w2 w3 w4 of the packet f(r) w, complex (1, -0.5, i, 1+2i). Psi is normalised: "
+     "a factor common to all packets does not matter; between packets |w|^2 is the weight, the phase of w the phase"},
+    {"basis", "packet", ParKind::Choice, DIRAC_PK(basis), "components|energy",
+     "what they are amplitudes of. components: psi1..psi4 themselves; "
+     "energy: the free solutions, E>0 spin up, down, then E<0 up, down"},
+};
+#undef DIRAC_PK
+constexpr int kNumPacketParams = static_cast<int>(sizeof(kPacketParams) / sizeof(kPacketParams[0]));
+
+// The field that d describes in the record at `base` (a Config for kParams, a
+// Packet for kPacketParams).
 template <class T>
-inline T* par_ptr(Config& c, const ParDesc& d) {
-    return reinterpret_cast<T*>(reinterpret_cast<char*>(&c) + d.offset);
+inline T* par_ptr(void* base, const ParDesc& d) {
+    return reinterpret_cast<T*>(static_cast<char*>(base) + d.offset);
 }
 template <class T>
-inline const T* par_ptr(const Config& c, const ParDesc& d) {
-    return reinterpret_cast<const T*>(reinterpret_cast<const char*>(&c) + d.offset);
+inline const T* par_ptr(const void* base, const ParDesc& d) {
+    return reinterpret_cast<const T*>(static_cast<const char*>(base) + d.offset);
 }
 
 // ------------------------------------------------------------------ reading
@@ -234,26 +253,97 @@ inline const char* set_pairs(int ntok, const char* const* tok, Setter set) {
     return nullptr;
 }
 
+// Stores the value `tok` in the field that d describes, in the record at
+// `base`. Returns nullptr, or what is wrong (the field is then unchanged).
+inline const char* par_set(void* base, const ParDesc& d, int ntok, const char* const* tok) {
+    const int want = (d.kind == ParKind::Spinor) ? 4 : (d.kind == ParKind::Vec3 || d.kind == ParKind::Int3) ? 3 : 1;
+    if (ntok != want) {
+        return want == 4 ? "four values are expected" : want == 3 ? "three values are expected" : "one value is expected";
+    }
+    double v[3] = {};
+    switch (d.kind) {
+        case ParKind::Spinor: {
+            cplx w[4];
+            for (int k = 0; k < 4; ++k) {
+                if (!parse_complex(tok[k], w[k])) return "not a complex number (write 1, -0.5, i, 1+2i)";
+            }
+            for (int k = 0; k < 4; ++k) par_ptr<cplx>(base, d)[k] = w[k];
+            return nullptr;
+        }
+        case ParKind::Text:
+            if (std::strlen(tok[0]) >= static_cast<std::size_t>(kTextLen)) return "the name is too long";
+            std::strcpy(par_ptr<char>(base, d), tok[0]);
+            return nullptr;
+        case ParKind::Choice: {
+            const int index = choice_index(d.choices, tok[0]);
+            if (index < 0) return "not one of the allowed words";
+            *par_ptr<int>(base, d) = index;
+            return nullptr;
+        }
+        case ParKind::OptReal:
+            if (std::strcmp(tok[0], "auto") == 0) {
+                *par_ptr<double>(base, d) = std::nan("");
+                return nullptr;
+            }
+            break;
+        default:
+            break;
+    }
+    for (int k = 0; k < want; ++k) {
+        if (!parse_number(tok[k], v[k])) return "not a number";
+    }
+    switch (d.kind) {
+        case ParKind::Real:
+        case ParKind::OptReal: *par_ptr<double>(base, d) = v[0]; break;
+        case ParKind::Int: *par_ptr<int>(base, d) = static_cast<int>(v[0]); break;
+        case ParKind::Long: *par_ptr<long>(base, d) = static_cast<long>(v[0]); break;
+        case ParKind::Vec3: for (int k = 0; k < 3; ++k) par_ptr<double>(base, d)[k] = v[k]; break;
+        case ParKind::Int3: for (int k = 0; k < 3; ++k) par_ptr<int>(base, d)[k] = static_cast<int>(v[k]); break;
+        default: break;
+    }
+    return nullptr;
+}
+
 // Applies one `name = tokens` assignment. Returns nullptr, or what is wrong
 // (the configuration is then unchanged).
 inline const char* config_set(Config& c, const char* name, int ntok, const char* const* tok) {
     if (ntok < 1) {
         return "a value is missing";
     }
+    Packet& last = c.packet[c.npacket - 1];  // the packet the packet lines describe
     if (std::strcmp(name, "packet") == 0) {
         const Envelope* shape = envelope_find(tok[0]);
         if (shape == nullptr) {
             return "no packet shape of that name";
         }
         // the shape changes; where the packet is, how it moves and its spinor stay
-        Packet pk = c.packet;
+        Packet pk = last;
         pk.shape = shape;
         for (int i = 0; i < kEnvMaxPar; ++i) {
             pk.p[i] = (i < shape->npar) ? shape->def[i] : 0.0;
         }
         const char* why = set_pairs(ntok - 1, tok + 1, [&](const char* k, double v) { return packet_set(pk, k, v); });
         if (why == nullptr) {
-            c.packet = pk;
+            last = pk;
+        }
+        return why;
+    }
+    if (std::strcmp(name, "plus") == 0) {
+        if (std::strcmp(tok[0], "none") == 0) {
+            c.npacket = 1;  // forget the packets added so far
+            return (ntok == 1) ? nullptr : "`none` takes no parameters";
+        }
+        if (c.npacket == kMaxPackets) {
+            return "too many packets";
+        }
+        const Envelope* shape = envelope_find(tok[0]);
+        if (shape == nullptr) {
+            return "no packet shape of that name";
+        }
+        Packet pk = packet_of(shape);  // at the origin, at rest, positive energy, spin up
+        const char* why = set_pairs(ntok - 1, tok + 1, [&](const char* k, double v) { return packet_set(pk, k, v); });
+        if (why == nullptr) {
+            c.packet[c.npacket++] = pk;
         }
         return why;
     }
@@ -277,56 +367,14 @@ inline const char* config_set(Config& c, const char* name, int ntok, const char*
         return why;
     }
     for (int i = 0; i < kNumParams; ++i) {
-        const ParDesc& d = kParams[i];
-        if (std::strcmp(name, d.name) != 0) {
-            continue;
+        if (std::strcmp(name, kParams[i].name) == 0) {
+            return par_set(&c, kParams[i], ntok, tok);
         }
-        const int want = (d.kind == ParKind::Spinor) ? 4 : (d.kind == ParKind::Vec3 || d.kind == ParKind::Int3) ? 3 : 1;
-        if (ntok != want) {
-            return want == 4 ? "four values are expected" : want == 3 ? "three values are expected" : "one value is expected";
+    }
+    for (int i = 0; i < kNumPacketParams; ++i) {
+        if (std::strcmp(name, kPacketParams[i].name) == 0) {
+            return par_set(&last, kPacketParams[i], ntok, tok);
         }
-        double v[3] = {};
-        switch (d.kind) {
-            case ParKind::Spinor: {
-                cplx w[4];
-                for (int k = 0; k < 4; ++k) {
-                    if (!parse_complex(tok[k], w[k])) return "not a complex number (write 1, -0.5, i, 1+2i)";
-                }
-                for (int k = 0; k < 4; ++k) par_ptr<cplx>(c, d)[k] = w[k];
-                return nullptr;
-            }
-            case ParKind::Text:
-                if (std::strlen(tok[0]) >= static_cast<std::size_t>(kTextLen)) return "the name is too long";
-                std::strcpy(par_ptr<char>(c, d), tok[0]);
-                return nullptr;
-            case ParKind::Choice: {
-                const int index = choice_index(d.choices, tok[0]);
-                if (index < 0) return "not one of the allowed words";
-                *par_ptr<int>(c, d) = index;
-                return nullptr;
-            }
-            case ParKind::OptReal:
-                if (std::strcmp(tok[0], "auto") == 0) {
-                    *par_ptr<double>(c, d) = std::nan("");
-                    return nullptr;
-                }
-                break;
-            default:
-                break;
-        }
-        for (int k = 0; k < want; ++k) {
-            if (!parse_number(tok[k], v[k])) return "not a number";
-        }
-        switch (d.kind) {
-            case ParKind::Real:
-            case ParKind::OptReal: *par_ptr<double>(c, d) = v[0]; break;
-            case ParKind::Int: *par_ptr<int>(c, d) = static_cast<int>(v[0]); break;
-            case ParKind::Long: *par_ptr<long>(c, d) = static_cast<long>(v[0]); break;
-            case ParKind::Vec3: for (int k = 0; k < 3; ++k) par_ptr<double>(c, d)[k] = v[k]; break;
-            case ParKind::Int3: for (int k = 0; k < 3; ++k) par_ptr<int>(c, d)[k] = static_cast<int>(v[k]); break;
-            default: break;
-        }
-        return nullptr;
     }
     return "no such parameter";
 }
@@ -350,10 +398,12 @@ inline bool config_check(const Config& c, char why[kTextLen]) {
         return false;
     }
     const Grid g = grid_make(c.n, c.L);
-    w = packet_check(g, c.par, c.packet);
-    if (w != nullptr) {
-        std::snprintf(why, kTextLen, "packet '%s': %s", c.packet.shape->name, w);
-        return false;
+    for (int n = 0; n < c.npacket; ++n) {
+        w = packet_check(g, c.par, c.packet[n]);
+        if (w != nullptr) {
+            std::snprintf(why, kTextLen, "packet %d '%s': %s", n + 1, c.packet[n].shape->name, w);
+            return false;
+        }
     }
     for (int t = 0; t < c.npot; ++t) {
         w = c.pot[t].shape->check(g, c.pot[t].p);
@@ -412,35 +462,36 @@ inline int complex_format(cplx z, char* out, std::size_t cap) {
     return std::snprintf(out, cap, "%.12g%+.12gi", z.re, z.im);
 }
 
-// The value of one parameter as it is written in a config file.
-inline void par_format(const Config& c, const ParDesc& d, char* out, std::size_t cap) {
+// The value of the field that d describes, in the record at `base`, as it is
+// written in a config file.
+inline void par_format(const void* base, const ParDesc& d, char* out, std::size_t cap) {
     switch (d.kind) {
         case ParKind::Spinor: {
             std::size_t len = 0;
             for (int k = 0; k < 4 && len + 1 < cap; ++k) {
                 if (k > 0) out[len++] = ' ';
-                const int n = complex_format(par_ptr<cplx>(c, d)[k], out + len, cap - len);
+                const int n = complex_format(par_ptr<cplx>(base, d)[k], out + len, cap - len);
                 len += static_cast<std::size_t>(n > 0 ? n : 0);
             }
             break;
         }
-        case ParKind::Real: std::snprintf(out, cap, "%.12g", *par_ptr<double>(c, d)); break;
+        case ParKind::Real: std::snprintf(out, cap, "%.12g", *par_ptr<double>(base, d)); break;
         case ParKind::OptReal: {
-            const double v = *par_ptr<double>(c, d);
+            const double v = *par_ptr<double>(base, d);
             if (std::isnan(v)) std::snprintf(out, cap, "auto");
             else std::snprintf(out, cap, "%.12g", v);
             break;
         }
-        case ParKind::Int: std::snprintf(out, cap, "%d", *par_ptr<int>(c, d)); break;
-        case ParKind::Long: std::snprintf(out, cap, "%ld", *par_ptr<long>(c, d)); break;
+        case ParKind::Int: std::snprintf(out, cap, "%d", *par_ptr<int>(base, d)); break;
+        case ParKind::Long: std::snprintf(out, cap, "%ld", *par_ptr<long>(base, d)); break;
         case ParKind::Vec3:
-            std::snprintf(out, cap, "%.12g %.12g %.12g", par_ptr<double>(c, d)[0], par_ptr<double>(c, d)[1], par_ptr<double>(c, d)[2]);
+            std::snprintf(out, cap, "%.12g %.12g %.12g", par_ptr<double>(base, d)[0], par_ptr<double>(base, d)[1], par_ptr<double>(base, d)[2]);
             break;
         case ParKind::Int3:
-            std::snprintf(out, cap, "%d %d %d", par_ptr<int>(c, d)[0], par_ptr<int>(c, d)[1], par_ptr<int>(c, d)[2]);
+            std::snprintf(out, cap, "%d %d %d", par_ptr<int>(base, d)[0], par_ptr<int>(base, d)[1], par_ptr<int>(base, d)[2]);
             break;
-        case ParKind::Choice: choice_word(d.choices, *par_ptr<int>(c, d), out, cap); break;
-        case ParKind::Text: std::snprintf(out, cap, "%s", par_ptr<char>(c, d)); break;
+        case ParKind::Choice: choice_word(d.choices, *par_ptr<int>(base, d), out, cap); break;
+        case ParKind::Text: std::snprintf(out, cap, "%s", par_ptr<char>(base, d)); break;
     }
 }
 
@@ -474,20 +525,29 @@ inline void config_write(std::FILE* f, const Config& c, const char* prefix) {
         if (std::strcmp(group, d.group) != 0) {
             group = d.group;
             if (std::strcmp(group, "time") == 0) {
-                // module lines sit between the packet group and the time group
-                std::fprintf(f, "%spacket = ", prefix);
-                module_write(f, c.packet.shape->name, c.packet.shape->npar, c.packet.shape->par, c.packet.p);
+                // the packets and the terms of the potential sit between the
+                // physics group and the time group
+                for (int n = 0; n < c.npacket; ++n) {
+                    const Packet& pk = c.packet[n];
+                    std::fprintf(f, "%s%s = ", prefix, n == 0 ? "packet" : "plus");
+                    module_write(f, pk.shape->name, pk.shape->npar, pk.shape->par, pk.p);
+                    for (int k = 0; k < kNumPacketParams; ++k) {
+                        char value[kTextLen];
+                        par_format(&pk, kPacketParams[k], value, sizeof value);
+                        std::fprintf(f, "%s%s = %s\n", prefix, kPacketParams[k].name, value);
+                    }
+                }
                 for (int t = 0; t < c.npot; ++t) {
                     std::fprintf(f, "%spot = ", prefix);
                     module_write(f, c.pot[t].shape->name, c.pot[t].shape->npar, c.pot[t].shape->par, c.pot[t].p);
                 }
             }
         }
-        if (d.kind == ParKind::Text && par_ptr<char>(c, d)[0] == '\0') {
+        if (d.kind == ParKind::Text && par_ptr<char>(&c, d)[0] == '\0') {
             continue;
         }
         char value[kTextLen];
-        par_format(c, d, value, sizeof value);
+        par_format(&c, d, value, sizeof value);
         std::fprintf(f, "%s%s = %s\n", prefix, d.name, value);
     }
 }
@@ -510,19 +570,38 @@ inline void config_diff(const Config& before, const Config& now, char* out, std:
         if (std::strcmp(d.group, "output") == 0) {
             continue;
         }
-        par_format(before, d, a, sizeof a);
-        par_format(now, d, b, sizeof b);
+        par_format(&before, d, a, sizeof a);
+        par_format(&now, d, b, sizeof b);
         if (std::strcmp(a, b) != 0) {
             add(d.name, "", b);
         }
     }
-    if (before.packet.shape != now.packet.shape) {
-        add("packet", "", now.packet.shape->name);
-    } else {
-        for (int k = 0; k < now.packet.shape->npar; ++k) {
-            if (before.packet.p[k] != now.packet.p[k]) {
-                module_par_format(now.packet.shape->par[k], now.packet.p[k], b, sizeof b);
-                add("packet", now.packet.shape->par[k], b);
+    // the first packet is named as in a config file (r0, packet.sz), the
+    // others by their number (packet2.r0, packet2.sz)
+    if (before.npacket != now.npacket) {
+        std::snprintf(b, sizeof b, "%d", now.npacket);
+        add("packets", "", b);
+    }
+    for (int n = 0; n < now.npacket && n < before.npacket; ++n) {
+        const Packet& p0 = before.packet[n];
+        const Packet& p1 = now.packet[n];
+        char pre[16];
+        std::snprintf(pre, sizeof pre, n == 0 ? "packet" : "packet%d", n + 1);
+        for (int k = 0; k < kNumPacketParams; ++k) {
+            par_format(&p0, kPacketParams[k], a, sizeof a);
+            par_format(&p1, kPacketParams[k], b, sizeof b);
+            if (std::strcmp(a, b) != 0) {
+                add(n == 0 ? kPacketParams[k].name : pre, n == 0 ? "" : kPacketParams[k].name, b);
+            }
+        }
+        if (p0.shape != p1.shape) {
+            add(pre, "", p1.shape->name);
+            continue;
+        }
+        for (int k = 0; k < p1.shape->npar; ++k) {
+            if (p0.p[k] != p1.p[k]) {
+                module_par_format(p1.shape->par[k], p1.p[k], b, sizeof b);
+                add(pre, p1.shape->par[k], b);
             }
         }
     }
@@ -549,14 +628,24 @@ inline void config_diff(const Config& before, const Config& now, char* out, std:
 inline void config_help(std::FILE* f) {
     std::fprintf(f, "Parameters (group, name, default):\n");
     const Config c = config_default();
-    for (int i = 0; i < kNumParams; ++i) {
-        const ParDesc& d = kParams[i];
+    auto row = [&](const void* base, const ParDesc& d) {
         char value[kTextLen];
-        par_format(c, d, value, sizeof value);
+        par_format(base, d, value, sizeof value);
         std::fprintf(f, "  %-9s %-14s %-16s %s%s%s%s\n", d.group, d.name, value, d.help,
                      d.choices != nullptr ? "  (" : "", d.choices != nullptr ? d.choices : "", d.choices != nullptr ? ")" : "");
+    };
+    for (int i = 0; i < kNumParams; ++i) {
+        if (std::strcmp(kParams[i].group, "time") == 0 && std::strcmp(kParams[i - 1].group, "time") != 0) {
+            for (int k = 0; k < kNumPacketParams; ++k) {
+                row(&c.packet[0], kPacketParams[k]);  // between the physics and the time group
+            }
+        }
+        row(&c, kParams[i]);
     }
-    std::fprintf(f, "\npacket = SHAPE [name=number ...]     the envelope of the initial packet\n");
+    std::fprintf(f, "\npacket = SHAPE [name=number ...]     the envelope of the packet; r0, k0, spinor, basis place it\n"
+                    "plus = SHAPE [name=number ...]       adds a packet: the initial wave function is the sum of the\n"
+                    "                                     packets, normalised; the packet lines that follow describe\n"
+                    "                                     the new one. `plus = none` keeps the first packet only\n");
     for (int s = 0; s < kNumEnvelopes; ++s) {
         std::fprintf(f, "  %-8s %s\n           ", kEnvelopes[s].name, kEnvelopes[s].what);
         module_write(f, "", kEnvelopes[s].npar, kEnvelopes[s].par, kEnvelopes[s].def);

@@ -64,6 +64,7 @@ Ready-made runs are in `configs/`:
 | `fast_barrier.cfg` | that packet meeting a barrier between its two kinetic energies: reflected by the Dirac equation, passed by Schroedinger's |
 | `klein.cfg` | that packet meeting a step higher than its energy plus `m c^2`: part of it enters by the Dirac equation (Klein), none by Schroedinger's |
 | `zitterbewegung.cfg` | a packet with empty lower components at `c = 1`: the trembling and its cause |
+| `two_packets.cfg` | one electron in two packets running into each other: fringes where they meet, none if their spins are opposite |
 | `well.cfg` | 2D, a packet passing through a shallow round well: spin up and down are deflected oppositely |
 | `flyby.cfg` | 2D, a packet hitting a narrow deep well, with a detector |
 | `ring_current.cfg` | 2D, the stationary p-like state of a round well (energy filter) |
@@ -74,7 +75,8 @@ The run has three ingredients, and the code keeps them apart:
 
 - **the initial state** - one function of position (an envelope chosen from
   the modules in `src/packets/`, placed at `r0`, carrying the
-  wavevector `k0`) times four amplitudes, the `spinor`;
+  wavevector `k0`) times four amplitudes, the `spinor`; or a sum of such
+  packets;
 - **the local term** `V(r)` - a sum of terms, each a shape from the modules
   in `src/potentials/` with its own numbers;
 - **the kinetic operator** `T`, which is the equation: `c alpha.p +
@@ -92,12 +94,12 @@ The equation is of first order in time, so the wave function at `t = 0` is all
 the initial data there is: four complex functions of position. A run builds
 them as
 
-    Psi_a(r, 0) = f(r) w_a,   a = 1..4,     f(r) = envelope(r - r0) exp(i k0.(r - r0))
+    Psi_a(r, 0) = f(r) w_a,   a = 1..4,     f(r) = envelope(r - r0) exp(i k0.(r - r0)) / |envelope|
 
 `r0`, `k0` and the widths in `packet` have three numbers each because they are
 vectors in space; `spinor` has four because the wave function has four
-components. The amplitudes are complex (`1`, `-0.5`, `i`, `1+2i`), and only
-their ratios matter: the wave function is normalised afterwards.
+components. The amplitudes are complex (`1`, `-0.5`, `i`, `1+2i`); for one
+packet only their ratios matter: the wave function is normalised afterwards.
 
 | `spinor` | with `basis = energy` (the default) |
 |---|---|
@@ -120,6 +122,25 @@ Dirac equation, `p / m` for the Schroedinger equation (in atomic units and far
 below `c` both are numerically `k0`). The log of a run prints it, the window
 shows it under `k0`, and the columns `vx vy vz` give the mean velocity the
 state really has.
+
+The equation is linear, so a sum of packets is a wave function too. `plus`
+adds a packet; the lines that follow it describe the new one:
+
+    packet = gauss sz=1.5           # packet 1
+    r0 = 0 0 -10
+    k0 = 0 0 2
+    spinor = 1 0 0 0
+    plus = gauss sz=1.5             # packet 2: Psi = (packet 1 + packet 2) / N
+    r0 = 0 0 10
+    k0 = 0 0 -2
+    spinor = 1 0 0 0
+
+It is one electron, in a superposition of being in each packet. Each envelope
+is normalised, so `|w|^2` of a packet is its weight where the packets do not
+overlap, and the phase of `w` is its phase at its centre; where they overlap
+they interfere (`two_packets.cfg`). On the command line, `--r0`, `--spinor`
+and the other packet options act on the last packet; `plus = none` keeps the
+first one only. In the window, `add a packet` and `remove` do the same.
 
 ## The same system by the Schroedinger equation
 
@@ -229,7 +250,7 @@ depths, widths or spins, and prints a table.
 | `src/kinetic.hpp` | the kinetic operator `T` of each equation in Fourier space and its exponential | pointwise kernel |
 | `src/potential.hpp` | the local term `V` as a sum of terms: the form of a shape module, and filling `V` on the grid | host |
 | `src/potentials/*.hpp`, `src/potentials.hpp` | one shape of `V` per file (`gauss`, `tube`, `helix`, `coulomb`, `slab`), and their list | host |
-| `src/packet.hpp` | the initial condition: the form of an envelope module, and filling `Psi` = envelope times spinor | host |
+| `src/packet.hpp` | the initial condition: the form of an envelope module, and filling `Psi` = a sum of envelopes times spinors | host |
 | `src/packets/*.hpp`, `src/packets.hpp` | one envelope per file (`gauss`, `ring`), and their list | host |
 | `src/split.hpp` | split-operator step (main integrator) | two pointwise kernels + FFT |
 | `src/fft.hpp` | Fourier transform over the active axes | replaced by cuFFT |

@@ -357,31 +357,31 @@ void row_begin(const char* name, const char* help) {
     ImGui::SetNextItemWidth(-FLT_MIN);
 }
 
-void edit_param(Config& c, const ParDesc& d) {
+void edit_param(void* base, const ParDesc& d) {
     row_begin(d.name, d.help);
     char id[80];
     std::snprintf(id, sizeof id, "##%s", d.name);
     switch (d.kind) {
-        case ParKind::Real: ImGui::InputDouble(id, par_ptr<double>(c, d), 0.0, 0.0, "%.12g"); break;
+        case ParKind::Real: ImGui::InputDouble(id, par_ptr<double>(base, d), 0.0, 0.0, "%.12g"); break;
         case ParKind::OptReal: {
             // a number or the word `auto`, read by the parser of the config file
             char text[64];
-            par_format(c, d, text, sizeof text);
+            par_format(base, d, text, sizeof text);
             if (ImGui::InputText(id, text, sizeof text)) {
                 const char* tok[1] = {text};
-                config_set(c, d.name, 1, tok);
+                par_set(base, d, 1, tok);
             }
             help_tip("a number, or auto");
             break;
         }
-        case ParKind::Int: ImGui::InputInt(id, par_ptr<int>(c, d), 0); break;
+        case ParKind::Int: ImGui::InputInt(id, par_ptr<int>(base, d), 0); break;
         case ParKind::Long: {
-            long long v = *par_ptr<long>(c, d);
-            if (ImGui::InputScalar(id, ImGuiDataType_S64, &v)) *par_ptr<long>(c, d) = static_cast<long>(v);
+            long long v = *par_ptr<long>(base, d);
+            if (ImGui::InputScalar(id, ImGuiDataType_S64, &v)) *par_ptr<long>(base, d) = static_cast<long>(v);
             break;
         }
-        case ParKind::Vec3: ImGui::InputScalarN(id, ImGuiDataType_Double, par_ptr<double>(c, d), 3, nullptr, nullptr, "%.12g"); break;
-        case ParKind::Int3: ImGui::InputInt3(id, par_ptr<int>(c, d)); break;
+        case ParKind::Vec3: ImGui::InputScalarN(id, ImGuiDataType_Double, par_ptr<double>(base, d), 3, nullptr, nullptr, "%.12g"); break;
+        case ParKind::Int3: ImGui::InputInt3(id, par_ptr<int>(base, d)); break;
         case ParKind::Choice: {
             char items[128];
             std::snprintf(items, sizeof items - 1, "%s", d.choices);
@@ -390,13 +390,13 @@ void edit_param(Config& c, const ParDesc& d) {
                 if (items[i] == '|') items[i] = '\0';
             }
             items[len + 1] = '\0';
-            ImGui::Combo(id, par_ptr<int>(c, d), items);
+            ImGui::Combo(id, par_ptr<int>(base, d), items);
             break;
         }
-        case ParKind::Text: ImGui::InputText(id, par_ptr<char>(c, d), kTextLen); break;
+        case ParKind::Text: ImGui::InputText(id, par_ptr<char>(base, d), kTextLen); break;
         case ParKind::Spinor: {
             // one line per amplitude: its real and its imaginary part
-            cplx* w = par_ptr<cplx>(c, d);
+            cplx* w = par_ptr<cplx>(base, d);
             for (int k = 0; k < 4; ++k) {
                 ImGui::PushID(k);
                 ImGui::SetNextItemWidth(-FLT_MIN);
@@ -410,10 +410,10 @@ void edit_param(Config& c, const ParDesc& d) {
 }
 
 // Under k0: the velocity it stands for.
-void show_velocity(const Config& c) {
+void show_velocity(const Params& par, const Packet& pk) {
     double v[3];
-    group_velocity(c.par, c.packet.k0, v);
-    row_begin("velocity", c.par.equation == kSchroedinger
+    group_velocity(par, pk.k0, v);
+    row_begin("velocity", par.equation == kSchroedinger
                               ? "of a packet with the wavevector k0: hbar k0 / m. It follows from k0 and is not set separately."
                               : "of a packet with the wavevector k0: c^2 p / E with p = hbar k0 (positive energy). "
                                 "It follows from k0 and is not set separately.");
@@ -443,26 +443,66 @@ bool table_begin(const char* id) {
     return true;
 }
 
-void edit_packet(Config& c) {
-    if (!table_begin("envelope")) return;
-    row_begin("packet", "the envelope of the initial packet");
-    int shape = static_cast<int>(c.packet.shape - kEnvelopes);
-    if (ImGui::BeginCombo("##shape", c.packet.shape->name)) {
+// One packet: where it is, how it moves, its spinor, then its envelope.
+void edit_packet(const Params& par, Packet& pk) {
+    if (!table_begin("packet")) return;
+    for (int k = 0; k < kNumPacketParams; ++k) {
+        edit_param(&pk, kPacketParams[k]);
+        if (std::strcmp(kPacketParams[k].name, "k0") == 0) show_velocity(par, pk);
+    }
+    row_begin("envelope", "the envelope of the packet");
+    int shape = static_cast<int>(pk.shape - kEnvelopes);
+    if (ImGui::BeginCombo("##shape", pk.shape->name)) {
         for (int s = 0; s < kNumEnvelopes; ++s) {
             if (ImGui::Selectable(kEnvelopes[s].name, s == shape) && s != shape) {
                 const Packet fresh = packet_of(&kEnvelopes[s]);  // where it is, how it moves and its spinor stay
-                c.packet.shape = fresh.shape;
-                std::memcpy(c.packet.p, fresh.p, sizeof fresh.p);
+                pk.shape = fresh.shape;
+                std::memcpy(pk.p, fresh.p, sizeof fresh.p);
             }
             help_tip(kEnvelopes[s].what);
         }
         ImGui::EndCombo();
     }
-    help_tip(c.packet.shape->what);
-    for (int k = 0; k < c.packet.shape->npar; ++k) {
-        edit_module_par(c.packet.shape->par[k], c.packet.p[k]);
+    help_tip(pk.shape->what);
+    for (int k = 0; k < pk.shape->npar; ++k) {
+        edit_module_par(pk.shape->par[k], pk.p[k]);
     }
     ImGui::EndTable();
+}
+
+// The packets whose sum is the initial wave function. A single packet is shown
+// without a number.
+void edit_packets(Config& c) {
+    int remove = -1;
+    for (int n = 0; n < c.npacket; ++n) {
+        ImGui::PushID(n);
+        if (c.npacket > 1) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(rgb(kInkSoft), "%d  %s", n + 1, c.packet[n].shape->name);
+            ImGui::SameLine();  // at the right edge, and not beyond it
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize("remove").x
+                                 - 2.0f * ImGui::GetStyle().FramePadding.x);
+            if (ImGui::SmallButton("remove")) remove = n;
+        }
+        edit_packet(c.par, c.packet[n]);
+        ImGui::PopID();
+    }
+    if (remove >= 0) {
+        std::memmove(&c.packet[remove], &c.packet[remove + 1], sizeof(Packet) * static_cast<std::size_t>(c.npacket - 1 - remove));
+        --c.npacket;
+    }
+    ImGui::BeginDisabled(c.npacket == kMaxPackets);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::BeginCombo("##add", "add a packet")) {
+        for (int s = 0; s < kNumEnvelopes; ++s) {
+            char line[160];
+            std::snprintf(line, sizeof line, "%s - %s", kEnvelopes[s].name, kEnvelopes[s].what);
+            if (ImGui::Selectable(line)) c.packet[c.npacket++] = packet_of(&kEnvelopes[s]);
+        }
+        ImGui::EndCombo();
+    }
+    help_tip("the initial wave function is the sum of the packets, normalised");
+    ImGui::EndDisabled();
 }
 
 void edit_potential(Config& c) {
@@ -504,7 +544,9 @@ void edit_potential(Config& c) {
     ImGui::EndDisabled();
 }
 
-// Every parameter, group by group, in the order of the table.
+// Every parameter, group by group, in the order of the table; the packets and
+// the potential between the physics group and the time group, as in a config
+// file.
 void edit_config(Config& c) {
     const char* group = "";
     bool open = false;
@@ -514,9 +556,9 @@ void edit_config(Config& c) {
         if (std::strcmp(group, next) != 0) {
             if (table) ImGui::EndTable();
             table = false;
-            if (open && std::strcmp(group, "packet") == 0) edit_packet(c);
-            if (std::strcmp(group, "packet") == 0 && ImGui::CollapsingHeader("potential", ImGuiTreeNodeFlags_DefaultOpen)) {
-                edit_potential(c);
+            if (std::strcmp(next, "time") == 0) {
+                if (ImGui::CollapsingHeader("packet", ImGuiTreeNodeFlags_DefaultOpen)) edit_packets(c);
+                if (ImGui::CollapsingHeader("potential", ImGuiTreeNodeFlags_DefaultOpen)) edit_potential(c);
             }
             group = next;
             if (i == kNumParams) break;
@@ -525,8 +567,7 @@ void edit_config(Config& c) {
             table = open && table_begin(group);
         }
         if (table) {
-            edit_param(c, kParams[i]);
-            if (std::strcmp(kParams[i].name, "k0") == 0) show_velocity(c);
+            edit_param(&c, kParams[i]);
         }
     }
 }

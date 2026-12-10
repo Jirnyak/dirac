@@ -201,7 +201,7 @@ Packet packet_make(const char* name) {
     return packet_of(shape);
 }
 void packet_init(const Grid& g, const Params& p, const Fft& fft, const Packet& pk, Field4& psi) {
-    const char* why = packet_fill(g, p, fft, pk, psi);
+    const char* why = packet_fill(g, p, fft, &pk, 1, psi);
     if (why != nullptr) {
         std::printf("test: packet '%s': %s\n", pk.shape->name, why);
         std::exit(1);
@@ -1366,6 +1366,20 @@ void test_energy_and_filter() {
 // Psi_a(r, 0) = f(r) w_a: the four amplitudes w, read as the components of Psi
 // or as the amplitudes of the free solutions. References: the amplitudes
 // themselves, the explicit Sigma matrices, sums over the momentum distribution.
+// Average of fn(k) over a Gaussian momentum distribution of mean k0 and rms
+// width sk, by quadrature (independent of the grid and of the FFT).
+template <class Fn>
+double gauss_average(double k0, double sk, Fn fn) {
+    double num = 0.0, den = 0.0;
+    for (int i = -20000; i <= 20000; ++i) {
+        const double k = k0 + 12.0 * sk * i / 20000.0;
+        const double w = std::exp(-0.5 * (k - k0) * (k - k0) / (sk * sk));
+        num += w * fn(k);
+        den += w;
+    }
+    return num / den;
+}
+
 void test_initial_condition() {
     section("14. The initial condition: four amplitudes, as components and as free solutions");
     {
@@ -1493,13 +1507,35 @@ void test_initial_condition() {
         Sim m = sim_make(1, 1, 64, 1, 1, 32.0, Params{1.0, 1.0, 10.0});
         Packet q = packet_make("gauss");
         q.spinor[0] = cplx{0.0, 0.0};
-        below("a spinor of four zeros is refused", packet_fill(m.g, m.p, m.fft, q, m.psi) != nullptr ? 0.0 : 1.0, 0.5);
+        below("a spinor of four zeros is refused", packet_fill(m.g, m.p, m.fft, &q, 1, m.psi) != nullptr ? 0.0 : 1.0, 0.5);
         q.spinor[2] = cplx{1.0, 0.0};
         below("        (0, 0, 1, 0) is accepted by the Dirac equation",
-              packet_fill(m.g, m.p, m.fft, q, m.psi) == nullptr ? 0.0 : 1.0, 0.5);
+              packet_fill(m.g, m.p, m.fft, &q, 1, m.psi) == nullptr ? 0.0 : 1.0, 0.5);
         m.p.equation = kSchroedinger;
         below("        and refused by the Schroedinger equation, which has two components",
-              packet_fill(m.g, m.p, m.fft, q, m.psi) != nullptr ? 0.0 : 1.0, 0.5);
+              packet_fill(m.g, m.p, m.fft, &q, 1, m.psi) != nullptr ? 0.0 : 1.0, 0.5);
+        sim_free(m);
+    }
+    {
+        // 1D, spin along the motion: the free solutions are Psi(k) = f(k) (cos t, sin t)
+        // on (psi1, psi3) with tan 2t = hbar k / m c, so the position variance of the
+        // density is that of f plus <(dt/dk)^2> = (hbar / 2 m c)^2 <(m c^2 / E)^4>;
+        // read as components it is that of f alone.
+        const Params p1 = {1.0, 1.0, 1.0};
+        const double sigma = 1.0, k0 = 1.0, mc2 = rest_energy(p1);
+        Sim m = sim_make(1, 1, 1024, 1, 1, 80.0, p1);
+        const double lc = p1.hbar / (p1.m * p1.c);
+        const double add = 0.25 * lc * lc * gauss_average(k0, 1.0 / (2.0 * sigma), [&](double k) {
+            const double r = mc2 / std::sqrt(p1.c * p1.c * k * k + mc2 * mc2);
+            return r * r * r * r;
+        });
+        packet_init(m.g, m.p, m.fft, gauss({0, 0, 0}, {1, 1, sigma}, {0, 0, k0}, {0, 0, 1}, true), m.psi);
+        const double w_energy = observe(m.g, m.V, m.psi).width[2];
+        packet_init(m.g, m.p, m.fft, gauss({0, 0, 0}, {1, 1, sigma}, {0, 0, k0}, {0, 0, 1}, false), m.psi);
+        const double w_comp = observe(m.g, m.V, m.psi).width[2];
+        std::printf("       c = 1, k0 = 1, sigma = 1: rms width %.10f (free solutions), %.10f (components)\n", w_energy, w_comp);
+        below("free solutions: width^2 - (sigma^2 + (lambda_C/2)^2 <(m c^2/E)^4>)", w_energy * w_energy - sigma * sigma - add, 1e-12);
+        below("        components: width - sigma", w_comp - sigma, 1e-12);
         sim_free(m);
     }
 }
@@ -1746,6 +1782,148 @@ void test_schroedinger() {
     }
 }
 
+void test_sum_of_packets() {
+    section("16. A sum of packets: one electron in a superposition");
+    {
+        // Schroedinger: two packets running into each other, against the sum of
+        // the two closed forms; at the end they overlap and interfere.
+        const Params p = {0.7, 1.3, 10.0, kSchroedinger};
+        const double sigma = 1.5, z0 = 12.0, k0 = 2.0, T = 11.0;
+        const zc a(1.0, 0.0), b(0.0, 0.5);
+        Sim s = sim_make(1, 1, 2048, 1, 1, 160.0, p);
+        Packet pk[2] = {gauss({0, 0, -z0}, {1, 1, sigma}, {0, 0, k0}, {0, 0, 1}, true),
+                        gauss({0, 0, z0}, {1, 1, sigma}, {0, 0, -k0}, {0, 0, 1}, true)};
+        pk[0].spinor[0] = cplx{a.real(), a.imag()};
+        pk[1].spinor[0] = cplx{b.real(), b.imag()};
+        const char* why = packet_fill(s.g, s.p, s.fft, pk, 2, s.psi);
+        free_propagate(s.g, s.p, s.fft, nullptr, T, s.psi);
+        double norm = 0.0, cross = 0.0, diff = 0.0;
+        for (int iz = 0; iz < s.g.n[2]; ++iz) {
+            const double z = coord(s.g, 2, iz);
+            const zc fa = a * gauss_packet(p, sigma, -z0, k0, z, T), fb = b * gauss_packet(p, sigma, z0, -k0, z, T);
+            norm += std::norm(fa + fb) * s.g.dV;
+            cross += std::fabs(2.0 * std::real(std::conj(fa) * fb)) * s.g.dV;
+        }
+        for (int iz = 0; iz < s.g.n[2]; ++iz) {
+            const double z = coord(s.g, 2, iz);
+            const zc ref = (a * gauss_packet(p, sigma, -z0, k0, z, T) + b * gauss_packet(p, sigma, z0, -k0, z, T))
+                           / std::sqrt(norm);
+            diff += std::norm(Z(s.psi.c[0][iz]) - ref) * s.g.dV;
+        }
+        std::printf("       at T = %.0f the interference term carries %.3f of the density\n", T, cross / norm);
+        below("two packets, amplitudes 1 and 0.5i: refused?", why == nullptr ? 0.0 : 1.0, 0.5);
+        below("        |psi - (a psi_a + b psi_b) / N|, L2, against the closed forms", std::sqrt(diff), 1e-12);
+        between("        the state tested interferes: |2 Re psi_a* psi_b| / |psi|^2", cross / norm, 0.1, 1.0);
+        sim_free(s);
+    }
+    {
+        // Dirac: weight 1 of an electron with spin up (free solutions) at z = -10,
+        // weight 3 of a packet with spin down and empty lower components at
+        // z = +10. In 1D along z the two spins do not mix, so every quantity
+        // below is the weighted sum of the two, with no cross terms.
+        const Params p = {1.0, 1.0, 10.0};
+        const double sigma = 1.5, sk = 1.0 / (2.0 * sigma), mc2 = rest_energy(p);
+        Sim s = sim_make(1, 1, 1024, 1, 1, 80.0, p);
+        Packet pk[2] = {gauss({0, 0, -10.0}, {1, 1, sigma}, {0, 0, 1.0}, {0, 0, 1}, true),
+                        gauss({0, 0, 10.0}, {1, 1, sigma}, {0, 0, -1.0}, {0, 0, -1}, false)};
+        for (int c = 0; c < 4; ++c) pk[1].spinor[c] = std::sqrt(3.0) * pk[1].spinor[c];
+        const char* why = packet_fill(s.g, s.p, s.fft, pk, 2, s.psi);
+        double left = 0.0;
+        for (int iz = 0; iz < s.g.n[2]; ++iz) {
+            if (coord(s.g, 2, iz) < 0.0) {
+                for (int c = 0; c < 4; ++c) left += norm2(s.psi.c[c][iz]) * s.g.dV;
+            }
+        }
+        const KObs k = observe_k(s.g, s.p, s.fft, s.psi, s.work);
+        auto E = [&](double kz) { return std::sqrt(p.c * p.c * kz * kz + mc2 * mc2); };
+        const double pm_b = gauss_average(-1.0, sk, [&](double kz) { return (E(kz) - mc2) / (2.0 * E(kz)); });
+        const double t_a = gauss_average(1.0, sk, [&](double kz) { return E(kz) - mc2; });
+        below("weights 1 and 3, energy and components basis: refused?", why == nullptr ? 0.0 : 1.0, 0.5);
+        below("        probability at z < 0 - 1/4", left - 0.25, 1e-10);  // tails across z = 0: ~3e-12
+        below("        mean spin - (1 - 3) / 4", k.mean_spin[2] + 0.5, 1e-14);
+        below("        P_minus - (3/4) <(E - m c^2) / 2E> of the second", k.p_minus - 0.75 * pm_b, 1e-12);
+        below("        kinetic - (1/4) <E - m c^2> of the first (the second has none)", k.kinetic - 0.25 * t_a, 1e-12);
+        sim_free(s);
+    }
+    {
+        // The equation is linear: the run of a sum is the sum of the runs. 2D,
+        // a well, one packet of free solutions and one of components.
+        const Params p = {1.0, 1.0, 5.0};
+        const int steps = 50;
+        const double dt = 0.01;
+        Sim s = sim_make(64, 64, 1, 16.0, 16.0, 1, p);
+        potential_init(s.g, term("gauss", {{"V0", -3.0}, {"w", 1.0}}), s.V);
+        Packet pk[2] = {gauss({-3.0, 0, 0}, {1.0, 1.2, 1}, {1.0, 0.5, 0}, {1, 0, 0}, true),
+                        gauss({3.0, 1.0, 0}, {0.8, 0.8, 1}, {-1.0, 0, 0}, {0, 0, 1}, false)};
+        pk[1].spinor[1] = cplx{1.0, 1.0};
+        pk[1].spinor[2] = cplx{0.3, 0.0};
+        double len[2];
+        for (int n = 0; n < 2; ++n) {
+            len[n] = 0.0;
+            for (int c = 0; c < 4; ++c) len[n] += norm2(pk[n].spinor[c]);
+            len[n] = std::sqrt(len[n]);
+        }
+        Field4 one[2] = {field4_alloc(s.g.N), field4_alloc(s.g.N)};
+        for (int n = 0; n < 2; ++n) {
+            packet_init(s.g, s.p, s.fft, pk[n], one[n]);
+            for (int k = 0; k < steps; ++k) split_step(s.g, s.p, s.fft, nullptr, s.V, one[n], dt);
+        }
+        packet_fill(s.g, s.p, s.fft, pk, 2, s.psi);
+        for (int k = 0; k < steps; ++k) split_step(s.g, s.p, s.fft, nullptr, s.V, s.psi, dt);
+        for (int c = 0; c < 4; ++c) {
+            for (long i = 0; i < s.g.N; ++i) one[0].c[c][i] = len[0] * one[0].c[c][i] + len[1] * one[1].c[c][i];
+        }
+        normalize(s.g, one[0]);
+        below("2D well: run of the sum - sum of the runs (|w| each, normalised), L2", l2_diff(s.g, s.psi, one[0]), 1e-12);
+        field4_free(one[0]);
+        field4_free(one[1]);
+        sim_free(s);
+    }
+    {
+        // `plus` in the grammar: each packet keeps its own lines, the lines
+        // that follow describe the last one, and a written config reads back.
+        Config c = config_default();
+        const char* lines[][5] = {{"packet", "gauss", "sz=1", nullptr},  {"r0", "0", "0", "-5", nullptr},
+                                  {"plus", "ring", "s=0.5", nullptr},    {"r0", "1", "2", "3", nullptr},
+                                  {"spinor", "0", "i", "0", "0"},        {"plus", "gauss", nullptr},
+                                  {"basis", "components", nullptr}};
+        int refused = 0;
+        for (const auto& l : lines) {
+            int ntok = 0;
+            while (ntok < 4 && l[1 + ntok] != nullptr) ++ntok;
+            refused += config_set(c, l[0], ntok, l + 1) != nullptr ? 1 : 0;
+        }
+        const bool fields = c.npacket == 3 && c.packet[0].r0[2] == -5.0 && c.packet[0].p[2] == 1.0
+                            && c.packet[1].shape == envelope_find("ring") && c.packet[1].r0[1] == 2.0
+                            && c.packet[1].spinor[1].im == 1.0 && c.packet[1].spinor[0].re == 0.0
+                            && c.packet[0].basis == kEnergy && c.packet[2].basis == kComponents
+                            && c.packet[2].r0[2] == 0.0;
+        char path[] = "/tmp/dirac_test_XXXXXX";
+        const int fd = mkstemp(path);
+        std::FILE* f = (fd >= 0) ? fdopen(fd, "w") : nullptr;
+        char diff[kTextLen] = "unwritten";
+        if (f != nullptr) {
+            config_write(f, c, "");
+            std::fclose(f);
+            Config back = config_default();
+            char why[kTextLen];
+            if (config_read_file(back, path, why)) {
+                config_diff(c, back, diff, sizeof diff);
+            } else {
+                std::snprintf(diff, sizeof diff, "%s", why);
+            }
+            std::remove(path);
+        }
+        const char* none[] = {"none"};
+        refused += config_set(c, "plus", 1, none) != nullptr ? 1 : 0;
+        below("plus: lines refused (of 8)", refused, 0.5);
+        below("        each packet holds what its own lines set", fields ? 0.0 : 1.0, 0.5);
+        if (diff[0] != '\0') std::printf("       differs after reading back: %s\n", diff);
+        below("        three packets written and read back: differences", diff[0] == '\0' ? 0.0 : 1.0, 0.5);
+        below("        plus = none keeps the first packet only", c.npacket == 1 && c.packet[0].r0[2] == -5.0 ? 0.0 : 1.0, 0.5);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -1764,6 +1942,7 @@ int main() {
     test_energy_and_filter();
     test_initial_condition();
     test_schroedinger();
+    test_sum_of_packets();
     std::printf("\n%s: %d of %d checks passed\n", g_failed == 0 ? "PASS" : "FAIL", g_checks - g_failed, g_checks);
     return g_failed == 0 ? 0 : 1;
 }
