@@ -49,7 +49,15 @@ and demands $H_0^2=c^2p^2+m^2c^4$. Expanding the square, this holds if and only 
 Numbers cannot satisfy this; matrices can (a Clifford algebra). Four mutually anticommuting Hermitian
 matrices need dimension four, so $\Psi$ has four components. We use
 $\alpha_i=\bigl(\begin{smallmatrix}0&\sigma_i\\ \sigma_i&0\end{smallmatrix}\bigr)$,
-$\beta=\mathrm{diag}(1,1,-1,-1)$, $\Sigma_i=\mathrm{diag}(\sigma_i,\sigma_i)$.
+$\beta=\mathrm{diag}(1,1,-1,-1)$, $\Sigma_i=\mathrm{diag}(\sigma_i,\sigma_i)$; in full,
+\begin{equation}
+\setlength{\arraycolsep}{3.5pt}
+\alpha_x=\begin{pmatrix}0&0&0&1\\0&0&1&0\\0&1&0&0\\1&0&0&0\end{pmatrix},\;
+\alpha_y=\begin{pmatrix}0&0&0&-i\\0&0&i&0\\0&-i&0&0\\i&0&0&0\end{pmatrix},\;
+\alpha_z=\begin{pmatrix}0&0&1&0\\0&0&0&-1\\1&0&0&0\\0&-1&0&0\end{pmatrix},\;
+\beta=\begin{pmatrix}1&0&0&0\\0&1&0&0\\0&0&-1&0\\0&0&0&-1\end{pmatrix}.
+\label{eq:matrices}
+\end{equation}
 \emph{Check:} Test 1 compares the hand-written kernels with these explicit matrices ($10^{-14}$).
 
 Written out with $\vect p=-i\hbar\nabla$, with the potential $V$ of assumption 4 and with the energy counted from
@@ -62,11 +70,40 @@ i\hbar\,\partial_t\psi_3 &= (V-2\mc)\,\psi_3 - i\hbar c\,\bigl[\partial_z\psi_1+
 i\hbar\,\partial_t\psi_4 &= (V-2\mc)\,\psi_4 - i\hbar c\,\bigl[(\partial_x+i\partial_y)\psi_1-\partial_z\psi_2\bigr].
 \label{eq:rows}
 \end{align}
-The components are ordinary functions; the $4\times4$ matrices are the constant coefficients that couple them.
+The components are ordinary functions; the $4\times4$ matrices are the constant coefficients that couple them:
+with $p_\pm=p_x\pm ip_y$ the same four equations read
+\begin{equation}
+i\hbar\,\partial_t\begin{pmatrix}\psi_1\\ \psi_2\\ \psi_3\\ \psi_4\end{pmatrix}=
+\begin{pmatrix}
+V & 0 & c\,p_z & c\,p_-\\
+0 & V & c\,p_+ & -c\,p_z\\
+c\,p_z & c\,p_- & V-2\mc & 0\\
+c\,p_+ & -c\,p_z & 0 & V-2\mc
+\end{pmatrix}
+\begin{pmatrix}\psi_1\\ \psi_2\\ \psi_3\\ \psi_4\end{pmatrix}.
+\label{eq:matrixform}
+\end{equation}
 $\psi_1,\psi_2$ are the upper pair (spin up, spin down), $\psi_3,\psi_4$ the lower pair, and the derivatives couple
 only one pair to the other. In one dimension along $z$ the system falls apart into $(\psi_1,\psi_3)$ and
 $(\psi_2,\psi_4)$, which never mix. Being of first order in time, the equations need $\Psi(\vect r,0)$ as initial
 data and nothing else (Step~\ref{st:initial}).
+
+Two conservation laws follow from \eqref{eq:rows} without solving it. Multiplying each equation by the conjugate
+of its own component, adding the four and taking the imaginary part, the terms with $V$ and $\mc$ drop out and
+\begin{equation}
+\partial_t\rho+\nabla\!\cdot\!\vect j=0,\qquad \rho=\sum_{a=1}^4|\psi_a|^2,\qquad
+\begin{aligned}
+j_x&=2c\,\mathrm{Re}\,(\psi_1^*\psi_4+\psi_2^*\psi_3),\\
+j_y&=2c\,\mathrm{Im}\,(\psi_1^*\psi_4-\psi_2^*\psi_3),\\
+j_z&=2c\,\mathrm{Re}\,(\psi_1^*\psi_3-\psi_2^*\psi_4),
+\end{aligned}
+\label{eq:continuity}
+\end{equation}
+that is, $\vect j=c\,\Psi^\dagger\vect\alpha\Psi$: the norm $\int\rho$ does not change. The current is made of
+products of an upper with a lower component and of nothing else. And since the matrix in \eqref{eq:matrixform}
+is Hermitian and does not depend on time, the energy $\langle H\rangle=\langle T\rangle+\langle V\rangle$ does not
+change either. These are the two numbers by which a run is controlled (\texttt{norm}, \texttt{energy};
+Step~\ref{st:integration} says how well the integrator keeps them).
 
 \step{2}{The free particle has two signs of energy}
 For each momentum $H_0$ has eigenvalues $\pm E$, $E=\sqrt{c^2p^2+m^2c^4}$. The positive-energy spinor is
@@ -74,6 +111,20 @@ For each momentum $H_0$ has eigenvalues $\pm E$, $E=\sqrt{c^2p^2+m^2c^4}$. The p
 u(\vect p)=\sqrt{\frac{E+\mc}{2E}}\begin{pmatrix}\chi\\[2pt] \dfrac{c\,\vect\sigma\!\cdot\!\vect p}{E+\mc}\,\chi\end{pmatrix}.
 \label{eq:u}
 \end{equation}
+Written out: for a plane wave $\Psi=w\,e^{i\vect k\cdot\vect r}e^{-i\varepsilon t/\hbar}$ with four constant numbers
+$w$, the system \eqref{eq:matrixform} with $V=0$ is four algebraic equations for $w$ ($\vect p\to\hbar\vect k$), and
+it has four solutions. With $\vect q=c\hbar\vect k$, $q_\pm=q_x\pm iq_y$ and $N=1/\sqrt{2E(E+\mc)}$,
+\begin{equation}
+u_\uparrow=N\begin{pmatrix}E+\mc\\ 0\\ q_z\\ q_+\end{pmatrix},\quad
+u_\downarrow=N\begin{pmatrix}0\\ E+\mc\\ q_-\\ -q_z\end{pmatrix},\quad
+v_\uparrow=N\begin{pmatrix}-q_z\\ -q_+\\ E+\mc\\ 0\end{pmatrix},\quad
+v_\downarrow=N\begin{pmatrix}-q_-\\ q_z\\ 0\\ E+\mc\end{pmatrix}.
+\label{eq:four}
+\end{equation}
+The first two have $\varepsilon=E-\mc$, which is $p^2/2m$ for a slow electron (energies are counted from $\mc$);
+they are \eqref{eq:u} with $\chi=(1,0)$ and $(0,1)$. The last two have $\varepsilon=-E-\mc$, that is
+$-2\mc-p^2/2m$. The four are orthonormal, and any $\Psi$ of that momentum is a sum of them.
+
 Two things must not be confused. The lower (``small'') components of \eqref{eq:u} are of order $v/c$ and are always
 there. The negative-energy \emph{solutions} are something else; their weight in a state is
 \begin{equation}
@@ -95,8 +146,51 @@ With the physical $c$ and $\sigma=1.5\,a_0$ the width differs from the Schr\"odi
 In one dimension, spin up and spin down are two identical copies of this motion. \emph{Check:} Tests 4 and 8.
 
 \step{4}{Zitterbewegung exists only with negative energies}
-For the state $(g\chi,0)$, with $\vect s=\chi^\dagger\vect\sigma\chi$, the weight $W_{\rm low}$ of the two lower
-components and the mean velocity are
+Where it comes from is seen in one dimension. For motion along $z$ with spin up only $\psi_1$ and $\psi_3$ take
+part, and without a potential \eqref{eq:rows} is two equations,
+\begin{equation}
+i\hbar\,\partial_t\psi_1=-i\hbar c\,\partial_z\psi_3,\qquad
+i\hbar\,\partial_t\psi_3=-2\mc\,\psi_3-i\hbar c\,\partial_z\psi_1 .
+\label{eq:two}
+\end{equation}
+For one wavevector, $\psi_{1,3}\propto e^{ikz}$ and $q=c\hbar k$, they have two solutions, the $u_\uparrow$ and
+$v_\uparrow$ of \eqref{eq:four}:
+\begin{equation}
+\begin{pmatrix}\psi_1\\ \psi_3\end{pmatrix}_{\!+}=\begin{pmatrix}\cos\theta\\ \sin\theta\end{pmatrix}e^{-i(E-\mc)t/\hbar},
+\quad
+\begin{pmatrix}\psi_1\\ \psi_3\end{pmatrix}_{\!-}=\begin{pmatrix}-\sin\theta\\ \cos\theta\end{pmatrix}e^{+i(E+\mc)t/\hbar},
+\label{eq:twosol}
+\end{equation}
+where the angle $\theta$ is set by the momentum, $\tan\theta=q/(E+\mc)$.
+The first is the electron. Its lower component is neither zero nor free: $\psi_3=\tan\theta\,\psi_1\simeq
+(\hbar k/2mc)\,\psi_1$, and by \eqref{eq:continuity} it is this component that carries the current,
+$j_z=2c\,\mathrm{Re}\,\psi_1^*\psi_3=c^2p/E$ per unit density. A start with $\psi_3=0$ is therefore not one
+solution but the sum of the two,
+\begin{equation}
+\begin{pmatrix}1\\ 0\end{pmatrix}=\cos\theta\begin{pmatrix}\cos\theta\\ \sin\theta\end{pmatrix}
+-\sin\theta\begin{pmatrix}-\sin\theta\\ \cos\theta\end{pmatrix},\qquad
+\cos^2\theta=\frac{E+\mc}{2E},\quad \sin^2\theta=\frac{E-\mc}{2E}\simeq\frac{p^2}{4m^2c^2},
+\end{equation}
+the second weight being the $P_-$ of Step 2. The two parts turn their phases at rates that differ by $2E/\hbar$,
+so whatever is a product of an upper and a lower component beats at that frequency. With $\sin2\theta=q/E$ and
+$\cos2\theta=\mc/E$,
+\begin{gather}
+|\psi_3|^2=\frac{q^2}{E^2}\sin^2\frac{Et}{\hbar},\qquad
+v=2c\,\mathrm{Re}\,\psi_1^*\psi_3=2\,\frac{c\,q}{E}\,\frac{\mc}{E}\,\sin^2\frac{Et}{\hbar},\\
+\langle T\rangle=\cos^2\theta\,(E-\mc)-\sin^2\theta\,(E+\mc)=0 .
+\end{gather}
+The velocity starts from zero whatever the momentum is and swings between zero and twice its mean; the mean is
+the velocity of the electron, $cq/E$, times $\cos^2\theta-\sin^2\theta$, because the two parts move in opposite
+directions. The kinetic energy is zero: the small negative-energy part, each unit of which costs $2\mc$, cancels
+the kinetic energy of the rest exactly. In a packet the two parts separate at the relative velocity $2v$, and the
+beating of the mean velocity dies out once they no longer overlap, after a time of order $\sigma/v$.
+For the packet of \texttt{configs/moving.cfg} (physical $c$, $k_0=1$, $\sigma=1.5$) started this way,
+$P_-=1.48\times10^{-5}$: the density is that of the electron plus a copy $10^{-5}$ times weaker running
+backwards, but the printed velocity swings between $0$ and $2.00$ with the period $1.67\times10^{-4}$, the
+weight of $\psi_3$ between $0$ and $5.9\times10^{-5}$, and the kinetic energy is $0$ instead of $0.5555$.
+
+In three dimensions and for any spin the same reads: for the state $(g\chi,0)$, with
+$\vect s=\chi^\dagger\vect\sigma\chi$, the weight $W_{\rm low}$ of the two lower components and the mean velocity are
 \begin{align}
 W_{\rm low}(t) &= \Bigl\langle \frac{c^2p^2}{E^2}\sin^2\frac{Et}{\hbar}\Bigr\rangle, \\
 \langle\vect v\rangle(t) &= c\,\Bigl\langle 2\sin^2\!\frac{Et}{\hbar}\,\frac{\mc\,c\vect p}{E^2}
@@ -461,7 +555,12 @@ is taken literally. As amplitudes of the \emph{free solutions} of every momentum
 U^\dagger(\vect k)=\frac{E+\mc-\beta\,\vect\alpha\!\cdot\!\vect q}{\sqrt{2E(E+\mc)}},\quad \vect q=c\hbar\vect k,
 \end{equation}
 where $U$ is the unitary matrix that diagonalises the kinetic operator, $UKU^\dagger=\beta E$ (the free
-Foldy--Wouthuysen transformation~\cite{Foldy1950}): $w_1,w_2$ are then the amplitudes of positive energy with
+Foldy--Wouthuysen transformation~\cite{Foldy1950}). The columns of $U^\dagger$ are the four solutions
+\eqref{eq:four}, so this is
+\begin{equation}
+\Psi(\vect k,0)=f(\vect k)\,\bigl[w_1u_\uparrow(\vect k)+w_2u_\downarrow(\vect k)+w_3v_\uparrow(\vect k)+w_4v_\downarrow(\vect k)\bigr]:
+\end{equation}
+$w_1,w_2$ are the amplitudes of positive energy with
 spin up and down, $w_3,w_4$ those of negative energy. $w=(\chi,0)$ gives $u(\vect p)$ of \eqref{eq:u} for every
 momentum, the electron proper; $w=(0,\chi)$ a packet of negative energy. Since $U$ is unitary the momentum
 distribution $|f(\vect k)|^2$ is the same for every $w$, and exactly
@@ -478,8 +577,24 @@ along $y$.
 There is no separate initial velocity. What \eqref{eq:initial} carries is the momentum $\hbar\vect k_0$; the
 velocity follows from the equation, $\partial E/\partial\vect p=c^2\vect p/E$ (Step 3). It is the velocity of the
 state only if the state is made of positive energies: read as components, $w=(\chi,0)$ has
-$\langle\vect v\rangle=0$ and $\langle T\rangle=0$ at $t=0$ whatever $\vect k_0$ is (Step 4), which is why the
-free solutions are the default reading.
+$\langle\vect v\rangle=0$ and $\langle T\rangle=0$ at $t=0$ whatever $\vect k_0$ is (Step 4).
+
+\emph{Why the free solutions are the default reading.} The equation itself does not choose: either start is
+legitimate initial data. Three things decide.
+(i) Empty lower components are not the absence of a choice. The system \eqref{eq:rows} needs $\psi_3,\psi_4$ as
+data, and by \eqref{eq:continuity} they are what carries the current: $\psi_3=\psi_4=0$ prescribes a packet
+that has the momentum $\hbar\vect k_0$ and no current anywhere.
+(ii) The Schr\"odinger equation has one solution for every momentum, of energy $p^2/2m$. Of the two branches of
+the Dirac equation the one that goes over into it for $c\to\infty$ is the branch of positive energy,
+$E-\mc\to p^2/2m$; a state made of that branch alone is what the non-relativistic theory calls an electron of that
+momentum and spin, and it is what assumption 5 of Step 0 asks for. Its lower components are fixed by the upper
+ones, $\psi_{\rm lower}=c\,\vect\sigma\!\cdot\!\vect p\,\psi_{\rm upper}/(E+\mc)$.
+(iii) The sizes. At the physical $c$ and atomic sizes the two starts differ by a weight
+$P_-\sim10^{-5}$--$10^{-6}$ in the density, but by order one in everything that is a product of an upper and a
+lower component or weighs the branches by their energies: the velocity and the energy of Step 4, the two
+quantities a run is controlled by.
+The other reading stays available because it is the literal one, and because it is the way to put
+negative-energy solutions into a state on purpose (\texttt{configs/zitterbewegung.cfg}).
 
 The code also reports the weight $n_a=\int|\psi_a|^2$ of each component and its density. For an electron with
 spin up in one dimension $n_2=n_4=0$ at all times, by \eqref{eq:rows}, and $n_3=\langle(E-\mc)/2E\rangle$ for the
@@ -515,10 +630,75 @@ vanishes and the Dirac current is that circulation, to $8\times10^{-4}$ at $c=20
 in the mean position after the collision is $-0.1888$, $-0.0489$, $-0.0123$ at $c=10,20,40$: times $c^2$ it is
 $-18.88$, $-19.55$, $-19.73$, tending to $-19.79$: the two equations differ at order $1/c^2$ and not
 before; the probability beyond the barrier behaves the same way ($-0.48/c^2$). At the physical $c$
-(\texttt{configs/barrier.cfg}) the transmitted probabilities are $0.407745$ and $0.407754$, and the kinetic
+(\texttt{configs/barrier.cfg}) the transmitted probabilities are $0.407749$ and $0.407758$ (beyond $z=3$), and the kinetic
 energies differ by $1.134\times10^{-5}$, which is $\langle p^4\rangle/8m^3c^2$, the mass--velocity term of
 \eqref{eq:pauli}. The spin is a spectator: in the well of Test 10 the difference of the sideways velocity between
 spin up and spin down is $2.3\times10^{-4}$ for the Dirac equation and $3\times10^{-17}$ here.
+
+\emph{Where the two equations part.} The runs of \texttt{examples/compare.sh}, at the physical $c$ in atomic
+units, each made by both equations (``passed'' is the probability beyond the barrier at the end of the run):
+\begin{center}
+\begin{tabular}{llll}
+\toprule
+run (\texttt{configs/}) & quantity & Dirac & Schr\"odinger\\
+\midrule
+\texttt{free}: at rest, $\sigma=1.5$ & width at $t=20$ & $6.833277$ & $6.833333$\\
+\texttt{moving}: $k_0=1$ & velocity & $0.9999645$ & $1$\\
+\texttt{barrier}: smooth, $V_0=0.6$ & passed & $0.407749$ & $0.407758$\\
+\texttt{square}: square, $V_0=0.6$ & passed & $0.318353$ & $0.318362$\\
+\texttt{fast}: $\hbar k_0=mc$, $\sigma=0.05$ & velocity & $96.71$ & $137.04$\\
+ & width at $t=0.012$ & $0.0658$ & $0.1300$\\
+ & kinetic energy & $7796$ & $9439$\\
+\texttt{fast\_barrier}: $\hbar k_0=mc$, $V_0=8600$ & passed & $0.0019$ & $0.9854$\\
+\bottomrule
+\end{tabular}
+\end{center}
+At atomic momenta and sizes the two agree to $10^{-5}$, the order $1/c^2$ found above. A free packet is governed
+by its momentum distribution alone, so the equations part when the momenta present approach $mc$: in a fast
+packet, or in one only a few Compton lengths wide. For a mean momentum $\beta mc$, with $\gamma=\sqrt{1+\beta^2}$,
+the velocity $c^2p/E$, the rate of spreading $\partial(c^2p/E)/\partial p$ and the kinetic energy $E-\mc$ of the
+Dirac packet are
+\begin{equation}
+\frac1\gamma,\qquad\frac1{\gamma^3},\qquad\frac{2}{\gamma+1}
+\label{eq:ratios}
+\end{equation}
+of the Schr\"odinger values $p/m$, $1/m$ and $p^2/2m$. The script finds the three ratios to $10^{-4}$ for $\beta$
+from $0.01$ to $3$ (the remainder is the packet's own spread of momenta). The velocities differ by $1\%$ at
+$\beta=0.14$, a kinetic energy of 5 keV. The last run shows the same through a potential: a barrier whose height
+lies between the two kinetic energies reflects the Dirac packet and lets the Schr\"odinger packet pass. The
+weight of negative-energy solutions stays below $4\times10^{-6}$ in it, so this is the kinematics of the
+positive-energy branch and nothing else.
+
+\emph{Klein's step.} Where the negative energies do take part, the two equations differ qualitatively. Behind
+a step of height $V_0$ the kinetic energy is $E-V_0$, counting the rest energy. The Schr\"odinger wave decays
+there whenever $V_0$ exceeds its energy. The Dirac equation has the two branches of Step 2, and for
+$V_0>E+\mc$ the kinetic energy behind the step lies on the negative one, $E-V_0<-\mc$: there are solutions to
+pass into~\cite{Klein1929}. In \texttt{configs/klein.cfg} the packet of momentum $mc$ ($E=\sqrt2\,\mc$) meets
+the step $V=\tfrac{V_0}{2}\bigl(1+\tanh(z/w)\bigr)$ with $V_0=3.2\,\mc$. The Schr\"odinger packet is reflected
+(the probability behind the step is $3\times10^{-8}$, the tail of the decaying wave). Of the Dirac packet a
+fraction enters and moves on, and the weight $P_-$ equals that fraction to the last digit: what has entered
+is made of negative-energy solutions of the free equation, lifted by $V_0$. For this step the transmission of
+a plane wave is known in closed form~\cite{Sauter1932},
+\begin{equation}
+T(k)=\frac{\sinh(\pi wk)\,\sinh(\pi wk')}{\sinh\bigl(\tfrac{\pi w}{2}(K+k-k')\bigr)\,\sinh\bigl(\tfrac{\pi w}{2}(K-k+k')\bigr)},
+\qquad K=\frac{V_0}{\hbar c},\quad c\hbar k'=\sqrt{(V_0-E)^2-m^2c^4},
+\label{eq:sauter}
+\end{equation}
+which for $w\to0$ is Klein's $4kk'/(K^2-(k-k')^2)$. Averaged over the momenta of the packet it gives
+\begin{center}
+\begin{tabular}{lccccc}
+\toprule
+$w$ in Compton lengths & $0.14$ & $0.27$ & $0.55$ & $1.10$ & $2.19$\\
+\midrule
+entered, Dirac & $0.555051$ & $0.469411$ & $0.280749$ & $0.083232$ & $0.006942$\\
+\eqref{eq:sauter} & $0.555051$ & $0.469411$ & $0.280749$ & $0.083232$ & $0.006942$\\
+\bottomrule
+\end{tabular}
+\end{center}
+(differences below $4\times10^{-8}$; \texttt{examples/klein.sh}). The effect needs a step sharper than about a
+Compton length; a smoother one reflects nearly everything, as the Schr\"odinger equation does. Here the
+one-electron reading of Step 0 ends: $P_-$ is of order one. The code solves the equation; what the part behind
+the step means physically is not decided by it.
 \emph{Check:} Test 15: free packet against the closed form with $\hbar,m\neq1$ ($2\times10^{-15}$), order of the
 splitting, continuity with $\vect j$, $\int\vect j=\langle\vect v\rangle$ for both equations ($10^{-14}$), and the
 ratios $D(c)/D(2c)=3.86$ and $3.96$ against $4\,(1\pm6/c^2)$.
@@ -625,6 +805,10 @@ Schr\"odinger: splitting error and energy error on halving $\Delta t$ & fall by 
 Schr\"odinger current: detector vs probability arrived; $\int\vect j$ vs $\langle\vect v\rangle$ & $10^{-5}$ ($h^2$); $10^{-14}$\\
 Dirac current of a packet at rest vs the spin current & $2\times10^{-4}$ at $c=40$, as $1/c^2$\\
 Dirac $-$ Schr\"odinger on halving $1/c$ (mean position, transmission) & $3.86$, $3.96$; $4.04$, $4.01$\\
+Dirac / Schr\"odinger for momenta $0.01$--$3\,mc$: velocity, spreading, kinetic energy vs \eqref{eq:ratios}
+(example script) & $10^{-4}$\\
+Klein's step: probability entering vs the closed form \eqref{eq:sauter}, five widths (example script)
+& $4\times10^{-8}$\\
 \bottomrule
 \end{tabular}
 \end{center}

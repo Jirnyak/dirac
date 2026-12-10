@@ -53,6 +53,35 @@ DIRAC_HD inline void kinetic_vector(const Grid& g, const Params& p, const Stenci
     }
 }
 
+// The free solutions of the Dirac equation at one k. K(k) has the eigenvalue
+// +E twice and -E twice, and the unitary matrix
+//
+//   U(k) = (E + m c^2 + beta alpha.q) / sqrt(2E(E + m c^2)),   U K U^+ = beta E
+//
+// (the free Foldy-Wouthuysen transformation) takes the four components of
+// Psi(k) to its amplitudes on those solutions: positive energy with spin up
+// and down, then negative energy with spin up and down. The columns of U^+ are
+// the solutions themselves, so U^+ takes amplitudes back to components. With
+// n = sqrt(2E(E + m c^2)),
+//
+//   U^+ f = ((E + mc^2) upper - (sigma.q) lower, (E + mc^2) lower + (sigma.q) upper) / n
+//   U   f = ((E + mc^2) upper + (sigma.q) lower, (E + mc^2) lower - (sigma.q) upper) / n
+//
+// KERNEL (pointwise in k): f = U^+ f (to_components), or f = U f.
+DIRAC_HD inline void free_solutions(const double q[3], double mc2, bool to_components, cplx f[4]) {
+    const double E = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + mc2 * mc2);
+    const double s = std::sqrt((E + mc2) / (2.0 * E));
+    const double t = to_components ? s / (E + mc2) : -(s / (E + mc2));
+    const cplx a = f[0], b = f[1], u = f[2], v = f[3];
+    cplx sa, sb, su, sv;
+    sigma_dot(q, a, b, sa, sb);  // (sigma.q) upper
+    sigma_dot(q, u, v, su, sv);  // (sigma.q) lower
+    f[0] = s * a - t * su;
+    f[1] = s * b - t * sv;
+    f[2] = s * u + t * sa;
+    f[3] = s * v + t * sb;
+}
+
 // Velocity of a packet of wavevector k, the group velocity dE/dp at p = hbar k:
 // c^2 p / E for the Dirac equation (positive energy), p / m for Schroedinger's.
 inline void group_velocity(const Params& p, const double k[3], double v[3]) {

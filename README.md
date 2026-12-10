@@ -57,7 +57,12 @@ Ready-made runs are in `configs/`:
 | file | what it shows |
 |---|---|
 | `free.cfg` | a free electron at rest, physical `c`, 1D: the packet spreads |
+| `moving.cfg` | the same packet with a momentum of 1 atomic unit: it moves and spreads |
 | `barrier.cfg` | 1D, a moving packet at physical `c` meeting a smooth Gaussian barrier; with `--equation schroedinger` the same by the Schroedinger equation |
+| `square.cfg` | the same packet meeting a square barrier, with a detector behind it |
+| `fast.cfg` | a free packet with momentum `m c`: velocity, spreading and energy differ between the two equations |
+| `fast_barrier.cfg` | that packet meeting a barrier between its two kinetic energies: reflected by the Dirac equation, passed by Schroedinger's |
+| `klein.cfg` | that packet meeting a step higher than its energy plus `m c^2`: part of it enters by the Dirac equation (Klein), none by Schroedinger's |
 | `zitterbewegung.cfg` | a packet with empty lower components at `c = 1`: the trembling and its cause |
 | `well.cfg` | 2D, a packet passing through a shallow round well: spin up and down are deflected oppositely |
 | `flyby.cfg` | 2D, a packet hitting a narrow deep well, with a detector |
@@ -68,17 +73,18 @@ Ready-made runs are in `configs/`:
 The run has three ingredients, and the code keeps them apart:
 
 - **the initial state** - one function of position (an envelope chosen from
-  the table `kEnvelopes` in `src/packet.hpp`, placed at `r0`, carrying the
+  the modules in `src/packets/`, placed at `r0`, carrying the
   wavevector `k0`) times four amplitudes, the `spinor`;
-- **the local term** `V(r)` - a sum of terms, each a shape from the table
-  `kShapes` in `src/potential.hpp` with its own numbers;
+- **the local term** `V(r)` - a sum of terms, each a shape from the modules
+  in `src/potentials/` with its own numbers;
 - **the kinetic operator** `T`, which is the equation: `c alpha.p +
   (beta - 1) m c^2` for `equation = dirac`, `p^2 / 2m` for
   `equation = schroedinger` - one kernel each, `src/kinetic.hpp`.
 
-A new envelope or a new shape of potential is one function and one row of its
-table; the command line, the config files, the help text and the window pick
-it up from there.
+A new envelope or a new shape of potential is one file in `src/packets/` or
+`src/potentials/` and one line of the list beside it (`src/packets.hpp`,
+`src/potentials.hpp`); the command line, the config files, the help text and
+the window pick it up from there.
 
 ## The initial condition
 
@@ -197,6 +203,12 @@ time evolution; see `src/filter.hpp`.
 Each script runs one of the config files above for a set of values of `c`,
 depths, widths or spins, and prints a table.
 
+- `examples/compare.sh` - the 1D runs `free`, `moving`, `barrier`, `square`,
+  `fast`, `fast_barrier`, each by the Dirac and by the Schroedinger equation,
+  side by side with the change of norm and energy; then a free packet for
+  momenta from `0.01 m c` to `3 m c`: where the two equations begin to differ.
+- `examples/klein.sh` - Klein's step for five widths, from a seventh of the
+  Compton length to twice it, against the exact closed form.
 - `examples/flyby.sh` - an electron flying past a narrow deep well: how
   unequally spin up and spin down are scattered to the two sides, against the
   depth of the well and against `c`.
@@ -215,8 +227,10 @@ depths, widths or spins, and prints a table.
 |---|---|---|
 | `src/core.hpp` | complex number, parameters, grid, four-component field | data layout |
 | `src/kinetic.hpp` | the kinetic operator `T` of each equation in Fourier space and its exponential | pointwise kernel |
-| `src/potential.hpp` | the local term `V` as a sum of named shapes (table `kShapes`) | host |
-| `src/packet.hpp` | the initial condition: envelope (table `kEnvelopes`) times spinor | host |
+| `src/potential.hpp` | the local term `V` as a sum of terms: the form of a shape module, and filling `V` on the grid | host |
+| `src/potentials/*.hpp`, `src/potentials.hpp` | one shape of `V` per file (`gauss`, `tube`, `helix`, `coulomb`, `slab`), and their list | host |
+| `src/packet.hpp` | the initial condition: the form of an envelope module, and filling `Psi` = envelope times spinor | host |
+| `src/packets/*.hpp`, `src/packets.hpp` | one envelope per file (`gauss`, `cigar`, `ring`), and their list | host |
 | `src/split.hpp` | split-operator step, exact free evolution (main integrator) | two pointwise kernels + FFT |
 | `src/fft.hpp` | Fourier transform over the active axes | replaced by cuFFT |
 | `src/rhs.hpp` | finite-difference right-hand side | stencil kernel |

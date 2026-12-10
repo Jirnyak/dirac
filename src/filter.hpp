@@ -47,18 +47,8 @@ inline void filter_add(const Grid& g, const Params& p, const Filter& f, double t
 
 // Psi = acc, normalised to one.
 inline void filter_end(const Grid& g, const Field4& acc, Field4& psi) {
-    double sum = 0.0;
-    for (int a = 0; a < 4; ++a) {
-        for (long i = 0; i < g.N; ++i) {
-            sum += norm2(acc.c[a][i]);
-        }
-    }
-    const double s = 1.0 / std::sqrt(sum * g.dV);
-    for (int a = 0; a < 4; ++a) {
-        for (long i = 0; i < g.N; ++i) {
-            psi.c[a][i] = s * acc.c[a][i];
-        }
-    }
+    field4_copy(g.N, acc, psi);
+    normalize(g, psi);
 }
 
 }  // namespace dirac

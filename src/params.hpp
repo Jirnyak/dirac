@@ -3,9 +3,10 @@
 //
 // Config holds the values. kParams lists each plain parameter: its name, its
 // group, its kind, where it lives in Config, and a line of help. The packet
-// envelope and the potential terms are module lines with named parameters
-// (tables kEnvelopes and kShapes). The command line, the config file, the help
-// text and the window are all driven by these tables, so they cannot disagree.
+// envelope and the potential terms are module lines with named parameters (the
+// lists kEnvelopes and kShapes, packets.hpp and potentials.hpp). The command
+// line, the config file, the help text and the window are all driven by these
+// tables, so they cannot disagree.
 //
 // One grammar everywhere:   name = value [value ...]
 //   config file    c = 10                      command line   --c 10
@@ -20,8 +21,8 @@
 // answered with the reason, and the caller decides what to do with it.
 
 #include "core.hpp"
-#include "packet.hpp"
-#include "potential.hpp"
+#include "packets.hpp"
+#include "potentials.hpp"
 
 #include <cstddef>
 
@@ -59,7 +60,7 @@ inline Config config_default() {
     c.n[0] = 1; c.n[1] = 1; c.n[2] = 1024;
     c.L[0] = 1.0; c.L[1] = 1.0; c.L[2] = 80.0;
     c.par = Params{1.0, 1.0, kSpeedOfLightAu};
-    c.packet = packet_make("gauss");
+    c.packet = packet_of(&kEnvelopes[0]);
     c.stepper = 0;
     c.fd = 6;
     c.span = 20.0;

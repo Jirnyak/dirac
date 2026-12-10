@@ -230,13 +230,13 @@ inline KObs observe_k(const Grid& g, const Params& p, const Field4& work) {
                 for (int d = 0; d < 3; ++d) {
                     vel[d] += l.j[d];
                 }
-                // U Psi = ((E + mc^2) upper + (sigma.q) lower, (E + mc^2) lower - (sigma.q) upper) / n
-                const double w = 1.0 / (2.0 * E * (E + mc2));
-                const cplx f[4] = {(E + mc2) * a + su, (E + mc2) * b + sv, (E + mc2) * u - sa, (E + mc2) * v - sb};
-                const cplx f01 = conj(f[0]) * f[1], f23 = conj(f[2]) * f[3];
-                spin[0] += w * 2.0 * (f01.re + f23.re);
-                spin[1] += w * 2.0 * (f01.im + f23.im);
-                spin[2] += w * (norm2(f[0]) - norm2(f[1]) + norm2(f[2]) - norm2(f[3]));
+                // the spin of U Psi, the amplitudes on the free solutions
+                cplx f[4] = {a, b, u, v};
+                free_solutions(q, mc2, false, f);
+                const Local lf = local_densities(f[0], f[1], f[2], f[3]);
+                for (int d = 0; d < 3; ++d) {
+                    spin[d] += lf.s[d];
+                }
             }
         }
     }

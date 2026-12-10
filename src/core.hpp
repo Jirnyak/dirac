@@ -176,4 +176,24 @@ inline void field4_copy(long N, const Field4& src, Field4& dst) {
     }
 }
 
+// Scales Psi to unit norm; false if it is zero everywhere.
+inline bool normalize(const Grid& g, Field4& psi) {
+    double sum = 0.0;
+    for (int a = 0; a < 4; ++a) {
+        for (long i = 0; i < g.N; ++i) {
+            sum += norm2(psi.c[a][i]);
+        }
+    }
+    if (!(sum > 0.0)) {
+        return false;
+    }
+    const double s = 1.0 / std::sqrt(sum * g.dV);
+    for (int a = 0; a < 4; ++a) {
+        for (long i = 0; i < g.N; ++i) {
+            psi.c[a][i] = s * psi.c[a][i];
+        }
+    }
+    return true;
+}
+
 }  // namespace dirac

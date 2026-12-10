@@ -173,13 +173,19 @@ inline bool run_create(Run& r, const Config& cfg, std::FILE* log, char why[kText
         }
     }
 
-    for (int k = 0; k < cfg.npot; ++k) {
-        potential_add(r.g, cfg.pot[k], r.V);
+    const char* refusal = nullptr;
+    for (int k = 0; k < cfg.npot && refusal == nullptr; ++k) {
+        refusal = potential_add(r.g, cfg.pot[k], r.V);
+        if (refusal != nullptr) {
+            std::snprintf(why, kTextLen, "potential term %d '%s': %s", k + 1, cfg.pot[k].shape->name, refusal);
+            run_destroy(r);
+            return false;
+        }
     }
     for (long i = 0; i < r.g.N; ++i) {
         r.max_abs_V = std::fmax(r.max_abs_V, std::fabs(r.V[i]));
     }
-    const char* refusal = packet_fill(r.g, par, r.fft, cfg.packet, r.psi);
+    refusal = packet_fill(r.g, par, r.fft, cfg.packet, r.psi);
     if (refusal != nullptr) {
         std::snprintf(why, kTextLen, "packet '%s': %s", cfg.packet.shape->name, refusal);
         run_destroy(r);

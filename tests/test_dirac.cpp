@@ -6,10 +6,10 @@
 #include "core.hpp"
 #include "fft.hpp"
 #include "filter.hpp"
-#include "packet.hpp"
+#include "packets.hpp"
 #include "observe.hpp"
 #include "params.hpp"
-#include "potential.hpp"
+#include "potentials.hpp"
 #include "rhs.hpp"
 #include "rk4.hpp"
 #include "split.hpp"
@@ -190,6 +190,38 @@ double energy(Sim& s) {
 }
 
 const Params kReal = {1.0, 1.0, kSpeedOfLightAu};
+
+// The engine refuses with a reason; a test has no use for a refusal and stops.
+Packet packet_make(const char* name) {
+    const Envelope* shape = envelope_find(name);
+    if (shape == nullptr) {
+        std::printf("test: unknown packet shape '%s'\n", name);
+        std::exit(1);
+    }
+    return packet_of(shape);
+}
+void packet_init(const Grid& g, const Params& p, const Fft& fft, const Packet& pk, Field4& psi) {
+    const char* why = packet_fill(g, p, fft, pk, psi);
+    if (why != nullptr) {
+        std::printf("test: packet '%s': %s\n", pk.shape->name, why);
+        std::exit(1);
+    }
+}
+PotTerm pot_term(const char* name) {
+    const PotShape* shape = shape_find(name);
+    if (shape == nullptr) {
+        std::printf("test: unknown potential shape '%s'\n", name);
+        std::exit(1);
+    }
+    return pot_term_of(shape);
+}
+void potential_init(const Grid& g, const PotTerm& t, double* V) {
+    const char* why = potential_add(g, t, V);
+    if (why != nullptr) {
+        std::printf("test: potential '%s': %s\n", t.shape->name, why);
+        std::exit(1);
+    }
+}
 
 // A potential term built by name, the way the command line builds it.
 struct KV {
@@ -735,7 +767,7 @@ void test_potential() {
 
     {
         Sim s = sim_make(1, 1, 256, 1, 1, 32.0, p);
-        potential_add(s.g, pot, s.V);
+        potential_init(s.g, pot, s.V);
         double d[2];
         same_equations(s, pk, T, 2000, d);
         std::printf("       same equations: |split - rk4| = %.3e (2000 steps), %.3e (4000 steps)\n", d[0], d[1]);
@@ -748,7 +780,7 @@ void test_potential() {
     for (int fine = 0; fine < 2; ++fine) {
         Sim s = sim_make(1, 1, fine ? 512 : 256, 1, 1, 32.0, p);
         Field4 a = field4_alloc(s.g.N), b = field4_alloc(s.g.N);
-        potential_add(s.g, pot, s.V);
+        potential_init(s.g, pot, s.V);
 
         if (fine) {
             // convergence of the splitting itself
@@ -804,7 +836,7 @@ double probe_mismatch(int nz, const Params& p, double* transmitted) {
     const Packet pk = gauss({0, 0, -6.0}, {1, 1, 1.0}, {0, 0, 2.0}, {0, 0, 1}, true);
     const PotTerm pot = term("gauss", {{"V0", 1.5}, {"w", 0.7}});
     const Probe probe = {2, 3.0, 14.0};
-    potential_add(s.g, pot, s.V);
+    potential_init(s.g, pot, s.V);
     packet_init(s.g, s.p, s.fft, pk, s.psi);
 
     double* jn = static_cast<double*>(std::calloc(static_cast<std::size_t>(s.g.N), sizeof(double)));
@@ -847,8 +879,8 @@ void test_spin_symmetry_1d() {
     const Params p = {1.0, 1.0, 10.0};
     Sim up = sim_make(1, 1, 256, 1, 1, 32.0, p), dn = sim_make(1, 1, 256, 1, 1, 32.0, p);
     const PotTerm pot = term("gauss", {{"V0", -1.0}, {"w", 1.0}});
-    potential_add(up.g, pot, up.V);
-    potential_add(dn.g, pot, dn.V);
+    potential_init(up.g, pot, up.V);
+    potential_init(dn.g, pot, dn.V);
     Packet pk = gauss({0, 0, -6.0}, {1, 1, 1.0}, {0, 0, 2.0}, {0, 0, 1}, true);
     packet_init(up.g, p, up.fft, pk, up.psi);
     point_spin(pk, {0, 0, -1});
@@ -879,7 +911,7 @@ void test_cross_check_multi_d() {
         Sim s = sim_make(64, 64, 1, 16.0, 16.0, 1, p);
         const PotTerm pot = term("gauss", {{"V0", -1.0}, {"w", 1.2}, {"x0", 1.0}, {"y0", 0.5}});
         const Packet pk = gauss({-2.0, 0, 0}, {1.5, 1.5, 1}, {0.6, -0.3, 0}, {1, 0, 1}, true);
-        potential_add(s.g, pot, s.V);
+        potential_init(s.g, pot, s.V);
         double d[2];
         same_equations(s, pk, 1.0, 500, d);
         std::printf("       2D: |split - rk4| = %.3e (500 steps), %.3e (1000 steps)\n", d[0], d[1]);
@@ -891,7 +923,7 @@ void test_cross_check_multi_d() {
         Sim s = sim_make(16, 16, 32, 8.0, 8.0, 16.0, p);
         const PotTerm pot = term("helix", {{"V0", -1.0}, {"w", 1.0}, {"R", 1.5}, {"pitch", 16.0}});
         const Packet pk = gauss({1.5, 0, -3.0}, {1.0, 1.0, 1.5}, {0.2, -0.3, 1.0}, {1, 1, 0}, true);
-        potential_add(s.g, pot, s.V);
+        potential_init(s.g, pot, s.V);
         double d[2];
         same_equations(s, pk, 1.0, 500, d);
         std::printf("       3D: |split - rk4| = %.3e (500 steps), %.3e (1000 steps)\n", d[0], d[1]);
@@ -937,7 +969,7 @@ double soc_run(double c, double spin, double phase, Field4* keep) {
     Sim s = sim_make(64, 32, 1, 32.0, 16.0, 1, p);
     const PotTerm pot = term("gauss", {{"V0", kSocV0}, {"w", kSocW}});
     const Packet pk = gauss({kSocX0, 0, 0}, {kSocS0, kSocS0, 1}, {kSocK0, 0, 0}, {0, 0, spin}, true);
-    potential_add(s.g, pot, s.V);
+    potential_init(s.g, pot, s.V);
     packet_init(s.g, s.p, s.fft, pk, s.psi);
     const long steps = static_cast<long>(std::ceil(kSocT / (phase * p.hbar / (2.0 * rest_energy(p)))));
     run_split(s, kSocT / static_cast<double>(steps), steps);
@@ -1039,9 +1071,9 @@ void test_helix_geometry() {
     double* Vr = static_cast<double*>(std::calloc(static_cast<std::size_t>(g.N), sizeof(double)));
     double* Vl = static_cast<double*>(std::calloc(static_cast<std::size_t>(g.N), sizeof(double)));
     PotTerm pot = term("helix", {{"V0", -1.0}, {"w", 0.8}, {"R", 3.0}, {"pitch", 16.0}});
-    potential_add(g, pot, Vr);
+    potential_init(g, pot, Vr);
     pot_set(pot, "pitch", -16.0);
-    potential_add(g, pot, Vl);
+    potential_init(g, pot, Vl);
 
     double worst_track = 0.0, worst_mirror = 0.0;
     for (int iz = 0; iz < 32; ++iz) {
@@ -1067,10 +1099,10 @@ void test_helix_geometry() {
     double* Vt = static_cast<double*>(std::calloc(static_cast<std::size_t>(g.N), sizeof(double)));
     const PotTerm well = term("gauss", {{"V0", 0.7}, {"w", 1.1}, {"x0", 2.0}, {"z0", -3.0}});
     const PotTerm tube = term("tube", {{"V0", -2.0}, {"w", 1.3}, {"axis", 2.0}, {"x0", 1.0}, {"y0", -1.0}});
-    potential_add(g, pot, Vs);  // the left-handed helix from above
-    potential_add(g, well, Vs);
-    potential_add(g, tube, Vs);
-    potential_add(g, tube, Vt);
+    potential_init(g, pot, Vs);  // the left-handed helix from above
+    potential_init(g, well, Vs);
+    potential_init(g, tube, Vs);
+    potential_init(g, tube, Vt);
     double worst_sum = 0.0, worst_tube = 0.0;
     for (int iz = 0; iz < 32; ++iz)
         for (int iy = 0; iy < 32; ++iy)
@@ -1087,7 +1119,7 @@ void test_helix_geometry() {
 
     // slab across z: flat top V0 tanh(len / 2w) at its centre, nothing far away, same at every (x, y)
     std::memset(Vt, 0, static_cast<std::size_t>(g.N) * sizeof(double));
-    potential_add(g, term("slab", {{"V0", 0.5}, {"w", 0.4}, {"s0", 1.0}, {"len", 6.0}}), Vt);
+    potential_init(g, term("slab", {{"V0", 0.5}, {"w", 0.4}, {"s0", 1.0}, {"len", 6.0}}), Vt);
     double worst_slab = 0.0;
     for (long i = 0; i < g.N; ++i) worst_slab = std::fmax(worst_slab, std::fabs(Vt[i] - Vt[(i / 1024) * 1024]));
     below("slab across z does not depend on x, y", worst_slab, 1e-15);
@@ -1097,7 +1129,7 @@ void test_helix_geometry() {
 
     // soft-core Coulomb: -Z/a at the centre, -Z / sqrt(d^2 + a^2) elsewhere
     std::memset(Vt, 0, static_cast<std::size_t>(g.N) * sizeof(double));
-    potential_add(g, term("coulomb", {{"Z", 3.0}, {"a", 0.25}, {"x0", 1.0}}), Vt);
+    potential_init(g, term("coulomb", {{"Z", 3.0}, {"a", 0.25}, {"x0", 1.0}}), Vt);
     below("coulomb: value at the centre + Z/a", Vt[18 + 32 * 16 + 1024 * 16] + 3.0 / 0.25, 1e-13);
     below("coulomb: value at distance 5 along y + Z / sqrt(25 + a^2)",
           Vt[18 + 32 * 26 + 1024 * 16] + 3.0 / std::sqrt(25.0 + 0.0625), 1e-13);
@@ -1200,7 +1232,7 @@ void test_angular_momentum() {
         // packet passing a round well off-centre: orbital momentum goes into spin, J_z stays.
         // The box must hold the whole scattered wave: L weighs the far tails with their distance.
         Sim s = sim_make(128, 128, 1, 40.0, 40.0, 1, Params{1.0, 1.0, 10.0});
-        potential_add(s.g, term("gauss", {{"V0", -1.0}, {"w", 1.5}}), s.V);
+        potential_init(s.g, term("gauss", {{"V0", -1.0}, {"w", 1.5}}), s.V);
         Vectors v = vectors_make(s, zero);
         const Packet pk = gauss({-5.0, 1.5, 0}, {1.2, 1.2, 1}, {2.0, 0, 0}, {0, 0, 1}, true);
         packet_init(s.g, s.p, s.fft, pk, s.psi);
@@ -1223,7 +1255,7 @@ void test_angular_momentum() {
         //   Omega_z = -V0 w^2 hbar / ((w^2 + s^2)^2 2 m^2 c^2)
         const double V0 = -4.0, w = 1.5, sg = 1.5 / std::sqrt(6.0), c = 20.0;
         Sim s = sim_make(64, 64, 1, 16.0, 16.0, 1, Params{1.0, 1.0, c});
-        potential_add(s.g, term("gauss", {{"V0", V0}, {"w", w}}), s.V);
+        potential_init(s.g, term("gauss", {{"V0", V0}, {"w", w}}), s.V);
         Vectors v = vectors_make(s, zero);
         Packet pk = ring(sg, 1, {1, 0, 0}, false);
         packet_init(s.g, s.p, s.fft, pk, s.psi);
@@ -1287,7 +1319,7 @@ void test_energy_and_filter() {
         const Params p = {1.0, 1.0, 10.0};
         Sim s = sim_make(64, 64, 1, 24.0, 24.0, 1, p);
         const double V0 = -2.0, w = 1.5, sx = 1.2, sy = 0.9, x0 = 0.5, y0 = -0.3;
-        potential_add(s.g, term("gauss", {{"V0", V0}, {"w", w}}), s.V);
+        potential_init(s.g, term("gauss", {{"V0", V0}, {"w", w}}), s.V);
         const Packet pk = gauss({x0, y0, 0}, {sx, sy, 1}, {1.5, -0.5, 0}, {0, 0, 1}, true);
         packet_init(s.g, s.p, s.fft, pk, s.psi);
         const double mc2 = rest_energy(p);
@@ -1310,7 +1342,7 @@ void test_energy_and_filter() {
         const Params p = {1.0, 1.0, 5.0};
         Sim s = sim_make(64, 64, 1, 16.0, 16.0, 1, p);
         Field4 acc = field4_alloc(s.g.N), start = field4_alloc(s.g.N);
-        potential_add(s.g, term("gauss", {{"V0", -9.0}, {"w", 1.0}}), s.V);
+        potential_init(s.g, term("gauss", {{"V0", -9.0}, {"w", 1.0}}), s.V);
         const double sg = 1.0 / std::sqrt(6.0);
         Packet pk = ring(sg, 1, {0, 0, 1}, true);
         packet_init(s.g, s.p, s.fft, pk, s.psi);
@@ -1467,7 +1499,7 @@ void test_initial_condition() {
         // populates psi2 and psi4, whatever the potential does.
         const Params p1 = {1.0, 1.0, 10.0};
         Sim m = sim_make(1, 1, 256, 1, 1, 32.0, p1);
-        potential_add(m.g, term("gauss", {{"V0", 1.5}, {"w", 0.7}}), m.V);
+        potential_init(m.g, term("gauss", {{"V0", 1.5}, {"w", 0.7}}), m.V);
         packet_init(m.g, m.p, m.fft, gauss({0, 0, -6.0}, {1, 1, 1.0}, {0, 0, 2.0}, {0, 0, 1}, true), m.psi);
         const Obs o0 = observe(m.g, m.V, m.psi);
         // the lower part of the free positive-energy spinor: |sigma.q|^2 / 2E(E + mc^2) = (E - mc^2) / 2E
@@ -1519,7 +1551,7 @@ zc gauss_packet(const Params& p, double sigma, double z0, double k0, double z, d
 // position at the end, and the probability found beyond the barrier.
 double barrier_run(const Params& p, long steps, double* beyond, Field4* keep) {
     Sim s = sim_make(1, 1, 256, 1, 1, 32.0, p);
-    potential_add(s.g, term("gauss", {{"V0", 1.5}, {"w", 0.7}}), s.V);
+    potential_init(s.g, term("gauss", {{"V0", 1.5}, {"w", 0.7}}), s.V);
     packet_init(s.g, s.p, s.fft, gauss({0, 0, -6.0}, {1, 1, 1.0}, {0, 0, 2.0}, {0, 0, 1}, true), s.psi);
     run_split(s, 5.0 / static_cast<double>(steps), steps);
     double right = 0.0;
@@ -1600,7 +1632,7 @@ void test_schroedinger() {
         barrier_run(p, 4000, &beyond, &c);
         between("barrier: error falls by 2^2 when dt halves", l2_diff(s.g, a, b) / l2_diff(s.g, b, c), 3.9, 4.1);
         between("        part of the packet passes", beyond, 0.05, 0.95);
-        potential_add(s.g, term("gauss", {{"V0", 1.5}, {"w", 0.7}}), s.V);
+        potential_init(s.g, term("gauss", {{"V0", 1.5}, {"w", 0.7}}), s.V);
         const Packet pk = gauss({0, 0, -6.0}, {1, 1, 1.0}, {0, 0, 2.0}, {0, 0, 1}, true);
         double drift[2];
         for (int fine = 0; fine < 2; ++fine) {
@@ -1638,7 +1670,7 @@ void test_schroedinger() {
             const Params p = {1.0, 1.0, 10.0, eq};
             Sim s = sim_make(64, 32, 1, 32.0, 16.0, 1, p);
             double* j = static_cast<double*>(std::calloc(static_cast<std::size_t>(s.g.N), sizeof(double)));
-            potential_add(s.g, term("gauss", {{"V0", -1.0}, {"w", 1.2}, {"x0", 1.0}, {"y0", 0.5}}), s.V);
+            potential_init(s.g, term("gauss", {{"V0", -1.0}, {"w", 1.2}, {"x0", 1.0}, {"y0", 0.5}}), s.V);
             packet_init(s.g, s.p, s.fft, gauss({-4.0, 1.0, 0}, {1.5, 1.2, 1}, {1.6, -0.7, 0}, {1, 0, 1}, true), s.psi);
             run_split(s, 0.002, 500);
             const KObs k = observe_k(s.g, s.p, s.fft, s.psi, s.work);
@@ -1697,7 +1729,7 @@ void test_schroedinger() {
         for (int down = 0; down < 2; ++down) {
             const Params p = {1.0, 1.0, 10.0, kSchroedinger};
             Sim s = sim_make(64, 32, 1, 32.0, 16.0, 1, p);
-            potential_add(s.g, term("gauss", {{"V0", kSocV0}, {"w", kSocW}}), s.V);
+            potential_init(s.g, term("gauss", {{"V0", kSocV0}, {"w", kSocW}}), s.V);
             Packet pk = gauss({kSocX0, 0, 0}, {kSocS0, kSocS0, 1}, {kSocK0, 0, 0}, {0, 0, 1}, true);
             if (down) point_spin(pk, {0.48, -0.6, -0.64});  // a tilted spin, mostly down
             packet_init(s.g, s.p, s.fft, pk, s.psi);
