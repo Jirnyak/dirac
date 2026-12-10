@@ -544,8 +544,9 @@ builds them as one function of position times four numbers,
 f(\vect r)=g(\vect r-\vect r_0)\,e^{i\vect k_0\cdot(\vect r-\vect r_0)} ,
 \label{eq:initial}
 \end{equation}
-with an envelope $g$ centred at $\vect r_0$, a mean wavevector $\vect k_0$ and a spinor $w\in\mathbb C^4$, of which
-only the ratios matter because $\Psi$ is normalised afterwards. $\vect r_0$ and $\vect k_0$ have three numbers
+with an envelope $g$ centred at $\vect r_0$ and normalised, $\int|f|^2=1$, a mean wavevector $\vect k_0$ (the phase of
+$f$ is zero at $\vect r_0$) and a spinor $w\in\mathbb C^4$. $\Psi$ is normalised afterwards, so for one packet only
+the ratios of the $w_a$ matter. $\vect r_0$ and $\vect k_0$ have three numbers
 because they are vectors in space, $w$ has four because $\Psi$ has four components.
 
 The four numbers can be read in two ways (\texttt{basis}). As the \emph{components} themselves, \eqref{eq:initial}
@@ -574,10 +575,51 @@ its momentum. The first two amplitudes are the spin, $\chi=(\cos\frac\theta2,\;\
 the direction with polar angle $\theta$ and azimuth $\phi$: $(1,0)$ up, $(0,1)$ down, $(1,1)$ along $x$, $(1,i)$
 along $y$.
 
+\emph{How many numbers.} $w$ is eight real numbers. The normalisation and the overall phase take two, which leaves
+six for one packet: the weight $P_-$ of negative energy, the direction of the spin of the positive-energy part
+(two angles), that of the negative-energy part (two angles), and the phase between the two parts, which sets the
+phase of their beating (Step 4). For an electron proper, $w_3=w_4=0$, two remain: the direction of its spin.
+
 There is no separate initial velocity. What \eqref{eq:initial} carries is the momentum $\hbar\vect k_0$; the
 velocity follows from the equation, $\partial E/\partial\vect p=c^2\vect p/E$ (Step 3). It is the velocity of the
 state only if the state is made of positive energies: read as components, $w=(\chi,0)$ has
-$\langle\vect v\rangle=0$ and $\langle T\rangle=0$ at $t=0$ whatever $\vect k_0$ is (Step 4).
+$\langle\vect v\rangle=0$ and $\langle T\rangle=0$ at $t=0$ whatever $\vect k_0$ is (Step 4). The four simplest
+starts, at $c=1$, $k_0=1$, $\sigma=1$ in one dimension (\texttt{configs/zitterbewegung.cfg}), at $t=0$:
+\begin{center}
+\begin{tabular}{llcccc}
+\toprule
+reading & $w$ & $\langle T\rangle$ & $\langle v\rangle$ & $P_-$ & rms width\\
+\midrule
+free solutions & $(1,0,0,0)$ & $0.463$ & $+0.642$ & $0$ & $1.041$\\
+free solutions & $(0,0,1,0)$ & $-2.463$ & $-0.642$ & $1$ & $1.041$\\
+components & $(1,0,0,0)$ & $0$ & $0$ & $0.142$ & $1$\\
+components & $(0,0,1,0)$ & $-2$ & $0$ & $0.858$ & $1$\\
+\bottomrule
+\end{tabular}
+\end{center}
+The second is a packet of negative energy, $-\langle E\rangle-\mc$, moving against its momentum; the last two contain
+both branches and tremble.
+
+\emph{What $\vect r_0$, $\vect k_0$ and the width of $g$ are.} In the reading by free solutions the three describe
+$f$, and $\Psi$ is $f$ turned by $U^\dagger(\vect k)$, momentum by momentum. The momentum distribution is
+$|f(\vect k)|^2$ exactly, so $\langle\vect p\rangle=\hbar\vect k_0$. The velocity the log prints for $\vect k_0$ is
+that of the central momentum, $c^2\hbar\vect k_0/E(\hbar\vect k_0)$; the state has $\langle c^2\vect p/E\rangle$,
+which the spread of momenta lowers ($0.707$ against $0.642$ in the table; $0.9999734$ against $0.9999645$ for
+\texttt{configs/moving.cfg}). The centre of the density is $\vect r_0$ only up to the shift \eqref{eq:shift}: in
+\texttt{configs/well.cfg} ($c=10$, $\hbar k_0=2$ along $x$) the packet with spin up starts at $y=-0.00484$ and the
+one with spin down at $y=+0.00484$. When $y(t)$ of the two spins is compared, this offset is there from the start
+and is not a deflection. The width grows too. In one dimension with the spin along the motion,
+$\Psi(k)=f(k)\,(\cos\vartheta_k,\sin\vartheta_k)$ on $(\psi_1,\psi_3)$ with $\tan2\vartheta_k=\hbar k/mc$ (Step 4).
+Position is $i\partial_k$; the unit vector $(\cos\vartheta_k,\sin\vartheta_k)$ is real, so $\langle z\rangle$ is that
+of $f$, while $\langle z^2\rangle=\int|\partial_k\Psi|^2$ gains $\int|f|^2\,\vartheta_k'^2$ with
+$\vartheta_k'=(\lambda_C/2)(\mc/E)^2$:
+\begin{equation}
+\langle(\Delta z)^2\rangle=\sigma^2+\frac{\lambda_C^2}{4}\Bigl\langle\Bigl(\frac{\mc}{E}\Bigr)^{4}\Bigr\rangle,
+\qquad \lambda_C=\frac\hbar{mc}.
+\label{eq:width}
+\end{equation}
+For the first two rows of the table it gives $1.0412363657$, the width the run finds to all ten digits; at the
+physical $c$ and $\sigma=1.5$ it adds $4.4\times10^{-6}$. Read as components, the width is $\sigma$.
 
 \emph{Why the free solutions are the default reading.} The equation itself does not choose: either start is
 legitimate initial data. Three things decide.
@@ -596,11 +638,39 @@ quantities a run is controlled by.
 The other reading stays available because it is the literal one, and because it is the way to put
 negative-energy solutions into a state on purpose (\texttt{configs/zitterbewegung.cfg}).
 
+\emph{Free solutions, not those of $H$.} The solutions used are those of the free equation. A state made of them and
+placed inside a potential is not exactly of positive energy for $H=H_0+V$: the potential mixes the two branches,
+little while $V$ is small against $2\mc$ and varies slowly on the scale of $\lambda_C$ (Klein's step, Step 14, is
+the opposite case). A stationary state of $H$ itself is made by the energy filter (Step~\ref{st:filter}).
+
 The code also reports the weight $n_a=\int|\psi_a|^2$ of each component and its density. For an electron with
 spin up in one dimension $n_2=n_4=0$ at all times, by \eqref{eq:rows}, and $n_3=\langle(E-\mc)/2E\rangle$ for the
 free packet ($1.0\%$ at $c=10$, $k_0=2$; $1.5\times10^{-5}$ at the physical $c$ and $k_0=1$).
 \emph{Check:} Test 14: the three relations above for random complex $w$ ($10^{-15}$), the two pure cases, $n_3$
-($10^{-17}$), and $n_2+n_4=0$ exactly after scattering by a barrier.
+($10^{-17}$), $n_2+n_4=0$ exactly after scattering by a barrier, and the width \eqref{eq:width} against a
+quadrature over the momentum distribution ($10^{-15}$).
+
+\emph{A sum of packets.} The equation is linear, so a sum of solutions is a solution, and the initial data may be a
+sum of packets,
+\begin{equation}
+\Psi(\vect r,0)=\frac1N\sum_n f_n(\vect r)\,w_n ,
+\label{eq:sum}
+\end{equation}
+each $f_n$ with its own envelope, $\vect r_0$ and $\vect k_0$, normalised to one, and each $w_n$ read in its own way
+(for those read as free solutions $\Psi(\vect k)=U^\dagger(\vect k)\sum_nw_nf_n(\vect k)$, $U^\dagger$ being linear).
+It is one electron in a superposition of being in each packet, not several electrons: those would need a wave
+function of several positions, which assumption 5 of Step 0 excludes. Where the packets do not overlap,
+$|w_n|^2/\sum_m|w_m|^2$ is the probability of packet $n$, and the phase of $w_n$ is the phase of packet $n$ at its
+centre. Where they overlap the density has the cross terms $2\,\mathrm{Re}\,\psi_m^\dagger\psi_n$: two packets of
+momenta $\pm\hbar k_0$ give fringes of spacing $\pi/k_0$, and none if their spins are orthogonal. In
+\texttt{configs/two\_packets.cfg} (physical $c$, $k_0=2$, the same spin) the density at the meeting falls to zero
+between seven maxima within $|z|<5$, and the cross term carries $0.63$ of it; with the second spin reversed it is a
+single smooth hump. One packet is the case of a single term.
+\emph{Check:} Test 16: two Schr\"odinger packets running into each other against the sum of the two closed forms, at
+a moment when the cross term carries half of the density ($3\times10^{-15}$); weights $1:3$ of a free solution and of
+components with opposite spins: probability, mean spin, $P_-$ and kinetic energy against quadratures over the momentum
+distributions (to $4\times10^{-12}$, the tails of the packets, or better); the run of a sum against the sum of the
+runs, in two dimensions in a well ($4\times10^{-15}$); several packets written to a config file and read back.
 
 \step{14}{The same system by the Schr\"odinger equation}\label{st:schroedinger}
 The equation of motion is a parameter of the run (\texttt{equation}). The Schr\"odinger equation
@@ -634,6 +704,15 @@ before; the probability beyond the barrier behaves the same way ($-0.48/c^2$). A
 energies differ by $1.134\times10^{-5}$, which is $\langle p^4\rangle/8m^3c^2$, the mass--velocity term of
 \eqref{eq:pauli}. The spin is a spectator: in the well of Test 10 the difference of the sideways velocity between
 spin up and spin down is $2.3\times10^{-4}$ for the Dirac equation and $3\times10^{-17}$ here.
+
+\emph{What the difference measures.} The Schr\"odinger run is the limit $c\to\infty$ with no correction kept, so its
+difference from the Dirac run collects every term of order $1/c^2$ of \eqref{eq:pauli} at once: mass--velocity,
+spin--orbit and Darwin. Spin--orbit coupling alone is read inside the Dirac run, from spin up against spin down;
+the other two terms do not depend on the spin and drop out of that difference. The Pauli equation itself,
+Schr\"odinger with the terms of \eqref{eq:pauli} added, is not run: its spin--orbit term
+$\vect\sigma\cdot(\nabla V\times\vect p)$ is neither diagonal in $\vect k$ nor local in $\vect r$, so it does not fit
+the split step of Step~\ref{st:integration}. First-order theory enters instead through the rate \eqref{eq:omega},
+evaluated on the Dirac wave function.
 
 \emph{Where the two equations part.} The runs of \texttt{examples/compare.sh}, at the physical $c$ in atomic
 units, each made by both equations (``passed'' is the probability beyond the barrier at the end of the run):
@@ -765,6 +844,16 @@ negative-energy ones, so near its stability limit RK4 silently removes the Zitte
 $x\approx0.1$ it agrees with the split-operator. Central differences also carry spurious modes at the edge of the
 Brillouin zone~\cite{FillionGourdeau2012}.
 
+\noindent\textbf{Why the split-operator is the main one.} RK4 is of fourth order in $\Delta t$ and the split-operator
+of second, yet the order does not decide here. (i) The split-operator takes the derivative exactly, in Fourier
+space; RK4 takes it by finite differences, whose dispersion is wrong at large $k$. (ii) It is unitary; RK4 damps,
+the negative energies first. (iii) It is stable for any $\Delta t$; RK4 only for $E_{\rm bound}\Delta t/\hbar<2\sqrt2$,
+where $E_{\rm bound}$ contains $c\hbar\pi/h$, the largest momentum of the grid. (iv) For $V=0$ it is exact. In both
+the step is set by the fastest phase, of order $2\mc\,\Delta t/\hbar$, so the higher order of RK4 does not buy a
+longer step. RK4 is kept as an independent
+method: with the finite-difference derivative put into the split step, the two solve the same discrete equations
+and agree to $10^{-6}$, the difference falling as $\Delta t^2$ (Tests 3, 6 and 9).
+
 \noindent\textbf{Box.} The grid is periodic. The state must stay well inside: an initial Gaussian cut by the box
 edge produces errors of order $\exp(-L^2/8\sigma^2)$, and the orbital angular momentum weighs far tails with their
 distance. Position, width and angular momentum are counted the shortest way round the box from the centre of the
@@ -809,6 +898,10 @@ Dirac / Schr\"odinger for momenta $0.01$--$3\,mc$: velocity, spreading, kinetic 
 (example script) & $10^{-4}$\\
 Klein's step: probability entering vs the closed form \eqref{eq:sauter}, five widths (example script)
 & $4\times10^{-8}$\\
+initial condition: rms width of a packet of free solutions vs \eqref{eq:width} & $10^{-15}$\\
+sum of packets: two interfering Schr\"odinger packets vs the sum of the closed forms & $3\times10^{-15}$\\
+sum of packets: weights, mean spin, $P_-$, kinetic energy vs quadratures & $4\times10^{-12}$\\
+sum of packets: run of the sum vs sum of the runs (2D, a well, both readings) & $4\times10^{-15}$\\
 \bottomrule
 \end{tabular}
 \end{center}
