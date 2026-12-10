@@ -207,6 +207,12 @@ void packet_init(const Grid& g, const Params& p, const Fft& fft, const Packet& p
         std::exit(1);
     }
 }
+// Exact evolution over any time t when V = 0: one kinetic step of length t.
+void free_propagate(const Grid& g, const Params& p, const Fft& fft, const Stencil* st, double t, Field4& psi) {
+    fft_field4(g, fft, psi, false);
+    kinetic_step(g, p, st, t, psi);
+    fft_field4(g, fft, psi, true);
+}
 PotTerm pot_term(const char* name) {
     const PotShape* shape = shape_find(name);
     if (shape == nullptr) {
@@ -533,37 +539,6 @@ void test_free_packet() {
         std::printf("       <Sigma_z> = %.6f for p = 2mc across the spin\n", o0.spin[2]);
         below("transverse spin: <Sigma_z> - <m c^2 / E>", o0.spin[2] - ref, 1e-11);
         below("transverse spin: constant in time", o1.spin[2] - o0.spin[2], 1e-12);
-        sim_free(s);
-    }
-    {
-        // cigar-shaped packet along an oblique direction: widths along and across it
-        Sim s = sim_make(32, 32, 32, 16.0, 16.0, 16.0, Params{1.0, 1.0, 10.0});
-        Packet pk = packet_make("cigar");
-        pk.r0[0] = 1.0;
-        pk.r0[1] = -0.5;
-        pk.r0[2] = 0.25;
-        pk.basis = kComponents;
-        packet_set(pk, "along", 1.0);
-        packet_set(pk, "across", 0.7);
-        const double ax[3] = {0.0, 0.6, 0.8};
-        packet_set(pk, "ax", 3.0 * ax[0]);  // the length of the direction vector must not matter
-        packet_set(pk, "ay", 3.0 * ax[1]);
-        packet_set(pk, "az", 3.0 * ax[2]);
-        packet_init(s.g, s.p, s.fft, pk, s.psi);
-        double along2 = 0.0, across2 = 0.0;
-        for (int iz = 0; iz < 32; ++iz)
-            for (int iy = 0; iy < 32; ++iy)
-                for (int ix = 0; ix < 32; ++ix) {
-                    const long i = ix + 32 * iy + 1024 * iz;
-                    const double dx[3] = {wrap(s.g, 0, coord(s.g, 0, ix) - 1.0), wrap(s.g, 1, coord(s.g, 1, iy) + 0.5),
-                                          wrap(s.g, 2, coord(s.g, 2, iz) - 0.25)};
-                    const double a = dx[0] * ax[0] + dx[1] * ax[1] + dx[2] * ax[2];
-                    const double rho = norm2(s.psi.c[0][i]) * s.g.dV;
-                    along2 += rho * a * a;
-                    across2 += rho * (dx[0] * dx[0] + dx[1] * dx[1] + dx[2] * dx[2] - a * a);
-                }
-        below("cigar packet: variance along its axis - length^2", along2 - 1.0, 1e-12);
-        below("cigar packet: variance across its axis - 2 width^2", across2 - 2.0 * 0.7 * 0.7, 1e-12);
         sim_free(s);
     }
     {

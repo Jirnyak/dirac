@@ -1,5 +1,5 @@
 #pragma once
-// Split-operator step (the main time integrator) and the exact free evolution.
+// Split-operator step: the main time integrator.
 //
 //   H = T + V,   T   the kinetic operator of the equation   kinetic.hpp, diagonal in k
 //                V = V(r)                               potential.hpp, a number at every r
@@ -37,14 +37,6 @@ inline void split_step(const Grid& g, const Params& p, const Fft& fft, const Ste
     kinetic_step(g, p, st, dt, psi);
     fft_field4(g, fft, psi, true);
     potential_phase(g.N, p, V, 0.5 * dt, psi);
-}
-
-// Exact evolution over any time t when V = 0.
-inline void free_propagate(const Grid& g, const Params& p, const Fft& fft, const Stencil* st,
-                           double t, Field4& psi) {
-    fft_field4(g, fft, psi, false);
-    kinetic_step(g, p, st, t, psi);
-    fft_field4(g, fft, psi, true);
 }
 
 }  // namespace dirac

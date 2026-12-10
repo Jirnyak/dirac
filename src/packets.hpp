@@ -5,7 +5,6 @@
 // the list is the envelope of a run that names none.
 
 #include "packet.hpp"
-#include "packets/cigar.hpp"
 #include "packets/gauss.hpp"
 #include "packets/ring.hpp"
 
@@ -13,7 +12,6 @@ namespace dirac {
 
 inline const Envelope kEnvelopes[] = {
     kEnvGauss,
-    kEnvCigar,
     kEnvRing,
 };
 constexpr int kNumEnvelopes = static_cast<int>(sizeof(kEnvelopes) / sizeof(kEnvelopes[0]));

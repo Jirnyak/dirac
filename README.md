@@ -230,8 +230,8 @@ depths, widths or spins, and prints a table.
 | `src/potential.hpp` | the local term `V` as a sum of terms: the form of a shape module, and filling `V` on the grid | host |
 | `src/potentials/*.hpp`, `src/potentials.hpp` | one shape of `V` per file (`gauss`, `tube`, `helix`, `coulomb`, `slab`), and their list | host |
 | `src/packet.hpp` | the initial condition: the form of an envelope module, and filling `Psi` = envelope times spinor | host |
-| `src/packets/*.hpp`, `src/packets.hpp` | one envelope per file (`gauss`, `cigar`, `ring`), and their list | host |
-| `src/split.hpp` | split-operator step, exact free evolution (main integrator) | two pointwise kernels + FFT |
+| `src/packets/*.hpp`, `src/packets.hpp` | one envelope per file (`gauss`, `ring`), and their list | host |
+| `src/split.hpp` | split-operator step (main integrator) | two pointwise kernels + FFT |
 | `src/fft.hpp` | Fourier transform over the active axes | replaced by cuFFT |
 | `src/rhs.hpp` | finite-difference right-hand side | stencil kernel |
 | `src/rk4.hpp` | Runge-Kutta 4 (cross-check of the main integrator) | pointwise kernels |
