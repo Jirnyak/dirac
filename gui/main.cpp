@@ -805,8 +805,9 @@ void draw_detector(const Status& st, const int axis[2], int ndim) {
         if (st.cfg.probe_axis - 1 == axis[k]) {
             ImPlot::SetNextLineStyle(rgb(kInkMuted), 1.0f);
             ImPlot::PlotInfLines("##detector", faces, 2, k == 0 ? 0 : ImPlotInfLinesFlags_Horizontal);
-            if (k == 0) ImPlot::PlotText("detector", faces[0], seen.Y.Max, ImVec2(half, 12.0f));
-            else ImPlot::PlotText("detector", seen.X.Min, faces[0], ImVec2(half, -10.0f));
+            // the label stands at the edge of the plot: were it fitted, the scale would grow every frame
+            if (k == 0) ImPlot::PlotText("detector", faces[0], seen.Y.Max, ImVec2(half, 12.0f), ImPlotItemFlags_NoFit);
+            else ImPlot::PlotText("detector", seen.X.Min, faces[0], ImVec2(half, -10.0f), ImPlotItemFlags_NoFit);
         }
     }
 }

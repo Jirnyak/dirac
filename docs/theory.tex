@@ -621,8 +621,9 @@ $\vartheta_k'=(\lambda_C/2)(\mc/E)^2$:
 For the first two rows of the table it gives $1.0412363657$, the width the run finds to all ten digits; at the
 physical $c$ and $\sigma=1.5$ it adds $4.4\times10^{-6}$. Read as components, the width is $\sigma$.
 
-\emph{Why the free solutions are the default reading.} The equation itself does not choose: either start is
-legitimate initial data. Three things decide.
+\emph{Why the free solutions are the default reading.} The equation itself does not choose: the spectrum of $H_0$
+is symmetric, $\pm E$ for every momentum, both branches are kept in every run, and either start is legitimate
+initial data. Three things decide.
 (i) Empty lower components are not the absence of a choice. The system \eqref{eq:rows} needs $\psi_3,\psi_4$ as
 data, and by \eqref{eq:continuity} they are what carries the current: $\psi_3=\psi_4=0$ prescribes a packet
 that has the momentum $\hbar\vect k_0$ and no current anywhere.
@@ -635,6 +636,8 @@ ones, $\psi_{\rm lower}=c\,\vect\sigma\!\cdot\!\vect p\,\psi_{\rm upper}/(E+\mc)
 $P_-\sim10^{-5}$--$10^{-6}$ in the density, but by order one in everything that is a product of an upper and a
 lower component or weighs the branches by their energies: the velocity and the energy of Step 4, the two
 quantities a run is controlled by.
+The quantised theory, which lies outside Step 0, makes the same identification of the electron with the
+positive branch (see the block outside the ladder).
 The other reading stays available because it is the literal one, and because it is the way to put
 negative-energy solutions into a state on purpose (\texttt{configs/zitterbewegung.cfg}).
 
@@ -912,6 +915,16 @@ the Dirac field in~\cite{Ohanian1986}.
 \noindent Nothing in this block is derived from Step 0 or checked by the code. It is listed so that the results above
 can be compared with it, not relied upon.
 \begin{itemize}
+\item \textbf{Which branch is the electron.} In the quantised theory the field is, up to normalisation,
+$\psi(\vect r,t)=\sum_s\int d^3p\,\bigl[b_s(\vect p)\,u_s(\vect p)\,e^{-i(Et-\vect p\cdot\vect r)/\hbar}
++d_s^\dagger(\vect p)\,v_s(\vect p)\,e^{i(Et-\vect p\cdot\vect r)/\hbar}\bigr]$, where $b$ annihilates an electron
+and $d^\dagger$ creates a positron. The wave function of a state of one electron, $\langle0|\psi(\vect r,t)|e\rangle$,
+keeps the first term only: it is made of solutions of positive energy. The solutions of negative energy describe
+the positron, whose energy is positive as well, so the symmetry $\pm E$ of the spectrum becomes the symmetry
+between electron and positron (charge conjugation). In an external potential the split is made with the
+solutions of $H$ instead of $H_0$ (the Furry picture)~\cite{Thaller1992}. Step~\ref{st:initial} starts from the
+positive branch of $H_0$ for the reasons given there, and every run reports the weight $P_-$ by which the state
+departs from it.
 \item \textbf{Geometric spin--orbit coupling.} Ref.~\cite{Shitade2020} obtains, for a particle confined to a curve, a
 term of order $1/m$ with no factor $1/c^2$, and notes itself that the opposite order of the two limits
 (non-relativistic first, confinement second) gives no such term. Step~\ref{st:helix} takes no limit at all and
