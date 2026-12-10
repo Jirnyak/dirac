@@ -1924,6 +1924,185 @@ void test_sum_of_packets() {
     }
 }
 
+// ================================================================= rounding
+
+const double kU = 1.1102230246251565e-16;  // 2^-53: the rounding of one operation, relative
+
+// sum of |Psi|^2 over the grid without rounding (to 1e-30), as hi + lo
+Two norm_exact(const Grid& g, const Field4& f) {
+    Two s{0.0, 0.0};
+    for (int c = 0; c < 4; ++c) {
+        for (long i = 0; i < g.N; ++i) {
+            for (const double x : {f.c[c][i].re, f.c[c][i].im}) {
+                const Two p = two_product(x, x);
+                const Two t = two_sum(s.hi, p.hi);
+                s = two_sum(t.hi, s.lo + t.lo + p.lo);
+            }
+        }
+    }
+    return s;
+}
+// a / b - 1 for two such sums close to each other
+double ratio_minus_one(Two a, Two b) { return ((a.hi - b.hi) + (a.lo - b.lo)) / b.hi; }
+
+// |z|^2 - 1 without rounding, for z = (x.hi + x.lo, y.hi + y.lo) close to the unit circle
+double modulus_defect(Two x, Two y) {
+    const Two a = two_product(x.hi, x.hi), b = two_product(y.hi, y.hi), s = two_sum(a.hi, b.hi);
+    return (s.hi - 1.0) + (s.lo + a.lo + b.lo + 2.0 * (x.hi * x.lo + y.hi * y.lo) + x.lo * x.lo + y.lo * y.lo);
+}
+
+// The change of the norm made by each of `steps` steps of the split operator:
+// mean and root mean square, in units of u.
+struct Wander {
+    double mean, rms;
+};
+Wander norm_wander(Sim& s, double dt, long steps) {
+    double sum = 0.0, sq = 0.0;
+    Two before = norm_exact(s.g, s.psi);
+    for (long n = 0; n < steps; ++n) {
+        split_step(s.g, s.p, s.fft, nullptr, s.V, s.psi, dt);
+        const Two after = norm_exact(s.g, s.psi);
+        const double d = ratio_minus_one(after, before);
+        sum += d;
+        sq += d * d;
+        before = after;
+    }
+    const double n = static_cast<double>(steps);
+    return {sum / n / kU, std::sqrt(sq / n) / kU};
+}
+// What a step may do to the norm, and what it may not. Every factor of a step
+// (two phases of V, two factors of the kernel of T, 2 log2 N stages of the two
+// Fourier transforms) is a multiplication or a sum whose rounding moves the
+// norm by at most 2u, which bounds the change of one step. The changes of
+// successive steps have no reason to agree in sign: if they are independent
+// with zero mean, their mean over n steps is rms / sqrt(n) times a standard
+// normal number. Six of those is the limit taken here (a larger mean has the
+// chance 2e-9). A stored factor of modulus 1 + d/2 instead adds d to every
+// step: a mean of the order of the rms itself, sqrt(n) standard errors.
+void check_wander(const char* what, Sim& s, double dt, long steps) {
+    const Wander w = norm_wander(s, dt, steps);
+    char name[128];
+    int stages = 0;
+    for (int d = 0; d < 3; ++d) {
+        for (int n = s.g.n[d]; n > 1; n /= 2) ++stages;
+    }
+    std::snprintf(name, sizeof name, "%s: rms change of the norm per step, in u", what);
+    below(name, w.rms, 2.0 * (4.0 + 2.0 * stages));
+    std::snprintf(name, sizeof name, "        mean change over %ld steps, in standard errors", steps);
+    below(name, w.mean * std::sqrt(static_cast<double>(steps)) / w.rms, 6.0);
+    std::printf("       mean %+.4f u per step, rms %.3f u\n", w.mean, w.rms);
+}
+
+void test_rounding() {
+    section("17. Rounding: factors of modulus one, and the norm");
+    {
+        // cos and sin as stored do not lie on the unit circle: c^2 + s^2 = 1 + d with
+        // |d| <= 4u when each is within one unit of its last digit. Unit brings the
+        // modulus to 1 - 3 d^2 / 4; the sum that measures it is itself good to 6 u^2.
+        double worst = 0.0, worst_unit = 0.0;
+        for (int n = 0; n < 10000; ++n) {
+            const Unit w = unit(expi(4.0 * rnd()));
+            worst = std::fmax(worst, std::fabs(modulus_defect({w.w.re, 0.0}, {w.w.im, 0.0})));
+            worst_unit = std::fmax(worst_unit, std::fabs(modulus_defect(two_sum(w.w.re, w.lo.re), two_sum(w.w.im, w.lo.im))));
+        }
+        between("largest |c^2 + s^2 - 1| of cos and sin over 10^4 angles, in u", worst / kU, 1.0, 4.0);
+        below("        the same of the Unit made of them, in u^2", worst_unit / (kU * kU), 16.0);
+    }
+    {
+        // One rotation repeated: z -> z w, a million times. With the stored pair, and
+        // every product taken without rounding, |z|^2 moves by d per step, in a
+        // straight line: n d. With the Unit it stays within the rounding of the n
+        // results, each at most 2u and of either sign: 6 standard errors is 12 u sqrt(n).
+        const long n = 1000000;
+        const double limit = 12.0 * std::sqrt(static_cast<double>(n));
+        double least_drift = 1e300, worst_plain = 0.0, worst_unit = 0.0;
+        for (const double theta : {0.3, 1.0, 2.0, 2.5, 3.7}) {
+            const Unit w = unit(expi(theta));
+            const double d = modulus_defect({w.w.re, 0.0}, {w.w.im, 0.0});
+            cplx a{0.6, 0.8}, b{0.6, 0.8};
+            for (long k = 0; k < n; ++k) {
+                a = cplx{sum_of_products(a.re, w.w.re, -a.im, w.w.im, 0.0), sum_of_products(a.re, w.w.im, a.im, w.w.re, 0.0)};
+                b = turn(b, w);
+            }
+            const double drift = static_cast<double>(n) * d;
+            least_drift = std::fmin(least_drift, std::fabs(drift));
+            worst_plain = std::fmax(worst_plain, std::fabs(modulus_defect({a.re, 0.0}, {a.im, 0.0}) - drift));
+            worst_unit = std::fmax(worst_unit, std::fabs(modulus_defect({b.re, 0.0}, {b.im, 0.0})));
+        }
+        std::printf("       five angles, 10^6 rotations each: the stored pairs predict a drift of at least %.0f u\n", least_drift / kU);
+        below("stored pair: |z|^2 - 1 - n d, in u", worst_plain / kU, limit);
+        below("Unit: |z|^2 - 1, in u", worst_unit / kU, limit);
+    }
+    {
+        // the factors of the Fourier transform: the quarter turn is -i exactly. The
+        // others agree with cos and sin taken directly as far as two roundings of
+        // an angle (up to pi u for the direct one, pi u / 4 here) and four of cos
+        // and sin (u each) allow: 6u.
+        const int n = 1024;
+        double worst = 0.0;
+        for (int j = 0; j < n / 2; ++j) {
+            const cplx w = root_of_unity(j, n), ref = expi(-2.0 * kPi * j / n);
+            worst = std::fmax(worst, std::fmax(std::fabs(w.re - ref.re), std::fabs(w.im - ref.im)));
+        }
+        const cplx one = root_of_unity(0, n), quarter = root_of_unity(n / 4, n);
+        below("exp(-2 pi i j / n) by eighths of the circle - cos and sin taken directly, in u", worst / kU, 6.0);
+        below("        j = 0 is 1 and j = n/4 is -i, exactly",
+              std::fabs(one.re - 1.0) + std::fabs(one.im) + std::fabs(quarter.re) + std::fabs(quarter.im + 1.0), 1e-300);
+
+        // one transform of a random field keeps the norm (times N): each of its
+        // log2 N stages moves it by at most 2u
+        Sim s = sim_make(1, 1, n, 1, 1, 10.0, kReal);
+        fill_random(s.g, s.psi);
+        const Two before = norm_exact(s.g, s.psi);
+        fft_field4(s.g, s.fft, s.psi, false);
+        const Two after = norm_exact(s.g, s.psi);
+        below("Fourier transform of a random field: sum |F|^2 / (N sum |f|^2) - 1, in u",
+              ratio_minus_one(after, {before.hi * n, before.lo * n}) / kU, 2.0 * 10.0);
+        sim_free(s);
+    }
+    {
+        // the step itself: a free packet, a packet meeting a barrier of compact
+        // support (both equations), and a packet crossing a slab in two dimensions
+        const Params p = {1.0, 1.0, 10.0};
+        const Packet pk = gauss({0, 0, -8.0}, {1, 1, 1.0}, {0, 0, 2.0}, {0, 0, 1}, true);
+        const PotTerm wall = term("slab", {{"V0", 1.5}, {"w", 0.3}, {"axis", 2}, {"s0", 0.0}, {"len", 2.0}});
+        {
+            Sim s = sim_make(1, 1, 256, 1, 1, 40.0, p);
+            packet_init(s.g, s.p, s.fft, pk, s.psi);
+            check_wander("free packet, 1D", s, 1e-3, 8000);
+            potential_init(s.g, wall, s.V);
+            packet_init(s.g, s.p, s.fft, pk, s.psi);
+            check_wander("packet and barrier, 1D", s, 1e-3, 8000);
+            s.p.equation = kSchroedinger;
+            packet_init(s.g, s.p, s.fft, pk, s.psi);
+            check_wander("the same by the Schroedinger equation", s, 1e-3, 8000);
+            sim_free(s);
+        }
+        {
+            Sim s = sim_make(64, 64, 1, 32.0, 32.0, 1, p);
+            potential_init(s.g, term("slab", {{"V0", 1.5}, {"w", 0.5}, {"axis", 0}, {"s0", 0.0}, {"len", 3.0}}), s.V);
+            packet_init(s.g, s.p, s.fft, gauss({-7.0, 1.0, 0}, {1.5, 1.5, 1}, {2.0, 0.5, 0}, {0, 0, 1}, true), s.psi);
+            check_wander("packet and slab, 2D", s, 1e-3, 4000);
+            sim_free(s);
+        }
+    }
+    {
+        // the kinetic energy at the physical c: <T> is 0.5 while m c^2 is 18779, and
+        // E - m c^2 = q^2 / (E + m c^2) is taken without the subtraction on both
+        // sides. A sum of N terms with cancellation by a factor 3 is good to 3 N u.
+        Sim s = sim_make(1, 1, 1024, 1, 1, 80.0, kReal);
+        packet_init(s.g, s.p, s.fft, gauss({0, 0, -10.0}, {1, 1, 1.5}, {0, 0, 1.0}, {0, 0, 1}, true), s.psi);
+        const double mc2 = rest_energy(kReal);
+        const double ref = k_average(s.g, s.p, s.fft, s.psi, s.work, [&](const double* q, double E) {
+            return (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]) / (E + mc2);
+        });
+        const double kin = observe_k(s.g, s.p, s.fft, s.psi, s.work).kinetic;
+        std::printf("       <T> = %.15f at m c^2 = %.3f\n", kin, mc2);
+        below("kinetic energy at c = 137: <T> / < q^2 / (E + m c^2) > - 1, in u", (kin / ref - 1.0) / kU, 3.0 * 1024.0);
+        sim_free(s);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -1943,6 +2122,7 @@ int main() {
     test_initial_condition();
     test_schroedinger();
     test_sum_of_packets();
+    test_rounding();
     std::printf("\n%s: %d of %d checks passed\n", g_failed == 0 ? "PASS" : "FAIL", g_checks - g_failed, g_checks);
     return g_failed == 0 ? 0 : 1;
 }

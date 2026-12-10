@@ -16,6 +16,7 @@ potential, same initial wave function. What is assumed and what follows is in
     cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
     cmake --build build
     ./build/dirac_test        # prints every measured number next to its limit
+    ./build/dirac_norm budget configs/barrier.cfg    # where the norm of a run goes, to the last digit
 
 The simulator needs nothing but a C++17 compiler. The window is optional:
 
@@ -202,7 +203,7 @@ Every output row carries (columns are named in the first line of the CSV):
 
 | columns | meaning |
 |---|---|
-| `norm` | the integral of `Psi^+ Psi`; the step is unitary, so it stays 1 to rounding |
+| `norm` | the integral of `Psi^+ Psi`. The step is unitary and its factors are held to modulus one beyond double precision, so it stays 1 within the rounding of the arithmetic: `6e-14` after `2e5` steps of `barrier.cfg` (it was `8e-12`), `7e-13` after `3.8e6`. It is an observable: never rescaled |
 | `energy`, `kinetic`, `potential` | energy counted from `m c^2`; the kinetic part is exact (Fourier space) |
 | `x y z`, `wx wy wz`, `vx vy vz` | mean position, rms widths, mean velocity (`<c alpha>`; `<p> / m` for Schroedinger) |
 | `sx sy sz` | `<Sigma>`; its direction also moves with the momentum distribution |
@@ -246,14 +247,14 @@ depths, widths or spins, and prints a table.
 
 | file | content | on a GPU |
 |---|---|---|
-| `src/core.hpp` | complex number, parameters, grid, four-component field | data layout |
+| `src/core.hpp` | complex number, numbers of modulus one (`Unit`), parameters, grid, four-component field | data layout |
 | `src/kinetic.hpp` | the kinetic operator `T` of each equation in Fourier space and its exponential | pointwise kernel |
 | `src/potential.hpp` | the local term `V` as a sum of terms: the form of a shape module, and filling `V` on the grid | host |
 | `src/potentials/*.hpp`, `src/potentials.hpp` | one shape of `V` per file (`gauss`, `tube`, `helix`, `coulomb`, `slab`), and their list | host |
 | `src/packet.hpp` | the initial condition: the form of an envelope module, and filling `Psi` = a sum of envelopes times spinors | host |
 | `src/packets/*.hpp`, `src/packets.hpp` | one envelope per file (`gauss`, `ring`), and their list | host |
 | `src/split.hpp` | split-operator step (main integrator) | two pointwise kernels + FFT |
-| `src/fft.hpp` | Fourier transform over the active axes | replaced by cuFFT |
+| `src/fft.hpp` | Fourier transform over the active axes, its factors held as `Unit` | this one, or cuFFT with a norm that drifts: open |
 | `src/rhs.hpp` | finite-difference right-hand side | stencil kernel |
 | `src/rk4.hpp` | Runge-Kutta 4 (cross-check of the main integrator) | pointwise kernels |
 | `src/observe.hpp` | densities, current, expectation values, mean spin, angular momentum, Pauli rate, detector | reductions (+ FFT) |
@@ -265,6 +266,7 @@ depths, widths or spins, and prints a table.
 | `gui/main.cpp` | `dirac_gui`: the window | host |
 | `tests/test_dirac.cpp` | checks against independent references | - |
 | `tests/test_session.cpp` | the run on a thread against the loop of `dirac_sim` | - |
+| `tools/norm.cpp` | `dirac_norm`: the norm of a run summed without rounding, by factor of the step and over an ensemble | - |
 
 All memory of a run is allocated before its time loop. The engine never stops
 the program on bad input: a run that cannot be made is refused with the reason
@@ -291,7 +293,7 @@ At the physical `c = 137.036` this means `dt ~ 5e-6` atomic units. Lowering
 A `dt` given by hand may be longer than the period `2 pi hbar / 2 m c^2`
 (`1.67e-4` atomic units) when the potential is smooth, but not near a whole
 number of such periods: there the error of the step adds up instead of
-averaging out. In `barrier.cfg` the energy is conserved to `4e-11` with
+averaging out. In `barrier.cfg` the energy is conserved to `2e-11` with
 `dt = 1e-4` and to `4e-10` with `dt = 4.18e-4` (2.5 periods), but only to
 `6e-7` with `dt = 5e-4` (2.99 periods). The Schroedinger run takes the same
 step as the Dirac run, so that their rows fall on the same times.

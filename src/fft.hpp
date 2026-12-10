@@ -1,6 +1,9 @@
 #pragma once
 // Fourier transform of one complex field over the active axes of the grid.
-// Host reference implementation (radix 2); on a GPU this block is cuFFT.
+// Host reference implementation (radix 2), and the reference for the norm: a
+// library transform (cuFFT on a GPU) keeps its factors to itself, so they
+// cannot be held as Unit, and with it the norm drifts again by a fraction of
+// 1e-16 per step. Which transform a GPU port uses is decided at the port.
 //
 //   forward:  F[k] = sum_r f[r] exp(-i k.r)          (no factor)
 //   inverse:  f[r] = (1/N) sum_k F[k] exp(+i k.r)
@@ -9,9 +12,31 @@
 
 namespace dirac {
 
+// The transform is a sequence of stages, each of which multiplies half of the
+// values by a factor exp(-2 pi i j / n) and then takes sums and differences.
+// With factors of modulus one every stage keeps the norm (times 2), so the
+// factors are held as Unit (core.hpp).
+
 struct Fft {
-    cplx* tw[3];  // tw[d][j] = exp(-2 pi i j / n[d]),  j < n[d] / 2
+    Unit* tw[3];  // tw[d][j] = exp(-2 pi i j / n[d]),  j < n[d] / 2
 };
+
+// exp(-2 pi i j / n) for 0 <= j < n / 2, n a multiple of 8. cos and sin are
+// taken of an angle of the first eighth of the circle only; the rest follows
+// by exchanging them and by a quarter turn. The quarter turn then comes out
+// as -i exactly. Taken directly, cos of the rounded pi / 2 is 6e-17 and not 0:
+// a factor (6e-17, -1), which adds to every value it multiplies a term below
+// the spacing of doubles; the rounding of such a term is not random, and the
+// norm follows the phase of the wave function through it.
+inline cplx root_of_unity(int j, int n) {
+    const int quarter = n / 4;
+    const int r = j % quarter;
+    const bool past = 2 * r > quarter;  // beyond pi / 4: the angle counted back from pi / 2
+    const double a = 2.0 * kPi * static_cast<double>(past ? quarter - r : r) / static_cast<double>(n);
+    const double c = past ? std::sin(a) : std::cos(a);
+    const double s = past ? std::cos(a) : std::sin(a);
+    return (j < quarter) ? cplx{c, -s} : cplx{0.0 - s, -c};
+}
 
 inline Fft fft_alloc(const Grid& g) {
     Fft f{};
@@ -20,12 +45,12 @@ inline Fft fft_alloc(const Grid& g) {
         if (half == 0) {
             continue;
         }
-        f.tw[d] = static_cast<cplx*>(std::calloc(static_cast<std::size_t>(half), sizeof(cplx)));
+        f.tw[d] = static_cast<Unit*>(std::calloc(static_cast<std::size_t>(half), sizeof(Unit)));
         if (f.tw[d] == nullptr) {
             fail("out of memory");
         }
         for (int j = 0; j < half; ++j) {
-            f.tw[d][j] = expi(-2.0 * kPi * static_cast<double>(j) / static_cast<double>(g.n[d]));
+            f.tw[d][j] = unit(root_of_unity(j, g.n[d]));
         }
     }
     return f;
@@ -39,7 +64,7 @@ inline void fft_free(Fft& f) {
 }
 
 // In-place transform of n points a[0], a[stride], a[2 stride], ...
-inline void fft_line(cplx* a, int n, long stride, const cplx* tw, bool inverse) {
+inline void fft_line(cplx* a, int n, long stride, const Unit* tw, bool inverse) {
     for (int i = 1, j = 0; i < n; ++i) {
         int bit = n >> 1;
         for (; j & bit; bit >>= 1) {
@@ -57,9 +82,9 @@ inline void fft_line(cplx* a, int n, long stride, const cplx* tw, bool inverse) 
         const int step = n / len;
         for (int s = 0; s < n; s += len) {
             for (int k = 0; k < half; ++k) {
-                const cplx w = inverse ? conj(tw[k * step]) : tw[k * step];
+                const Unit w = inverse ? conj(tw[k * step]) : tw[k * step];
                 const cplx u = a[(s + k) * stride];
-                const cplx v = a[(s + k + half) * stride] * w;
+                const cplx v = turn(a[(s + k + half) * stride], w);
                 a[(s + k) * stride] = u + v;
                 a[(s + k + half) * stride] = u - v;
             }

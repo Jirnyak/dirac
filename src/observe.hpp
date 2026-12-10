@@ -224,7 +224,10 @@ inline KObs observe_k(const Grid& g, const Params& p, const Field4& work) {
                 total += up + lo;
                 factor += (up + lo) * 2.0 * mc2 * mc2 / (E * (E + mc2));
                 signed_sum += (mc2 * (up - lo) + 2.0 * cross) / E;
-                kin += mc2 * (up - lo) + 2.0 * cross;
+                // Psi^+ (K - m c^2) Psi: the rest energy is taken off term by term.
+                // Taken off the sum, <K> - m c^2, it costs every digit of <T>
+                // that lies below the rounding of m c^2 (4e-12 in atomic units).
+                kin += 2.0 * (cross - mc2 * lo);
                 // dT/dp = c alpha is the same matrix for every k
                 const Local l = local_densities(a, b, u, v);
                 for (int d = 0; d < 3; ++d) {
@@ -243,7 +246,7 @@ inline KObs observe_k(const Grid& g, const Params& p, const Field4& work) {
     KObs o{};
     o.p_minus = 0.5 * (1.0 - signed_sum / total);
     o.soc_factor = factor / total;
-    o.kinetic = kin / total - mc2;
+    o.kinetic = kin / total;
     for (int d = 0; d < 3; ++d) {
         o.vel[d] = p.c * vel[d] / total;
         o.mean_spin[d] = spin[d] / total;

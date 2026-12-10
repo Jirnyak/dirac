@@ -819,8 +819,9 @@ halved; hence $\Delta t\approx10^{-5}$ a.u.\ at the physical $c$.
 For the Schr\"odinger equation (Step~\ref{st:schroedinger}) $e^{-iT\Delta t/\hbar}$ is the phase
 $e^{-i\hbar k^2\Delta t/2m}$ and the rest is the same.
 
-\noindent\textbf{What is conserved.} Every factor of the step is unitary, so the norm stays $1$ to rounding
-($10^{-11}$ after millions of steps). The energy is conserved by the equation but not exactly by the step: its
+\noindent\textbf{What is conserved.} Every factor of the step is unitary, so the method conserves the norm exactly;
+what double precision leaves of that is the subject of the paragraphs after the table. The energy is conserved by
+the equation but not exactly by the step: its
 error is bounded, does not drift, and falls as $\Delta t^2$. A step longer than the period
 $T_g=2\pi\hbar/2\mc$ of the gap ($1.67\times10^{-4}$ a.u.) is usable in a smooth potential, with one exception.
 For \texttt{configs/barrier.cfg} (physical $c$, $V_0=0.6$) the largest $|E(t)-E(0)|$ of the run is
@@ -829,17 +830,127 @@ For \texttt{configs/barrier.cfg} (physical $c$, $V_0=0.6$) the largest $|E(t)-E(
 \toprule
 $\Delta t/T_g$ & $0.03$ & $0.6$ & $1.2$ & $2.5$ & $2.99$ & $3.5$ & $59.8$\\
 \midrule
-$|\Delta E|$ & $3\times10^{-11}$ & $4\times10^{-11}$ & $2\times10^{-10}$ & $4\times10^{-10}$ & $6\times10^{-7}$
+$|\Delta E|$ & $8\times10^{-12}$ & $2\times10^{-11}$ & $2\times10^{-10}$ & $4\times10^{-10}$ & $6\times10^{-7}$
  & $8\times10^{-10}$ & $4\times10^{-7}$\\
 \bottomrule
 \end{tabular}
 \end{center}
-(the first column is the rule, phase $0.2$).
+(the first column is the rule, phase $0.2$: $3.8\times10^6$ steps, where what is left is no longer the splitting
+but rounding added up over that many steps).
 Near a whole number of periods the phase between positive- and negative-energy components is the same at every
 step, so what each kick of the potential puts into the negative-energy solutions adds up instead of averaging
 out: $P_-$ reaches $2\times10^{-11}$ there instead of $10^{-16}$, and each unit of it costs $2\mc$ of energy. The
 mean position is affected only in the sixth digit, but a plot of $E(t)$ shows it. A step given by hand should
 therefore stay below $T_g$ or away from its multiples; the rule above does so by construction.
+
+\noindent\textbf{The norm in double precision.}\label{par:rounding} A factor of the step multiplies $\Psi$ by numbers
+$w=e^{i\theta}$ and is unitary as far as $|w|=1$. The machine holds $w$ as a rounded cosine and a rounded sine,
+$c=\cos\theta\,(1+\epsilon_1)$ and $s=\sin\theta\,(1+\epsilon_2)$ with $|\epsilon_{1,2}|\le u=2^{-53}\approx1.1\times10^{-16}$, so
+\begin{equation}
+c^2+s^2=1+d,\qquad d=2\,(\epsilon_1\cos^2\theta+\epsilon_2\sin^2\theta),\qquad |d|\le2u .
+\label{eq:defect}
+\end{equation}
+A better cosine does not cure this. Write $c=a/2^k$, $s=b/2^k$ with integers $a$, $b$: then $c^2+s^2=1$ reads
+$a^2+b^2=4^k$; a square is $0$ or $1$ modulo $4$, so $a$ and $b$ are both even and the equation repeats with $k-1$,
+down to $a^2+b^2=1$. Apart from $\pm1$ and $\pm i$ no pair of floating-point numbers lies on the unit
+circle~\cite{HenonPetit1998}.
+
+Let the kernel of $T$ multiply the Fourier component $\Psi(\vect k)$ by a matrix $\tilde M$ with
+$\tilde M^\dagger\tilde M=1+d_{\vect k}$. One step takes the norm $N=\sum_{\vect k}|\Psi(\vect k)|^2$ to $N(1+\bar d)$, where
+$\bar d=\sum_{\vect k}d_{\vect k}|\Psi(\vect k)|^2/N$. The step $\Delta t$ and the grid are fixed, so the same stored
+numbers act at every step, and after $n$ of them
+\begin{equation}
+N_n=\sum_{\vect k}(1+d_{\vect k})^n\,|\Psi_0(\vect k)|^2\approx1+n\,\bar d .
+\label{eq:drift}
+\end{equation}
+Every mode grows or decays monotonically. The norm leaves $1$ along a straight line and does not come back: a
+drift, not an oscillation, and strictly the computed map is unstable, with a growth rate of order $u$ per step.
+Rounding errors that changed from step to step would add up to $u\sqrt n$ only; growth linear in $n$ is the mark
+of coefficients that are rounded once and used at every step~\cite{HenonPetit1998,Hairer2008}. A shorter time
+step does not help: the change is made per step, and the same time takes more of them.
+
+This is what the runs showed before the correction described next. The stored numbers were the phase
+$e^{i\mc\Delta t/\hbar}$ common to all $\vect k$ (its squared modulus minus one lay between $-1.5u$ and $+1.4u$ in the
+runs below), the pair $\cos(E\Delta t/\hbar)$, $\sin(E\Delta t/\hbar)/E$ of every $\vect k$ (rms $1u$, extremes
+$\pm3.8u$; $E$ is a rounded square root as well), the factors of the Fourier transform and the phases of $V$. The
+change of the norm per step computed from these numbers alone, as in \eqref{eq:drift} and with no run, against the
+change measured in the run:
+\begin{center}
+\begin{tabular}{lrccc}
+\toprule
+run & steps & $N-1$ at the end & measured & predicted\\
+\midrule
+\texttt{barrier.cfg}, first tenth & $20\,000$ & $+1.04\times10^{-12}$ & $+0.467\,u$ & $+0.495\,u$\\
+\texttt{klein.cfg} & $14\,640$ & $-1.41\times10^{-12}$ & $-0.868\,u$ & $-0.874\,u$\\
+\texttt{fast\_barrier.cfg} & $13\,860$ & $+1.24\times10^{-12}$ & $+0.807\,u$ & $+0.812\,u$\\
+\texttt{well.cfg} & $6\,060$ & $-7.3\times10^{-13}$ & $-1.089\,u$ & $-1.061\,u$\\
+\texttt{ring\_current.cfg} & $2\,120$ & $+2.2\times10^{-13}$ & $+0.933\,u$ & $+0.931\,u$\\
+\bottomrule
+\end{tabular}
+\end{center}
+(the last two columns per step), and likewise in the other configurations and for the Schr\"odinger equation,
+between $0.01u$ and $1.6u$ per step.
+\texttt{barrier.cfg} in full reached $+7.8\times10^{-12}$ after $2\times10^5$ steps and $+4.7\times10^{-11}$ after
+$10^6$, never turning back. Changing $\Delta t$ from $1.000\times10^{-4}$ to $1.001\times10^{-4}$ turned the rate from
+$+0.47u$ into $-0.19u$, and the prediction with it.
+
+\noindent\textbf{The correction.} A factor is held as two numbers, $w$ and $\ell=-w\,d/2$ (\texttt{Unit} in
+\texttt{core.hpp}): $|w+\ell|^2=(1+d)(1-d/2)^2=1-\tfrac34d^2+\dots$, one to $10^{-32}$. $d$ is found without
+rounding, because the rounding error of a sum or of a product of two floating-point numbers is such a number
+itself and can be computed. In the product $z\,(w+\ell)$ the two products that make up each component are taken
+exactly and their sum is rounded once; rounded one after the other they leave a bias, and the norm of the run
+above still rose, to $+1.9\times10^{-13}$. For the Dirac kernel, $\cos-i\sin K/E$ is unitary when
+$\cos^2+(\sin/E)^2K^2=1$ with $K^2=c^2\hbar^2k^2+m^2c^4$ taken exactly, and the stored pair is brought to that in the
+same way. Whatever the cosine and sine of a given library and machine are worth, what they leave is then an
+error of the angle of order $u$, a phase, and none of the modulus. This is the remedy of~\cite{Hairer2008} for
+the coefficients of a Runge--Kutta method, a coefficient kept as a value and a correction, applied to rotations.
+
+With the first cause removed two more appeared, both of one kind: a term smaller than the spacing of
+floating-point numbers, added to a number that lies exactly on their lattice, is not rounded at random.
+(i) The factor $e^{-i\pi/2}$ of the Fourier transform was stored as $(6\times10^{-17},-1)$, its cosine being that of
+the rounded $\pi/2$. Multiplying by it adds such a term to every value, and the norm followed the phase of the
+wave function: excursions of $2\times10^{-13}$ once the packet had split at the barrier, the same in eight runs
+whose initial states differed by $10^{-9}$ (what an ensemble shares is systematic, what differs is
+random~\cite{Hairer2008}). The factors are now built from the first eighth of the circle, and the quarter turn
+is $-i$ exactly. (ii) Where $V\Delta t/2\hbar$ is below about $10^{-11}$, in the far tail of a smooth potential, the
+phase of $V$ differs from $1$ by such a term. The effect is about $0.02u$ per step times the weight of the
+packet there, its sign following the phase of the packet: $-5\times10^{-14}$ while the packet of
+\texttt{barrier.cfg} sits in the tail of the barrier, nothing once that tail is cut off. This one belongs to the
+potential and stays.
+
+After the correction the norm of \texttt{barrier.cfg} stays within $6\times10^{-14}$ of $1$ over the $2\times10^5$
+steps, the part beyond $1.5\times10^{-14}$ being (ii). The changes of the norm from step to step have an rms of
+$0.5u$ and a mean within two of its standard errors of zero (Test 17: free packet, barrier by both equations,
+slab in two dimensions). In eight runs of \texttt{barrier.cfg} whose initial states differ by $10^{-9}$ the mean
+of $N-1$ ends at $-6\times10^{-15}$ and the spread grows as $0.4\,u\sqrt n$, to $2\times10^{-14}$. That the rounding
+which is left adds up as a random walk is what these runs show; it is not a theorem, and it does not hold
+everywhere: with the step of the rule the same run takes $3.8\times10^6$ steps and ends at
+$N-1=-7\times10^{-13}$, eight times the random walk. That is $-0.002u$ per step where the stored factors gave
+$+0.39u$; which factor makes it has not been separated (at this step the phase of $V$ is within $10^{-11}$ of
+$1$ over a wider region, the case (ii)). A step costs twice what it did (\texttt{barrier.cfg} $2.1$,
+\texttt{well.cfg} $2.0$ times the run time). The program \texttt{dirac\_norm} (\texttt{tools/norm.cpp}) repeats
+all of this for any run: the change of the norm by factor of the step, its mean against its rms, the drift
+the stored factors would give without their corrections, and the ensemble.
+
+The norm is an observable of the run and is never rescaled. Every expectation value is a ratio to the norm and
+the equation is linear, so rescaling would change none of them: it would only replace the plot of the norm by a
+constant, and with it the one check of the step that depends on nothing else. With an absorbing potential, where
+the fall of the norm is the quantity measured, it would be wrong.
+
+The Fourier transform of the code is the reference for all of this. A library transform keeps its factors to
+itself, so they cannot be held as a value and a correction; their share of the drift was $0.02u$ to $0.5u$ per
+step, the largest share in two and three dimensions. Which transform a GPU version uses is open.
+
+\noindent\textbf{The energy in double precision.} $\langle T\rangle=\langle K\rangle-\mc$, taken as the difference of
+two sums, loses every digit below the rounding of $\mc$, which is $4\times10^{-12}$ in atomic units: $E(t)$ of
+\texttt{barrier.cfg} jumped by $10^{-11}$ from one row to the next. The rest energy is now taken off term by term.
+With $\psi_{\rm u}$ and $\psi_{\rm l}$ the upper and the lower pair of components of $\Psi(\vect k)$,
+\begin{equation}
+\Psi^\dagger(K-\mc)\Psi=2\,{\rm Re}\,\psi_{\rm u}^\dagger(\vect\sigma\!\cdot\!\vect q)\,\psi_{\rm l}
+-2\mc\,\psi_{\rm l}^\dagger\psi_{\rm l},
+\end{equation}
+in which no term is large. The jumps are $7\times10^{-13}$, and what the table above shows is the error of the
+splitting.
 
 \noindent\textbf{Runge--Kutta 4 with finite differences (cross-check).} RK4 multiplies a mode of frequency $\omega$
 per step by a factor of squared modulus $1-x^6/72+x^8/576$, $x=\omega\Delta t$. The fastest modes are the
@@ -908,6 +1019,20 @@ sum of packets: run of the sum vs sum of the runs (2D, a well, both readings) & 
 \bottomrule
 \end{tabular}
 \end{center}
+Rounding (Test 17, Step~\ref{st:integration}):
+\begin{center}
+\begin{tabular}{p{0.62\textwidth}p{0.28\textwidth}}
+\toprule
+check & agreement\\
+\midrule
+$c^2+s^2-1$ of a stored cosine and sine; of the \texttt{Unit} made of them & $1.8\,u$; $4\,u^2$\\
+one rotation $10^6$ times: the stored pair vs $n\,d$ of \eqref{eq:defect}; the \texttt{Unit} vs no change
+& both within $u\sqrt n$\\
+change of the norm per step of the split operator, four runs: its mean & below $2$ standard errors\\
+kinetic energy at the physical $c$ vs $\langle q^2/(E+\mc)\rangle$ & to the last digit\\
+\bottomrule
+\end{tabular}
+\end{center}
 General background on the Dirac equation is in~\cite{Thaller1992}; the picture of spin as a circulating current of
 the Dirac field in~\cite{Ohanian1986}.
 
@@ -941,6 +1066,12 @@ channel, transmission cannot depend on spin~\cite{KiselevKim2005,Bardarson2008};
 linear response the conductance is even in the magnetisation of a contact~\cite{Evers2022}. A directed beam with
 several outgoing channels is covered by neither statement, and the simulation is of that kind (one packet, one
 direction). None of this has been tested here: the code so far measures spin rotation, not polarisation.
+\item \textbf{The norm in other codes.} For split-operator and other unitary schemes the norm is reported as
+conserved to machine precision, with an error that grows with the number of steps through the accumulation of
+round-off~\cite{Roulet2021}; this is the effect of Step~\ref{st:integration}. Rescaling the wave function is a
+step of methods that are not unitary by construction: Qprop normalises after each step in imaginary time, that
+propagation not being unitary, propagates in real time without it, and with an absorbing potential reads the
+ionisation probability off the norm, $P(t)=1-N(t)$~\cite{Bauer2006}.
 \item \textbf{Experiments.} Reported polarisations are large, e.g.\ $35$--$57\%$ for $40$--$78$ base pairs of
 DNA~\cite{Gohler2011} and $6$--$9\%$ for one turn of helicene on Cu, Ag and Au~\cite{Kettner2018}. For comparison,
 \eqref{eq:helix} at the physical $c$ gives about $10^{-5}$ rad of spin rotation per turn for a smooth DNA-sized

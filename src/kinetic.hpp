@@ -93,11 +93,30 @@ inline void group_velocity(const Params& p, const double k[3], double v[3]) {
     }
 }
 
+// The matrix cs - i sn K, with K^2 = q.q + (m c^2)^2, is unitary when
+// cs^2 + sn^2 K^2 = 1. For the stored cs = cos(E t/hbar) and sn = sin(E t/hbar)/E
+// that sum is 1 + d with d of a few 2^-53 (cos, sin and E = sqrt(K^2) are each
+// rounded), the same d at every step. Returned is rho = -d / 2, found without
+// rounding: (1 + rho)(cs - i sn K) is unitary to 1e-32 (core.hpp, Unit).
+DIRAC_HD inline double rotation_correction(double cs, double sn, const double q[3], double mc2) {
+    Two K2 = two_product(mc2, mc2);
+    for (int d = 0; d < 3; ++d) {
+        const Two qq = two_product(q[d], q[d]);
+        const Two s = two_sum(K2.hi, qq.hi);
+        K2 = {s.hi, K2.lo + s.lo + qq.lo};
+    }
+    const Two a = two_product(cs, cs);
+    const Two b = two_product(sn, sn);
+    const Two c = two_product(b.hi, K2.hi);
+    const Two s = two_sum(a.hi, c.hi);
+    return -0.5 * ((s.hi - 1.0) + (s.lo + a.lo + c.lo + b.hi * K2.lo + b.lo * K2.hi));
+}
+
 // KERNEL (pointwise in k), Dirac: f = e^{-i T t/hbar} f, where f holds the
 // Fourier transform of Psi.
 inline void free_k_step(const Grid& g, const Params& p, const Stencil* st, double t, Field4& f) {
     const double mc2 = rest_energy(p);
-    const cplx phase = expi(mc2 * t / p.hbar);  // energy zero at m c^2
+    const Unit phase = unit(expi(mc2 * t / p.hbar));  // energy zero at m c^2
     for (int iz = 0; iz < g.n[2]; ++iz) {
         for (int iy = 0; iy < g.n[1]; ++iy) {
             for (int ix = 0; ix < g.n[0]; ++ix) {
@@ -108,6 +127,7 @@ inline void free_k_step(const Grid& g, const Params& p, const Stencil* st, doubl
                 const double E = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + mc2 * mc2);
                 const double cs = std::cos(E * t / p.hbar);
                 const double sn = std::sin(E * t / p.hbar) / E;
+                const double rho = rotation_correction(cs, sn, q, mc2);
 
                 const cplx a = f.c[0][i], b = f.c[1][i], u = f.c[2][i], v = f.c[3][i];
                 cplx su, sv, sa, sb;
@@ -116,9 +136,12 @@ inline void free_k_step(const Grid& g, const Params& p, const Stencil* st, doubl
                 const cplx K[4] = {mc2 * a + su, mc2 * b + sv, sa - mc2 * u, sb - mc2 * v};
                 const cplx in[4] = {a, b, u, v};
                 for (int n = 0; n < 4; ++n) {
-                    // cos * psi - i sin/E * K psi
-                    const cplx r{cs * in[n].re + sn * K[n].im, cs * in[n].im - sn * K[n].re};
-                    f.c[n][i] = phase * r;
+                    // (1 + rho) (cos * psi - i sin/E * K psi)
+                    const double re = cs * in[n].re + sn * K[n].im;
+                    const double im = cs * in[n].im - sn * K[n].re;
+                    const cplx r{sum_of_products(cs, in[n].re, sn, K[n].im, rho * re),
+                                 sum_of_products(cs, in[n].im, -sn, K[n].re, rho * im)};
+                    f.c[n][i] = turn(r, phase);
                 }
             }
         }
@@ -136,9 +159,9 @@ inline void schroedinger_k_step(const Grid& g, const Params& p, const Stencil* s
                 double q[3];
                 kinetic_vector(g, p, st, j, q);
                 const double T = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]) / (2.0 * mc2);
-                const cplx phase = expi(-T * t / p.hbar);
+                const Unit phase = unit(expi(-T * t / p.hbar));
                 for (int n = 0; n < 4; ++n) {
-                    f.c[n][i] = phase * f.c[n][i];
+                    f.c[n][i] = turn(f.c[n][i], phase);
                 }
             }
         }

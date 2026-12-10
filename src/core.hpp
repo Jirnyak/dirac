@@ -39,6 +39,83 @@ DIRAC_HD inline cplx conj(cplx a) { return {a.re, -a.im}; }
 DIRAC_HD inline double norm2(cplx a) { return a.re * a.re + a.im * a.im; }
 DIRAC_HD inline cplx expi(double t) { return {std::cos(t), std::sin(t)}; }
 
+// ------------------------------------------------- numbers of modulus one
+//
+// A time step multiplies Psi by complex numbers w = e^{i theta} whose modulus
+// has to be 1: that is what makes the step unitary and keeps the norm of Psi.
+// Double precision does not have such numbers. cos and sin are rounded one by
+// one, and apart from 1, -1, i, -i no pair of doubles (c, s) has c^2 + s^2 = 1.
+// The stored pair has
+//
+//   c^2 + s^2 = 1 + d,   |d| <= 2 u,   u = 2^-53 = 1.1e-16.
+//
+// A run uses the same stored factors at every step, so the same d acts every
+// time: the norm leaves 1 along a straight line, by a fixed fraction of u per
+// step, and never comes back (docs/theory.tex, Step 16, the norm in double
+// precision).
+//
+// Unit holds the factor as two doubles, w and a correction lo = -w d / 2, so
+// that |w + lo|^2 = 1 - 3 d^2 / 4: one to 1e-32. d is found without rounding,
+// since the rounding error of a sum or of a product of two doubles is a double
+// itself and can be computed (two_sum, two_product). What the library's cos and
+// sin leave behind is then an error of the angle, of order u, and never one of
+// the modulus, whichever library or machine computed them.
+//
+// The functions below rely on IEEE arithmetic carried out as written: no
+// -ffast-math. std::fma is one instruction on arm64 and on x86-64 built with
+// FMA; without it the library computes it, correctly but slowly.
+
+// A number as the sum of two doubles, hi + lo, with lo below the last digit of hi.
+struct Two {
+    double hi, lo;
+};
+
+// a + b = hi + lo exactly (Knuth).
+DIRAC_HD inline Two two_sum(double a, double b) {
+    const double s = a + b;
+    const double bb = s - a;
+    return {s, (a - (s - bb)) + (b - bb)};
+}
+
+// a b = hi + lo exactly (the fused multiply-add returns the rounding error).
+DIRAC_HD inline Two two_product(double a, double b) {
+    const double p = a * b;
+    return {p, std::fma(a, b, -p)};
+}
+
+// x c + y s + t rounded once: the two products and their sum are taken
+// without rounding, t is a term far below them. Rounding the products one
+// after the other instead leaves a bias that the norm follows.
+DIRAC_HD inline double sum_of_products(double x, double c, double y, double s, double t) {
+    const Two p = two_product(x, c);
+    const Two q = two_product(y, s);
+    const Two h = two_sum(p.hi, q.hi);
+    return h.hi + (h.lo + p.lo + q.lo + t);
+}
+
+struct Unit {
+    cplx w;   // the factor as cos and sin give it
+    cplx lo;  // what brings its modulus to one
+};
+
+// w is e^{i theta} as computed: cos and sin of theta, each within a few u.
+DIRAC_HD inline Unit unit(cplx w) {
+    const Two a = two_product(w.re, w.re);
+    const Two b = two_product(w.im, w.im);
+    const Two s = two_sum(a.hi, b.hi);
+    const double r = 0.5 * ((1.0 - s.hi) - (s.lo + a.lo + b.lo));  // -d / 2, exact to the last digit
+    return {w, {r * w.re, r * w.im}};
+}
+
+DIRAC_HD inline Unit conj(const Unit& u) { return {conj(u.w), conj(u.lo)}; }
+
+// z (w + lo): multiplication of z by a number of modulus one.
+DIRAC_HD inline cplx turn(cplx z, const Unit& u) {
+    const double tr = z.re * u.lo.re - z.im * u.lo.im;
+    const double ti = z.re * u.lo.im + z.im * u.lo.re;
+    return {sum_of_products(z.re, u.w.re, -z.im, u.w.im, tr), sum_of_products(z.re, u.w.im, z.im, u.w.re, ti)};
+}
+
 // ------------------------------------------------------------- parameters
 
 // The equation of motion, i hbar dPsi/dt = (T + V) Psi. The equations differ

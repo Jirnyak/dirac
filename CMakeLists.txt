@@ -32,6 +32,10 @@ add_executable(dirac_session_test tests/test_session.cpp)
 target_link_libraries(dirac_session_test PRIVATE dirac_flags Threads::Threads)
 add_test(NAME dirac_session_test COMMAND dirac_session_test)
 
+# Where the norm of a run goes, summed without rounding (tools/norm.cpp).
+add_executable(dirac_norm tools/norm.cpp)
+target_link_libraries(dirac_norm PRIVATE dirac_flags)
+
 # The program itself: a free run, a run with potential, ring current, filter
 # and detector, and a refusal of input that cannot be simulated.
 add_test(NAME dirac_sim_free
@@ -48,7 +52,12 @@ add_test(NAME dirac_sim_schroedinger
 add_test(NAME dirac_sim_spinor
     COMMAND dirac_sim --n 1 1 64 --L 1 1 40 --c 10 --spinor 1 -0.5i 0.25+0.5i 0 --basis components
             --pot gauss V0=1 w=1 --span 0.1 --rows 2)
+add_test(NAME dirac_norm_budget
+    COMMAND dirac_norm budget --n 1 1 64 --L 1 1 40 --c 10 --k0 0 0 1 --pot slab V0=1 w=1 len=4 --span 0.2 --rows 2)
+add_test(NAME dirac_norm_ensemble
+    COMMAND dirac_norm ensemble --n 1 1 64 --L 1 1 40 --c 10 --k0 0 0 1 --pot slab V0=1 w=1 len=4 --span 0.2 --rows 2)
 set_tests_properties(dirac_sim_free dirac_sim_potential dirac_sim_schroedinger dirac_sim_spinor
+    dirac_norm_budget dirac_norm_ensemble
     PROPERTIES FAIL_REGULAR_EXPRESSION "nan;inf")
 add_test(NAME dirac_sim_refuses_ring_current_in_1d COMMAND dirac_sim --packet ring --span 1)
 add_test(NAME dirac_sim_refuses_four_components_for_schroedinger
