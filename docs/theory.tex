@@ -926,8 +926,14 @@ of $N-1$ ends at $-6\times10^{-15}$ and the spread grows as $0.4\,u\sqrt n$, to 
 which is left adds up as a random walk is what these runs show; it is not a theorem, and it does not hold
 everywhere: with the step of the rule the same run takes $3.8\times10^6$ steps and ends at
 $N-1=-7\times10^{-13}$, eight times the random walk. That is $-0.002u$ per step where the stored factors gave
-$+0.39u$; which factor makes it has not been separated (at this step the phase of $V$ is within $10^{-11}$ of
-$1$ over a wider region, the case (ii)). A step costs twice what it did (\texttt{barrier.cfg} $2.1$,
+$+0.39u$, and it is the case (ii) again. Followed factor by factor through the first $1.9\times10^5$ of these
+steps (\texttt{dirac\_norm budget}), the two phases of $V$ move the norm by up to $2.8\times10^{-13}$ in a tenth of
+that stretch, the two transforms by $9\times10^{-15}$ at most and the kernel of $T$ by $10^{-14}$, which is the
+random walk. The norm rises to $+1.0\times10^{-12}$ by $t=0.7$, at up to $0.13u$ per step, and then turns back,
+its sign following the phase of the packet. At this step the phase of $V$ at the centre of the packet is $3u$
+at $t=0$, where with $\Delta t=10^{-4}$ it was $60u$: the whole packet is in the case (ii) and not its far side
+alone, and it stays in the tail of the barrier for $19$ times as many steps. A step costs twice what it did
+(\texttt{barrier.cfg} $2.1$,
 \texttt{well.cfg} $2.0$ times the run time). The program \texttt{dirac\_norm} (\texttt{tools/norm.cpp}) repeats
 all of this for any run: the change of the norm by factor of the step, its mean against its rms, the drift
 the stored factors would give without their corrections, and the ensemble.
