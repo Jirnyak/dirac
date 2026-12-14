@@ -94,7 +94,7 @@ Plain plain_make(const Run& r) {
                 const long i = ix + g.stride[1] * iy + g.stride[2] * iz;
                 const int j[3] = {ix, iy, iz};
                 double q[3];
-                kinetic_vector(g, p, nullptr, j, q);
+                kinetic_vector(g, p, j, q);
                 if (p.equation == kSchroedinger) {
                     const double T = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]) / (2.0 * mc2);
                     d.t[i] = defect(expi(-T * r.dt / p.hbar));
@@ -223,7 +223,7 @@ void budget(Run& r) {
         made[1] += ratio_minus_one(c, b, N);
 
         plain[2] += plain_pointwise(g, d.t, r.psi);
-        kinetic_step(g, p, nullptr, r.dt, r.psi);
+        kinetic_step(g, p, r.dt, r.psi);
         const Two e = norm_exact(g, r.psi);
         made[2] += ratio_minus_one(e, c, 1.0);
 
@@ -282,7 +282,7 @@ void ensemble(Run& r) {
         const Two start = norm_exact(g, r.psi);
         for (int row = 0; row < kRows; ++row) {
             for (long s = 0; s < tenth; ++s) {
-                split_step(g, r.cfg.par, r.fft, nullptr, r.V, r.psi, r.dt);
+                split_step(g, r.cfg.par, r.fft, r.V, r.psi, r.dt);
             }
             change[m][row] = ratio_minus_one(norm_exact(g, r.psi), start, 1.0);
         }
@@ -340,7 +340,7 @@ int main(int argc, char** argv) {
         }
         i = first + ntok;
     }
-    if (cfg.stepper != 0) {
+    if (cfg.stepper != kSplit) {
         fail("dirac_norm follows the split operator: stepper = split");
     }
     Run run;

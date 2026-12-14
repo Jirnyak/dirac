@@ -4,7 +4,6 @@
 
 #include "core.hpp"
 #include "fft.hpp"
-#include "rhs.hpp"
 #include "kinetic.hpp"
 
 namespace dirac {
@@ -177,7 +176,7 @@ inline KObs observe_k_schroedinger(const Grid& g, const Params& p, const Field4&
                 const long i = ix + g.stride[1] * iy + g.stride[2] * iz;
                 const int j[3] = {ix, iy, iz};
                 double q[3];
-                kinetic_vector(g, p, nullptr, j, q);
+                kinetic_vector(g, p, j, q);
                 const Local l = local_densities(work.c[0][i], work.c[1][i], work.c[2][i], work.c[3][i]);
                 total += l.rho;
                 kin += l.rho * (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]) / (2.0 * mc2);
@@ -211,7 +210,7 @@ inline KObs observe_k(const Grid& g, const Params& p, const Field4& work) {
                 const long i = ix + g.stride[1] * iy + g.stride[2] * iz;
                 const int j[3] = {ix, iy, iz};
                 double q[3];
-                kinetic_vector(g, p, nullptr, j, q);
+                kinetic_vector(g, p, j, q);
                 const double E = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + mc2 * mc2);
                 const cplx a = work.c[0][i], b = work.c[1][i], u = work.c[2][i], v = work.c[3][i];
                 cplx su, sv, sa, sb;
@@ -258,11 +257,6 @@ inline KObs observe_k(const Grid& g, const Params& p, const Field4& work) {
 inline KObs observe_k(const Grid& g, const Params& p, const Fft& fft, const Field4& psi, Field4& work) {
     to_momentum(g, fft, psi, work);
     return observe_k(g, p, work);
-}
-
-inline double negative_energy_weight(const Grid& g, const Params& p, const Fft& fft,
-                                     const Field4& psi, Field4& work) {
-    return observe_k(g, p, fft, psi, work).p_minus;
 }
 
 // <Psi| w(r) x p |Psi> / <Psi|Psi> for a real vector field w given on the grid
@@ -431,7 +425,7 @@ inline void current_density(const Grid& g, const Params& p, const Fft& fft, cons
                 const long i = ix + g.stride[1] * iy + g.stride[2] * iz;
                 const int j[3] = {ix, iy, iz};
                 double q[3];
-                kinetic_vector(g, p, nullptr, j, q);
+                kinetic_vector(g, p, j, q);
                 const double k = q[d] / (p.c * p.hbar);
                 for (int a = 0; a < 4; ++a) {
                     work.c[a][i] = cplx{-k * work.c[a][i].im, k * work.c[a][i].re};  // i k F

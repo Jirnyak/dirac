@@ -27,6 +27,7 @@
 #include "rk4.hpp"
 #include "split.hpp"
 
+#include <cfloat>
 #include <climits>
 
 namespace dirac {
@@ -96,10 +97,10 @@ struct Run {
 constexpr long kNoLimit = LONG_MAX;
 
 inline void run_step(Run& r) {
-    if (r.cfg.stepper == 1) {
+    if (r.cfg.stepper == kRk4) {
         rk4_step(r.g, r.cfg.par, r.st, r.V, r.psi, r.dt, r.rk);
     } else {
-        split_step(r.g, r.cfg.par, r.fft, nullptr, r.V, r.psi, r.dt);
+        split_step(r.g, r.cfg.par, r.fft, r.V, r.psi, r.dt);
     }
 }
 
@@ -117,7 +118,7 @@ inline void run_current(Run& r, const Field4& psi, int d) {
 // Memory a run of this configuration takes, in megabytes.
 inline double run_megabytes(const Config& cfg) {
     const double N = static_cast<double>(cfg.n[0]) * cfg.n[1] * cfg.n[2];
-    const double fields = (cfg.stepper == 1) ? 6.0 : 3.0;  // four-component fields
+    const double fields = (cfg.stepper == kRk4) ? 6.0 : 3.0;  // four-component fields
     return N * (fields * 4.0 * sizeof(cplx) + 10.0 * sizeof(double)) / 1048576.0;
 }
 
@@ -155,7 +156,7 @@ inline bool run_create(Run& r, const Config& cfg, std::FILE* log, char why[kText
     r.psi = field4_alloc(r.g.N);
     r.work = field4_alloc(r.g.N);
     r.work2 = field4_alloc(r.g.N);
-    if (cfg.stepper == 1) {
+    if (cfg.stepper == kRk4) {
         r.rk = rk4_alloc(r.g.N);
     }
     const std::size_t count = static_cast<std::size_t>(r.g.N);
@@ -209,8 +210,8 @@ inline bool run_create(Run& r, const Config& cfg, std::FILE* log, char why[kText
     // the rows of the two runs of one configuration fall on the same times.
     const double mc2 = rest_energy(par);
     const double e_rk4 = rk4_energy_bound(r.g, par, r.st, r.max_abs_V);
-    const double e_fast = (cfg.stepper == 1) ? e_rk4 : 2.0 * mc2 + r.max_abs_V;
-    const bool exact = cfg.stepper == 0 && r.max_abs_V == 0.0;
+    const double e_fast = (cfg.stepper == kRk4) ? e_rk4 : 2.0 * mc2 + r.max_abs_V;
+    const bool exact = cfg.stepper == kSplit && r.max_abs_V == 0.0;
     double dt_max = std::isnan(cfg.dt) ? cfg.phase * par.hbar / e_fast : cfg.dt;
     if (cfg.span > 0.0) {
         const double row_time = cfg.span / static_cast<double>(cfg.rows);
@@ -246,7 +247,7 @@ inline bool run_create(Run& r, const Config& cfg, std::FILE* log, char why[kText
         std::fprintf(log, "# dt %.6g, %ld steps, a row every %ld steps, total time %.6g\n",
                      r.dt, r.steps, r.every, r.dt * static_cast<double>(r.steps));
     }
-    if (cfg.stepper == 1) {
+    if (cfg.stepper == kRk4) {
         const double x = e_rk4 * r.dt / par.hbar;
         const double x_gap = 2.0 * mc2 * r.dt / par.hbar;
         if (log != nullptr) {
@@ -366,7 +367,10 @@ inline void run_sample(Run& r, double row[kNumColumns]) {
     }
 }
 
-// The time series as CSV: the names of the columns, then one line per row.
+// The time series as CSV: the names of the columns, then one line per row. A
+// number is written with DBL_DECIMAL_DIG = 17 digits, which is what it takes
+// for the file to hold the number itself: read back, it is the same double.
+// With fewer, the change of the norm (1e-14) is not in the file.
 inline void run_write_header(std::FILE* f) {
     for (int k = 0; k < kNumColumns; ++k) {
         std::fprintf(f, "%s%s", k == 0 ? "" : ",", kColumns[k]);
@@ -377,7 +381,7 @@ inline void run_write_header(std::FILE* f) {
 inline void run_write_row(std::FILE* f, const double row[kNumColumns]) {
     std::fprintf(f, "%ld", static_cast<long>(row[0]));
     for (int k = 1; k < kNumColumns; ++k) {
-        std::fprintf(f, ",%.13g", row[k]);
+        std::fprintf(f, ",%.*g", DBL_DECIMAL_DIG, row[k]);
     }
     std::fprintf(f, "\n");
 }

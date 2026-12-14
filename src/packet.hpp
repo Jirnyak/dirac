@@ -210,7 +210,7 @@ inline const char* packet_fill(const Grid& g, const Params& p, const Fft& fft, c
                     const long i = ix + g.stride[1] * iy + g.stride[2] * iz;
                     const int j[3] = {ix, iy, iz};
                     double q[3];
-                    kinetic_vector(g, p, nullptr, j, q);
+                    kinetic_vector(g, p, j, q);
                     cplx f[4] = {psi.c[0][i], psi.c[1][i], psi.c[2][i], psi.c[3][i]};
                     free_solutions(q, mc2, true, f);
                     for (int a = 0; a < 4; ++a) {

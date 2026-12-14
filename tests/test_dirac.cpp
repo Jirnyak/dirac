@@ -208,10 +208,71 @@ void packet_init(const Grid& g, const Params& p, const Fft& fft, const Packet& p
     }
 }
 // Exact evolution over any time t when V = 0: one kinetic step of length t.
-void free_propagate(const Grid& g, const Params& p, const Fft& fft, const Stencil* st, double t, Field4& psi) {
+void free_propagate(const Grid& g, const Params& p, const Fft& fft, double t, Field4& psi) {
     fft_field4(g, fft, psi, false);
-    kinetic_step(g, p, st, t, psi);
+    kinetic_step(g, p, t, psi);
     fft_field4(g, fft, psi, true);
+}
+// The weight of the negative-energy solutions alone.
+double negative_energy_weight(const Grid& g, const Params& p, const Fft& fft, const Field4& psi, Field4& work) {
+    return observe_k(g, p, fft, psi, work).p_minus;
+}
+
+// The finite-difference equations that the RK4 path integrates, solved exactly
+// in time. A stencil turns a plane wave exp(ikx) into i * symbol(k) times
+// itself, so those equations are diagonal in k like the exact ones, with the
+// symbol in place of k:
+//
+//   f(k) -> e^{-i (K - m c^2) t / hbar} f(k),   K = c hbar alpha.symbol + beta m c^2,
+//   e^{-i K t / hbar} = cos(E t / hbar) - i sin(E t / hbar) K / E.
+//
+// Written here with plain cos and sin, apart from the kernel of the engine:
+// it is what RK4 is measured against, and the engine has no use for it.
+void fd_k_step(const Grid& g, const Params& p, const Stencil& st, double t, Field4& f) {
+    const double mc2 = rest_energy(p);
+    const cplx phase = expi(mc2 * t / p.hbar);
+    for (int iz = 0; iz < g.n[2]; ++iz)
+        for (int iy = 0; iy < g.n[1]; ++iy)
+            for (int ix = 0; ix < g.n[0]; ++ix) {
+                const long i = ix + g.stride[1] * iy + g.stride[2] * iz;
+                const int j[3] = {ix, iy, iz};
+                double q[3];
+                for (int d = 0; d < 3; ++d) q[d] = p.c * p.hbar * stencil_symbol(st, wavenumber(g, d, j[d]), g.h[d]);
+                const double E = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + mc2 * mc2);
+                const double cs = std::cos(E * t / p.hbar);
+                const double sn = std::sin(E * t / p.hbar) / E;
+                const cplx a = f.c[0][i], b = f.c[1][i], u = f.c[2][i], v = f.c[3][i];
+                cplx su, sv, sa, sb;
+                sigma_dot(q, u, v, su, sv);  // (sigma.q) lower
+                sigma_dot(q, a, b, sa, sb);  // (sigma.q) upper
+                const cplx K[4] = {mc2 * a + su, mc2 * b + sv, sa - mc2 * u, sb - mc2 * v};
+                const cplx in[4] = {a, b, u, v};
+                for (int n = 0; n < 4; ++n) {
+                    f.c[n][i] = phase * cplx{cs * in[n].re + sn * K[n].im, cs * in[n].im - sn * K[n].re};
+                }
+            }
+}
+// For V = 0, over any time t.
+void fd_propagate(const Grid& g, const Params& p, const Fft& fft, const Stencil& st, double t, Field4& psi) {
+    fft_field4(g, fft, psi, false);
+    fd_k_step(g, p, st, t, psi);
+    fft_field4(g, fft, psi, true);
+}
+// With a potential: one step of the split operator on those equations.
+void fd_split_step(const Grid& g, const Params& p, const Fft& fft, const Stencil& st, const double* V, Field4& psi, double dt) {
+    potential_phase(g.N, p, V, 0.5 * dt, psi);
+    fd_propagate(g, p, fft, st, dt, psi);
+    potential_phase(g.N, p, V, 0.5 * dt, psi);
+}
+// A configuration as config_write writes it, in a string (empty if it cannot be had).
+void config_text(const Config& c, char* out, std::size_t cap) {
+    out[0] = '\0';
+    std::FILE* f = std::tmpfile();
+    if (f == nullptr) return;
+    config_write(f, c, "");
+    std::rewind(f);
+    out[std::fread(out, 1, cap - 1, f)] = '\0';
+    std::fclose(f);
 }
 PotTerm pot_term(const char* name) {
     const PotShape* shape = shape_find(name);
@@ -347,7 +408,7 @@ void test_algebra() {
     fill_random(s.g, s.psi);
     field4_copy(s.g.N, s.psi, out);
     const double t = 0.05;
-    free_k_step(s.g, s.p, nullptr, t, out);
+    free_k_step(s.g, s.p, t, out);
     worst = 0.0;
     for (int iz = 0; iz < s.g.n[2]; ++iz)
         for (int iy = 0; iy < s.g.n[1]; ++iy)
@@ -426,7 +487,7 @@ void test_discretisation() {
 // ====================================================== RK4 on a free packet
 
 // RK4 with finite differences against the exact solution of the same
-// finite-difference equations (free_propagate with the stencil's symbol).
+// finite-difference equations (fd_propagate).
 // The error must be the one RK4 theory gives: only the negative-energy part
 // (amplitude sqrt(P_minus), frequency ~ 2mc^2/hbar) is fast, and each step
 // shifts its phase by x^5/120 with x = 2 m c^2 dt / hbar.
@@ -441,7 +502,7 @@ Rk4Error rk4_error(Sim& s, const Packet& pk, int order, double x, int steps) {
     const double pm = negative_energy_weight(s.g, s.p, s.fft, s.psi, s.work);
     field4_copy(s.g.N, s.psi, s.work);
     for (int n = 0; n < steps; ++n) rk4_step(s.g, s.p, st, s.V, s.psi, dt, s.rk);
-    free_propagate(s.g, s.p, s.fft, &st, dt * steps, s.work);
+    fd_propagate(s.g, s.p, s.fft, st, dt * steps, s.work);
     return {l2_diff(s.g, s.psi, s.work), std::sqrt(pm) * steps * std::pow(x, 5) / 120.0};
 }
 
@@ -491,7 +552,7 @@ void test_free_packet() {
         });
         below("standing: negative-energy weight P_minus",
               negative_energy_weight(s.g, s.p, s.fft, s.psi, s.work), 1e-14);
-        free_propagate(s.g, s.p, s.fft, nullptr, T, s.psi);
+        free_propagate(s.g, s.p, s.fft, T, s.psi);
         const Obs o1 = observe(s.g, s.V, s.psi);
         below("standing: mean velocity stays zero", observe_k(s.g, s.p, s.fft, s.psi, s.work).vel[2], 1e-11);
         below("standing: centre stays at z = 0", o1.pos[2], 1e-9);
@@ -516,7 +577,7 @@ void test_free_packet() {
         const double v0 = observe_k(s.g, s.p, s.fft, s.psi, s.work).vel[2];
         const double vg = k_average(s.g, s.p, s.fft, s.psi, s.work,
                                     [&](const double* q, double E) { return s.p.c * q[2] / E; });
-        free_propagate(s.g, s.p, s.fft, nullptr, T, s.psi);
+        free_propagate(s.g, s.p, s.fft, T, s.psi);
         const Obs o1 = observe(s.g, s.V, s.psi);
         const double v1 = observe_k(s.g, s.p, s.fft, s.psi, s.work).vel[2];
         std::printf("       c = %.3f: <v> = %.6f = %.4f c\n", p.c, v0, v0 / p.c);
@@ -534,7 +595,7 @@ void test_free_packet() {
         const double ref = k_average(s.g, s.p, s.fft, s.psi, s.work,
                                      [&](const double*, double E) { return rest_energy(s.p) / E; });
         const Obs o0 = observe(s.g, s.V, s.psi);
-        free_propagate(s.g, s.p, s.fft, nullptr, 1.0, s.psi);
+        free_propagate(s.g, s.p, s.fft, 1.0, s.psi);
         const Obs o1 = observe(s.g, s.V, s.psi);
         std::printf("       <Sigma_z> = %.6f for p = 2mc across the spin\n", o0.spin[2]);
         below("transverse spin: <Sigma_z> - <m c^2 / E>", o0.spin[2] - ref, 1e-11);
@@ -551,7 +612,7 @@ void test_free_packet() {
         packet_init(s.g, s.p, s.fft, pk, s.psi);
         const KObs k0 = observe_k(s.g, s.p, s.fft, s.psi, s.work);
         const Obs o0 = observe(s.g, s.V, s.psi);
-        free_propagate(s.g, s.p, s.fft, nullptr, 0.7, s.psi);
+        free_propagate(s.g, s.p, s.fft, 0.7, s.psi);
         const KObs k1 = observe_k(s.g, s.p, s.fft, s.psi, s.work);
         double off = 0.0, drift = 0.0, sigma_off = 0.0;
         for (int d = 0; d < 3; ++d) {
@@ -626,7 +687,7 @@ void test_zitterbewegung() {
         const double dt = T_zb / per_period;
         double worst = 0.0, peak = 0.0;
         for (int n = 1; n <= per_period * periods; ++n) {
-            split_step(s.g, s.p, s.fft, nullptr, s.V, s.psi, dt);
+            split_step(s.g, s.p, s.fft, s.V, s.psi, dt);
             const Obs o = observe(s.g, s.V, s.psi);
             const double ref = lower_ref(dt * n);
             worst = std::fmax(worst, std::fabs(o.lower - ref));
@@ -676,7 +737,7 @@ void test_zitterbewegung() {
         const double dt = T_zb / per_period;
         double worst_par = 0.0, worst_perp = 0.0, peak_par = 0.0, peak_perp = 0.0;
         for (int n = 1; n <= per_period * periods; ++n) {
-            split_step(m.g, m.p, m.fft, nullptr, m.V, m.psi, dt);
+            split_step(m.g, m.p, m.fft, m.V, m.psi, dt);
             const KObs o = observe_k(m.g, m.p, m.fft, m.psi, m.work);
             const double t = dt * n;
             const double par = k_average(m.g, m.p, m.fft, psi0, m.work, [&](const double* q, double E) {
@@ -709,8 +770,8 @@ void test_zitterbewegung() {
 
 // ================================================================ potential
 
-void run_split(Sim& s, double dt, long steps, const Stencil* st = nullptr) {
-    for (long n = 0; n < steps; ++n) split_step(s.g, s.p, s.fft, st, s.V, s.psi, dt);
+void run_split(Sim& s, double dt, long steps) {
+    for (long n = 0; n < steps; ++n) split_step(s.g, s.p, s.fft, s.V, s.psi, dt);
 }
 
 // Split-operator and RK4 solving the same finite-difference equations: the
@@ -727,7 +788,7 @@ void same_equations(Sim& s, const Packet& pk, double T, long split_steps, double
     for (int k = 0; k < 2; ++k) {
         const long n = split_steps << k;
         packet_init(s.g, s.p, s.fft, pk, s.psi);
-        run_split(s, T / static_cast<double>(n), n, &st);
+        for (long m = 0; m < n; ++m) fd_split_step(s.g, s.p, s.fft, st, s.V, s.psi, T / static_cast<double>(n));
         d[k] = l2_diff(s.g, s.psi, s.work);
     }
 }
@@ -822,7 +883,7 @@ double probe_mismatch(int nz, const Params& p, double* transmitted) {
     const double n_start = q.norm;
     double charge = 0.0, prev = q.flux_lo - q.flux_hi;
     for (long n = 0; n < steps; ++n) {
-        split_step(s.g, s.p, s.fft, nullptr, s.V, s.psi, dt);
+        split_step(s.g, s.p, s.fft, s.V, s.psi, dt);
         current_density(s.g, s.p, s.fft, s.psi, probe.axis, s.work, jn);
         q = observe_probe(s.g, probe, s.psi, jn);
         const double now = q.flux_lo - q.flux_hi;
@@ -1189,7 +1250,7 @@ void test_angular_momentum() {
 
         // free flight of a naive packet: the spin oscillates (Zitterbewegung), J does not move
         const Obs o0 = observe(s.g, s.V, s.psi);
-        free_propagate(s.g, s.p, s.fft, nullptr, 0.15, s.psi);
+        free_propagate(s.g, s.p, s.fft, 0.15, s.psi);
         const Obs o1 = observe(s.g, s.V, s.psi);
         orbital(s, v, L1);
         double dj = 0.0, ds = 0.0;
@@ -1251,7 +1312,7 @@ void test_angular_momentum() {
                 pauli_rate(s, v, om);
                 turn_add(meter, dt * static_cast<double>(n), observe_k(s.g, s.p, s.fft, s.psi, s.work).mean_spin, om);
             }
-            if (n < steps) split_step(s.g, s.p, s.fft, nullptr, s.V, s.psi, dt);
+            if (n < steps) split_step(s.g, s.p, s.fft, s.V, s.psi, dt);
         }
         std::printf("       spin turned by %.6e rad, first-order theory %.6e rad\n", meter.turn[2], meter.first[2]);
         between("ring current in a shallow well, c = 20: turn / first order", meter.turn[2] / meter.first[2], 0.97, 1.03);
@@ -1337,7 +1398,7 @@ void test_energy_and_filter() {
             filter_begin(s.g, acc);
             for (long k = 0; k <= n; ++k) {
                 filter_add(s.g, s.p, flt, dt * static_cast<double>(k), (k == 0 || k == n) ? 0.5 * dt : dt, s.psi, acc);
-                if (k < n) split_step(s.g, s.p, s.fft, nullptr, s.V, s.psi, dt);
+                if (k < n) split_step(s.g, s.p, s.fft, s.V, s.psi, dt);
             }
             filter_end(s.g, acc, s.psi);
             e_pass[pass] = energy(s);
@@ -1586,7 +1647,7 @@ void test_schroedinger() {
         const Packet pk = gauss({0, 0, z0}, {1, 1, sigma}, {0, 0, k0}, {0, 0, 1}, true);
         packet_init(s.g, s.p, s.fft, pk, s.psi);
         const KObs k0obs = observe_k(s.g, s.p, s.fft, s.psi, s.work);
-        free_propagate(s.g, s.p, s.fft, nullptr, T, s.psi);
+        free_propagate(s.g, s.p, s.fft, T, s.psi);
         double diff = 0.0;
         for (int iz = 0; iz < s.g.n[2]; ++iz) {
             diff += std::norm(Z(s.psi.c[0][iz]) - gauss_packet(p, sigma, z0, k0, coord(s.g, 2, iz), T)) * s.g.dV;
@@ -1609,7 +1670,7 @@ void test_schroedinger() {
         field4_copy(s.g.N, s.psi, other);
         s.p.c = 137.0;
         packet_init(s.g, s.p, s.fft, pk, s.psi);
-        free_propagate(s.g, s.p, s.fft, nullptr, T, s.psi);
+        free_propagate(s.g, s.p, s.fft, T, s.psi);
         below("        the same with c = 137 instead of 10: L2 distance", l2_diff(s.g, s.psi, other), 1e-12);
         field4_free(other);
         sim_free(s);
@@ -1796,7 +1857,7 @@ void test_sum_of_packets() {
         pk[0].spinor[0] = cplx{a.real(), a.imag()};
         pk[1].spinor[0] = cplx{b.real(), b.imag()};
         const char* why = packet_fill(s.g, s.p, s.fft, pk, 2, s.psi);
-        free_propagate(s.g, s.p, s.fft, nullptr, T, s.psi);
+        free_propagate(s.g, s.p, s.fft, T, s.psi);
         double norm = 0.0, cross = 0.0, diff = 0.0;
         for (int iz = 0; iz < s.g.n[2]; ++iz) {
             const double z = coord(s.g, 2, iz);
@@ -1866,10 +1927,10 @@ void test_sum_of_packets() {
         Field4 one[2] = {field4_alloc(s.g.N), field4_alloc(s.g.N)};
         for (int n = 0; n < 2; ++n) {
             packet_init(s.g, s.p, s.fft, pk[n], one[n]);
-            for (int k = 0; k < steps; ++k) split_step(s.g, s.p, s.fft, nullptr, s.V, one[n], dt);
+            for (int k = 0; k < steps; ++k) split_step(s.g, s.p, s.fft, s.V, one[n], dt);
         }
         packet_fill(s.g, s.p, s.fft, pk, 2, s.psi);
-        for (int k = 0; k < steps; ++k) split_step(s.g, s.p, s.fft, nullptr, s.V, s.psi, dt);
+        for (int k = 0; k < steps; ++k) split_step(s.g, s.p, s.fft, s.V, s.psi, dt);
         for (int c = 0; c < 4; ++c) {
             for (long i = 0; i < s.g.N; ++i) one[0].c[c][i] = len[0] * one[0].c[c][i] + len[1] * one[1].c[c][i];
         }
@@ -1908,7 +1969,11 @@ void test_sum_of_packets() {
             Config back = config_default();
             char why[kTextLen];
             if (config_read_file(back, path, why)) {
-                config_diff(c, back, diff, sizeof diff);
+                static char wrote[8192], reread[8192];
+                config_text(c, wrote, sizeof wrote);
+                config_text(back, reread, sizeof reread);
+                const bool same = wrote[0] != '\0' && std::strcmp(wrote, reread) == 0;
+                std::snprintf(diff, sizeof diff, "%s", same ? "" : "the configuration read back is written differently");
             } else {
                 std::snprintf(diff, sizeof diff, "%s", why);
             }
@@ -1960,7 +2025,7 @@ Wander norm_wander(Sim& s, double dt, long steps) {
     double sum = 0.0, sq = 0.0;
     Two before = norm_exact(s.g, s.psi);
     for (long n = 0; n < steps; ++n) {
-        split_step(s.g, s.p, s.fft, nullptr, s.V, s.psi, dt);
+        split_step(s.g, s.p, s.fft, s.V, s.psi, dt);
         const Two after = norm_exact(s.g, s.psi);
         const double d = ratio_minus_one(after, before);
         sum += d;

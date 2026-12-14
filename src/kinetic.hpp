@@ -26,7 +26,6 @@
 // this file untouched.
 
 #include "core.hpp"
-#include "rhs.hpp"
 
 namespace dirac {
 
@@ -36,20 +35,12 @@ DIRAC_HD inline void sigma_dot(const double q[3], cplx a, cplx b, cplx& oa, cplx
     ob = cplx{q[0], q[1]} * a - q[2] * b;
 }
 
-// q = c hbar k at Fourier index j. With st == nullptr this is the exact
-// derivative (the unpaired Nyquist mode is set to zero); with a stencil it is
-// what that finite-difference derivative does, which gives the exact solution
-// of the finite-difference equations and is used to test the RK4 path.
-DIRAC_HD inline void kinetic_vector(const Grid& g, const Params& p, const Stencil* st,
-                                    const int j[3], double q[3]) {
+// q = c hbar k at Fourier index j: the derivative taken exactly. The Nyquist
+// mode of an axis has no partner of opposite sign, and its k is set to zero.
+DIRAC_HD inline void kinetic_vector(const Grid& g, const Params& p, const int j[3], double q[3]) {
     for (int d = 0; d < 3; ++d) {
-        double k = wavenumber(g, d, j[d]);
-        if (st != nullptr) {
-            k = stencil_symbol(*st, k, g.h[d]);
-        } else if (g.n[d] > 1 && 2 * j[d] == g.n[d]) {
-            k = 0.0;
-        }
-        q[d] = p.c * p.hbar * k;
+        const bool unpaired = g.n[d] > 1 && 2 * j[d] == g.n[d];
+        q[d] = unpaired ? 0.0 : p.c * p.hbar * wavenumber(g, d, j[d]);
     }
 }
 
@@ -114,7 +105,7 @@ DIRAC_HD inline double rotation_correction(double cs, double sn, const double q[
 
 // KERNEL (pointwise in k), Dirac: f = e^{-i T t/hbar} f, where f holds the
 // Fourier transform of Psi.
-inline void free_k_step(const Grid& g, const Params& p, const Stencil* st, double t, Field4& f) {
+inline void free_k_step(const Grid& g, const Params& p, double t, Field4& f) {
     const double mc2 = rest_energy(p);
     const Unit phase = unit(expi(mc2 * t / p.hbar));  // energy zero at m c^2
     for (int iz = 0; iz < g.n[2]; ++iz) {
@@ -123,7 +114,7 @@ inline void free_k_step(const Grid& g, const Params& p, const Stencil* st, doubl
                 const long i = ix + g.stride[1] * iy + g.stride[2] * iz;
                 const int j[3] = {ix, iy, iz};
                 double q[3];
-                kinetic_vector(g, p, st, j, q);
+                kinetic_vector(g, p, j, q);
                 const double E = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + mc2 * mc2);
                 const double cs = std::cos(E * t / p.hbar);
                 const double sn = std::sin(E * t / p.hbar) / E;
@@ -149,7 +140,7 @@ inline void free_k_step(const Grid& g, const Params& p, const Stencil* st, doubl
 }
 
 // KERNEL (pointwise in k), Schroedinger: f = e^{-i T t/hbar} f.
-inline void schroedinger_k_step(const Grid& g, const Params& p, const Stencil* st, double t, Field4& f) {
+inline void schroedinger_k_step(const Grid& g, const Params& p, double t, Field4& f) {
     const double mc2 = rest_energy(p);
     for (int iz = 0; iz < g.n[2]; ++iz) {
         for (int iy = 0; iy < g.n[1]; ++iy) {
@@ -157,7 +148,7 @@ inline void schroedinger_k_step(const Grid& g, const Params& p, const Stencil* s
                 const long i = ix + g.stride[1] * iy + g.stride[2] * iz;
                 const int j[3] = {ix, iy, iz};
                 double q[3];
-                kinetic_vector(g, p, st, j, q);
+                kinetic_vector(g, p, j, q);
                 const double T = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]) / (2.0 * mc2);
                 const Unit phase = unit(expi(-T * t / p.hbar));
                 for (int n = 0; n < 4; ++n) {
@@ -169,11 +160,11 @@ inline void schroedinger_k_step(const Grid& g, const Params& p, const Stencil* s
 }
 
 // The same for the equation named in p.
-inline void kinetic_step(const Grid& g, const Params& p, const Stencil* st, double t, Field4& f) {
+inline void kinetic_step(const Grid& g, const Params& p, double t, Field4& f) {
     if (p.equation == kSchroedinger) {
-        schroedinger_k_step(g, p, st, t, f);
+        schroedinger_k_step(g, p, t, f);
     } else {
-        free_k_step(g, p, st, t, f);
+        free_k_step(g, p, t, f);
     }
 }
 

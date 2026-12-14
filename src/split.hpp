@@ -21,7 +21,6 @@
 #include "core.hpp"
 #include "fft.hpp"
 #include "kinetic.hpp"
-#include "rhs.hpp"
 
 namespace dirac {
 
@@ -35,14 +34,11 @@ inline void potential_phase(long N, const Params& p, const double* V, double t, 
     }
 }
 
-// One time step. st == nullptr: exact derivative (the production setting).
-// With a stencil the step solves the same finite-difference equations as the
-// RK4 path, so the two integrators can be compared without any grid error.
-inline void split_step(const Grid& g, const Params& p, const Fft& fft, const Stencil* st, const double* V,
-                       Field4& psi, double dt) {
+// One time step.
+inline void split_step(const Grid& g, const Params& p, const Fft& fft, const double* V, Field4& psi, double dt) {
     potential_phase(g.N, p, V, 0.5 * dt, psi);
     fft_field4(g, fft, psi, false);
-    kinetic_step(g, p, st, dt, psi);
+    kinetic_step(g, p, dt, psi);
     fft_field4(g, fft, psi, true);
     potential_phase(g.N, p, V, 0.5 * dt, psi);
 }

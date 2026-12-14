@@ -32,6 +32,10 @@
 
 namespace dirac {
 
+// The time integrators, as `stepper` holds them (the order of its words in kParams).
+constexpr int kSplit = 0;  // split operator (split.hpp): the main one
+constexpr int kRk4 = 1;    // Runge-Kutta on finite differences (rk4.hpp): the Dirac equation only
+
 constexpr int kMaxTerms = 16;
 constexpr int kMaxPackets = 8;
 constexpr int kTextLen = 256;
@@ -44,7 +48,7 @@ struct Config {
     int npacket;                 // at least one; the lines of a packet describe the last
     PotTerm pot[kMaxTerms];
     int npot;
-    int stepper;       // 0 split, 1 rk4
+    int stepper;       // kSplit or kRk4
     int fd;            // finite-difference order of the rk4 path
     double span;       // total time of the run
     long rows;         // output rows after the first one
@@ -68,7 +72,7 @@ inline Config config_default() {
     c.par = Params{1.0, 1.0, kSpeedOfLightAu};
     c.packet[0] = packet_of(&kEnvelopes[0]);
     c.npacket = 1;
-    c.stepper = 0;
+    c.stepper = kSplit;
     c.fd = 6;
     c.span = 20.0;
     c.rows = 100;
@@ -388,7 +392,7 @@ inline bool config_check(const Config& c, char why[kTextLen]) {
     else if (!(c.phase > 0.0)) w = "phase must be positive";
     else if (c.dt <= 0.0) w = "dt must be positive (or auto)";
     else if (c.fd != 2 && c.fd != 4 && c.fd != 6) w = "fd must be 2, 4 or 6";
-    else if (c.stepper == 1 && c.par.equation != kDirac) w = "stepper rk4 integrates the Dirac equation only";
+    else if (c.stepper == kRk4 && c.par.equation != kDirac) w = "stepper rk4 integrates the Dirac equation only";
     else if (!(c.filter_tau >= 0.0) || c.filter_passes < 1) w = "filter_tau must not be negative and filter_passes at least 1";
     else if (c.probe_axis != 0 && !(c.probe_lo < c.probe_hi)) w = "the detector needs probe_lo < probe_hi";
     else if (c.probe_axis != 0 && c.n[c.probe_axis - 1] == 1) w = "the detector axis is switched off";
@@ -549,78 +553,6 @@ inline void config_write(std::FILE* f, const Config& c, const char* prefix) {
         char value[kTextLen];
         par_format(&c, d, value, sizeof value);
         std::fprintf(f, "%s%s = %s\n", prefix, d.name, value);
-    }
-}
-
-// In words, what `now` sets differently from `before`: "c = 5, pot1.V0 = -18".
-// File names of the output are left out. Empty if nothing differs.
-inline void config_diff(const Config& before, const Config& now, char* out, std::size_t cap) {
-    std::size_t len = 0;
-    out[0] = '\0';
-    auto add = [&](const char* name, const char* sub, const char* value) {
-        if (len < cap) {
-            const int n = std::snprintf(out + len, cap - len, "%s%s%s%s = %s", len > 0 ? ", " : "", name,
-                                        sub[0] != '\0' ? "." : "", sub, value);
-            len += static_cast<std::size_t>(n > 0 ? n : 0);
-        }
-    };
-    char a[kTextLen], b[kTextLen];
-    for (int i = 0; i < kNumParams; ++i) {
-        const ParDesc& d = kParams[i];
-        if (std::strcmp(d.group, "output") == 0) {
-            continue;
-        }
-        par_format(&before, d, a, sizeof a);
-        par_format(&now, d, b, sizeof b);
-        if (std::strcmp(a, b) != 0) {
-            add(d.name, "", b);
-        }
-    }
-    // the first packet is named as in a config file (r0, packet.sz), the
-    // others by their number (packet2.r0, packet2.sz)
-    if (before.npacket != now.npacket) {
-        std::snprintf(b, sizeof b, "%d", now.npacket);
-        add("packets", "", b);
-    }
-    for (int n = 0; n < now.npacket && n < before.npacket; ++n) {
-        const Packet& p0 = before.packet[n];
-        const Packet& p1 = now.packet[n];
-        char pre[16];
-        std::snprintf(pre, sizeof pre, n == 0 ? "packet" : "packet%d", n + 1);
-        for (int k = 0; k < kNumPacketParams; ++k) {
-            par_format(&p0, kPacketParams[k], a, sizeof a);
-            par_format(&p1, kPacketParams[k], b, sizeof b);
-            if (std::strcmp(a, b) != 0) {
-                add(n == 0 ? kPacketParams[k].name : pre, n == 0 ? "" : kPacketParams[k].name, b);
-            }
-        }
-        if (p0.shape != p1.shape) {
-            add(pre, "", p1.shape->name);
-            continue;
-        }
-        for (int k = 0; k < p1.shape->npar; ++k) {
-            if (p0.p[k] != p1.p[k]) {
-                module_par_format(p1.shape->par[k], p1.p[k], b, sizeof b);
-                add(pre, p1.shape->par[k], b);
-            }
-        }
-    }
-    if (before.npot != now.npot) {
-        std::snprintf(b, sizeof b, "%d", now.npot);
-        add("potential terms", "", b);
-    }
-    for (int t = 0; t < now.npot && t < before.npot; ++t) {
-        std::snprintf(a, sizeof a, "pot%d", t + 1);
-        if (before.pot[t].shape != now.pot[t].shape) {
-            add(a, "", now.pot[t].shape->name);
-            continue;
-        }
-        for (int k = 0; k < now.pot[t].shape->npar; ++k) {
-            if (before.pot[t].p[k] != now.pot[t].p[k]) {
-                module_par_format(now.pot[t].shape->par[k], now.pot[t].p[k], b, sizeof b);
-                add(a, now.pot[t].shape->par[k], b);
-            }
-        }
     }
 }
 

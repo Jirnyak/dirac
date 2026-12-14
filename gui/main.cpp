@@ -303,6 +303,78 @@ void save_config(App& app, const char* path) {
     app.note_bad = (f == nullptr);
 }
 
+// In words, what `now` sets differently from `before`: "c = 5, pot1.V0 = -18".
+// File names of the output are left out. Empty if nothing differs.
+void config_diff(const Config& before, const Config& now, char* out, std::size_t cap) {
+    std::size_t len = 0;
+    out[0] = '\0';
+    auto add = [&](const char* name, const char* sub, const char* value) {
+        if (len < cap) {
+            const int n = std::snprintf(out + len, cap - len, "%s%s%s%s = %s", len > 0 ? ", " : "", name,
+                                        sub[0] != '\0' ? "." : "", sub, value);
+            len += static_cast<std::size_t>(n > 0 ? n : 0);
+        }
+    };
+    char a[kTextLen], b[kTextLen];
+    for (int i = 0; i < kNumParams; ++i) {
+        const ParDesc& d = kParams[i];
+        if (std::strcmp(d.group, "output") == 0) {
+            continue;
+        }
+        par_format(&before, d, a, sizeof a);
+        par_format(&now, d, b, sizeof b);
+        if (std::strcmp(a, b) != 0) {
+            add(d.name, "", b);
+        }
+    }
+    // the first packet is named as in a config file (r0, packet.sz), the
+    // others by their number (packet2.r0, packet2.sz)
+    if (before.npacket != now.npacket) {
+        std::snprintf(b, sizeof b, "%d", now.npacket);
+        add("packets", "", b);
+    }
+    for (int n = 0; n < now.npacket && n < before.npacket; ++n) {
+        const Packet& p0 = before.packet[n];
+        const Packet& p1 = now.packet[n];
+        char pre[16];
+        std::snprintf(pre, sizeof pre, n == 0 ? "packet" : "packet%d", n + 1);
+        for (int k = 0; k < kNumPacketParams; ++k) {
+            par_format(&p0, kPacketParams[k], a, sizeof a);
+            par_format(&p1, kPacketParams[k], b, sizeof b);
+            if (std::strcmp(a, b) != 0) {
+                add(n == 0 ? kPacketParams[k].name : pre, n == 0 ? "" : kPacketParams[k].name, b);
+            }
+        }
+        if (p0.shape != p1.shape) {
+            add(pre, "", p1.shape->name);
+            continue;
+        }
+        for (int k = 0; k < p1.shape->npar; ++k) {
+            if (p0.p[k] != p1.p[k]) {
+                module_par_format(p1.shape->par[k], p1.p[k], b, sizeof b);
+                add(pre, p1.shape->par[k], b);
+            }
+        }
+    }
+    if (before.npot != now.npot) {
+        std::snprintf(b, sizeof b, "%d", now.npot);
+        add("potential terms", "", b);
+    }
+    for (int t = 0; t < now.npot && t < before.npot; ++t) {
+        std::snprintf(a, sizeof a, "pot%d", t + 1);
+        if (before.pot[t].shape != now.pot[t].shape) {
+            add(a, "", now.pot[t].shape->name);
+            continue;
+        }
+        for (int k = 0; k < now.pot[t].shape->npar; ++k) {
+            if (before.pot[t].p[k] != now.pot[t].p[k]) {
+                module_par_format(now.pot[t].shape->par[k], now.pot[t].p[k], b, sizeof b);
+                add(a, now.pot[t].shape->par[k], b);
+            }
+        }
+    }
+}
+
 void start_run(App& app) {
     Session& s = app.session;
     const Series old = session_take_series(s);
