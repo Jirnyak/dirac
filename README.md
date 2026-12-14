@@ -179,7 +179,10 @@ its change since `t = 0` (the box `change since t = 0`; `columns` puts any
 other observable there).
 `Run` starts a run of the parameters as they stand; with `keep earlier runs`
 the rows of the runs before stay in the plots, each named by what it changed.
-A plot showing a single observable tells the runs apart by colour.
+A plot showing a single observable tells the runs apart by colour. On a 1D
+grid the earlier runs stay in the picture of the wave function as well: each
+is drawn in its colour at the frame of its film nearest to the moment shown,
+its potential under it.
 
 The window keeps the wave function of every output row (the film), so the
 run can be looked at again while it goes on and when it is over. The strip

@@ -138,6 +138,8 @@ constexpr int kNumPanels = 2;
 
 struct Kept {
     Series series;
+    Trace trace;  // a run on a line: drawn in the picture beside the present one
+    bool has_v;   // it had a potential
     char label[96];
     int slot;
 };
@@ -304,18 +306,23 @@ void save_config(App& app, const char* path) {
 void start_run(App& app) {
     Session& s = app.session;
     const Series old = session_take_series(s);
+    Trace trace = session_take_trace(s);
     if (app.keep && old.nrows > 1) {
         if (app.nkept == kMaxKept) {  // the oldest makes room
             std::free(app.kept[0].series.rows);
+            trace_free(app.kept[0].trace);
             std::memmove(&app.kept[0], &app.kept[1], sizeof(Kept) * static_cast<std::size_t>(kMaxKept - 1));
             --app.nkept;
         }
         Kept& k = app.kept[app.nkept++];
         k.series = old;
+        k.trace = trace;
+        k.has_v = app.ran.npot > 0;
         std::snprintf(k.label, sizeof k.label, "%s", app.label);
         k.slot = app.slot;
     } else {
         std::free(old.rows);
+        trace_free(trace);
     }
     // a run is called by its number and by what it changed
     char diff[72] = "";
@@ -334,6 +341,7 @@ void start_run(App& app) {
 void forget_runs(App& app) {
     for (int k = 0; k < app.nkept; ++k) {
         std::free(app.kept[k].series.rows);
+        trace_free(app.kept[k].trace);
     }
     app.nkept = 0;
 }
@@ -951,24 +959,60 @@ void panel_picture(App& app, const Status& st, const ImVec2& pos, const ImVec2& 
     if (app.ndim == 0) {
         ImGui::TextDisabled(alive ? "..." : "the wave function of the run appears here");
     } else if (app.ndim == 1) {
-        // a line: the field, and the potential under it on the same coordinate
-        const bool with_v = st.cfg.npot > 0 && app.field != kFieldV;
+        // a line: the field, and the potential under it on the same coordinate. The
+        // earlier runs on the same axis are drawn too, each at the frame of its film
+        // nearest to the moment shown and in the colour of its run.
+        long at[kMaxKept];
+        int overlays = 0;
+        bool kept_v = false;
+        for (int r = 0; r < app.nkept; ++r) {
+            const Trace& tr = app.kept[r].trace;
+            at[r] = -1;
+            if (tr.nframes == 0 || tr.axis != app.axis[0]) continue;
+            at[r] = 0;
+            for (long k = 1; k < tr.nframes; ++k) {
+                if (std::fabs(tr.t[k] - app.t) < std::fabs(tr.t[at[r]] - app.t)) at[r] = k;
+            }
+            ++overlays;
+            kept_v = kept_v || app.kept[r].has_v;
+        }
+        const bool with_v = (st.cfg.npot > 0 || kept_v) && app.field != kFieldV;
         float ratios[2] = {3.0f, 1.0f};
         char xlabel[2] = {axes[app.axis[0]], '\0'};
+        char label[160];
         if (ImPlot::BeginSubplots("##line", with_v ? 2 : 1, 1, ImVec2(-1.0f, -strip),
                                   ImPlotSubplotFlags_LinkAllX | ImPlotSubplotFlags_NoResize, ratios)) {
             const ImPlotAxisFlags fit = app.fit ? ImPlotAxisFlags_AutoFit : 0;
-            if (ImPlot::BeginPlot("##field", ImVec2(-1.0f, 0.0f), ImPlotFlags_NoLegend)) {
+            if (ImPlot::BeginPlot("##field", ImVec2(-1.0f, 0.0f), overlays > 0 ? 0 : ImPlotFlags_NoLegend)) {
                 ImPlot::SetupAxes(with_v ? nullptr : xlabel, kFields[app.field], fit | (with_v ? ImPlotAxisFlags_NoTickLabels : 0), fit);
-                ImPlot::SetNextLineStyle(rgb(kSeriesColour[0]), 2.0f);
-                ImPlot::PlotLine(kFields[app.field], app.coords, app.values, app.nu);
+                for (int r = 0; r < app.nkept; ++r) {
+                    if (at[r] < 0) continue;
+                    const Kept& k = app.kept[r];
+                    std::snprintf(label, sizeof label, "%.30s%s##kept%d", k.label, std::strlen(k.label) > 30 ? "..." : "", r);
+                    ImPlot::SetNextLineStyle(rgb(kSeriesColour[k.slot]), 1.5f);
+                    ImPlot::PlotLine(label, k.trace.values + (at[r] * kNumFields + app.field) * k.trace.n, k.trace.n,
+                                     k.trace.h, k.trace.x0);
+                }
+                if (overlays > 0) std::snprintf(label, sizeof label, "%.30s%s##now", app.label, std::strlen(app.label) > 30 ? "..." : "");
+                else std::snprintf(label, sizeof label, "%s", kFields[app.field]);
+                ImPlot::SetNextLineStyle(rgb(kSeriesColour[overlays > 0 ? app.slot : 0]), 2.0f);
+                ImPlot::PlotLine(label, app.coords, app.values, app.nu);
                 draw_detector(st, app.axis, 1);
                 ImPlot::EndPlot();
             }
             if (with_v && ImPlot::BeginPlot("##potential", ImVec2(-1.0f, 0.0f), ImPlotFlags_NoLegend)) {
                 ImPlot::SetupAxes(xlabel, "V", fit, fit);
-                ImPlot::SetNextLineStyle(rgb(kInkSoft), 2.0f);
-                ImPlot::PlotLine("V", app.coords, app.profile, app.nu);
+                for (int r = 0; r < app.nkept; ++r) {
+                    const Kept& k = app.kept[r];
+                    if (at[r] < 0 || !k.has_v) continue;
+                    std::snprintf(label, sizeof label, "##keptV%d", r);
+                    ImPlot::SetNextLineStyle(rgb(kSeriesColour[k.slot]), 1.0f);
+                    ImPlot::PlotLine(label, k.trace.values + kFieldV * k.trace.n, k.trace.n, k.trace.h, k.trace.x0);
+                }
+                if (st.cfg.npot > 0) {
+                    ImPlot::SetNextLineStyle(rgb(kInkSoft), 2.0f);
+                    ImPlot::PlotLine("V", app.coords, app.profile, app.nu);
+                }
                 ImPlot::EndPlot();
             }
             ImPlot::EndSubplots();

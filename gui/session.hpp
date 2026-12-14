@@ -103,6 +103,37 @@ struct Series {
     long cap;
 };
 
+// The film of a run on a line (a grid with one axis) as every field of kFields
+// along that line at every frame, in single precision: what an earlier run is
+// drawn from in the picture once its wave function is gone.
+struct Trace {
+    float* values;  // field f of frame k at point i: values[(k * kNumFields + f) * n + i]
+    double* t;      // the time of each frame
+    long nframes;
+    long cap;
+    int n;          // points on the line
+    int axis;       // the axis of the box it runs along
+    double x0, h;   // point i is at x0 + i h
+};
+
+inline void trace_free(Trace& tr) {
+    std::free(tr.values);
+    std::free(tr.t);
+    tr = Trace{};
+}
+
+// The axis of a grid with exactly one active axis, otherwise -1.
+inline int line_axis(const Grid& g) {
+    int axis = -1;
+    for (int d = 0; d < 3; ++d) {
+        if (g.n[d] > 1) {
+            if (axis >= 0) return -1;
+            axis = d;
+        }
+    }
+    return axis;
+}
+
 struct Session {
     std::thread thread;
     std::mutex lock;  // guards everything below
@@ -128,6 +159,7 @@ struct Session {
     long prep_done, prep_total;
     double seconds_per_step;
     Series series;
+    Trace trace;        // a run on a line: its film as fields, frame by frame (empty otherwise)
     long nframes;       // frames of the film kept so far
     long film_every;    // rows between two of them (0: this run has no film)
     double* frame_t;    // the time of each frame
@@ -203,6 +235,9 @@ inline void thread_main(Session* s) {
     double* back = nullptr;      // the picture being drawn; swapped with the published one
     double* back_profile = nullptr;
     Film film{};                 // the wave function at the rows of this run
+    float* trace_row = nullptr;  // a run on a line: the fields of the frame being kept
+    int line = -1;               // and that line: its axis and points
+    int line_n = 0;
     View view{};
     bool have_view = false;
 
@@ -229,6 +264,7 @@ inline void thread_main(Session* s) {
             s->ndim = 0;
             std::free(s->series.rows);
             s->series = Series{};
+            trace_free(s->trace);
             std::free(s->picture);
             std::free(s->profile);
             std::free(s->frame_t);
@@ -240,6 +276,9 @@ inline void thread_main(Session* s) {
             alive = false;
             std::free(film.data);
             film = Film{};
+            std::free(trace_row);
+            trace_row = nullptr;
+            line = -1;
             std::free(back);
             std::free(back_profile);
             back = back_profile = nullptr;
@@ -250,6 +289,7 @@ inline void thread_main(Session* s) {
 
             char why[kTextLen] = "";
             Series series{};
+            Trace trace{};
             double* front = nullptr;
             double* front_profile = nullptr;
             double* frame_t = nullptr;
@@ -287,6 +327,27 @@ inline void thread_main(Session* s) {
                         film = Film{};
                     }
                 }
+                // a run on a line keeps its film as fields too, for when it is an earlier run
+                line = (film.cap > 0) ? line_axis(run.g) : -1;
+                if (line >= 0) {
+                    line_n = run.g.n[line];
+                    const std::size_t frame = static_cast<std::size_t>(kNumFields) * static_cast<std::size_t>(line_n);
+                    trace.values = static_cast<float*>(std::calloc(static_cast<std::size_t>(film.cap) * frame, sizeof(float)));
+                    trace.t = static_cast<double*>(std::calloc(static_cast<std::size_t>(film.cap), sizeof(double)));
+                    trace_row = static_cast<float*>(std::calloc(frame, sizeof(float)));
+                    if (trace.values == nullptr || trace.t == nullptr || trace_row == nullptr) {
+                        trace_free(trace);
+                        std::free(trace_row);
+                        trace_row = nullptr;
+                        line = -1;
+                    } else {
+                        trace.cap = film.cap;
+                        trace.n = line_n;
+                        trace.axis = line;
+                        trace.x0 = coord(run.g, line, 0);
+                        trace.h = run.g.h[line];
+                    }
+                }
             }
             int axis[2] = {0, 0};
             const int ndim = (alive && have_view) ? take_picture(run, film, view, back, back_profile, axis) : 0;
@@ -296,6 +357,7 @@ inline void thread_main(Session* s) {
             std::snprintf(s->why, kTextLen, "%s", why);
             read_back(notes, s->log, kLogLen);
             s->series = series;
+            s->trace = trace;
             s->picture = front;
             s->profile = front_profile;
             s->frame_t = frame_t;
@@ -363,6 +425,16 @@ inline void thread_main(Session* s) {
                         Field4 kept = film_frame(film, run.g.N, film.count);
                         field4_copy(run.g.N, run.psi, kept);
                     }
+                    if (frame && line >= 0) {
+                        int at[3] = {0, 0, 0};
+                        at[line] = kKeep;
+                        for (int f = 0; f < kNumFields; ++f) {
+                            run_reduce(run, run.psi, f, at, back);  // back: scratch until the picture is taken
+                            for (int i = 0; i < line_n; ++i) {
+                                trace_row[f * line_n + i] = static_cast<float>(back[i]);
+                            }
+                        }
+                    }
                     hold.lock();
                     if (s->series.nrows < s->series.cap) {
                         std::memcpy(s->series.rows + s->series.nrows * kNumColumns, values, sizeof values);
@@ -371,6 +443,12 @@ inline void thread_main(Session* s) {
                     if (frame) {
                         s->frame_t[film.count] = values[1];
                         s->nframes = ++film.count;
+                    }
+                    Trace& tr = s->trace;
+                    if (frame && line >= 0 && tr.values != nullptr && tr.nframes < tr.cap) {
+                        std::memcpy(tr.values + tr.nframes * kNumFields * line_n, trace_row,
+                                    static_cast<std::size_t>(kNumFields) * static_cast<std::size_t>(line_n) * sizeof(float));
+                        tr.t[tr.nframes++] = values[1];
                     }
                     hold.unlock();
                 }
@@ -435,6 +513,7 @@ inline void thread_main(Session* s) {
     hold.unlock();
     run_destroy(run);
     std::free(film.data);
+    std::free(trace_row);
     std::free(back);
     std::free(back_profile);
     if (notes != nullptr) {
@@ -457,6 +536,7 @@ inline void session_close(Session& s) {
     s.wake.notify_one();
     s.thread.join();
     std::free(s.series.rows);
+    trace_free(s.trace);
     std::free(s.picture);
     std::free(s.profile);
     std::free(s.frame_t);
@@ -502,6 +582,14 @@ inline Series session_take_series(Session& s) {
     std::lock_guard<std::mutex> hold(s.lock);
     const Series out = s.series;
     s.series = Series{};
+    return out;
+}
+
+// The same for the film of a run on a line as fields (empty for other grids).
+inline Trace session_take_trace(Session& s) {
+    std::lock_guard<std::mutex> hold(s.lock);
+    const Trace out = s.trace;
+    s.trace = Trace{};
     return out;
 }
 

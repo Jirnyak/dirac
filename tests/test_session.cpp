@@ -293,6 +293,51 @@ int main() {
     }
     std::free(taken.rows);
 
+    std::printf("\nA run on a line keeps its film as fields, for when it is an earlier run\n");
+    {
+        const char* const line[] = {
+            "n 1 1 256", "L 1 1 40", "c 10", "r0 0 0 -5", "k0 0 0 2", "packet gauss sz=1",
+            "pot gauss V0=1 w=1", "span 2", "rows 10",
+        };
+        const Config cfg_line = make(line, static_cast<int>(sizeof line / sizeof line[0]));
+        session_start(s, cfg_line);
+        wait_for(s, Stage::Finished);
+        Trace tr = session_take_trace(s);
+        {
+            std::lock_guard<std::mutex> hold(s.lock);
+            check(s.trace.values == nullptr, "it can be taken away for keeping");
+        }
+        // a second copy of the run, advanced row by row beside the trace
+        Run run;
+        char why[kTextLen];
+        run_create(run, cfg_line, nullptr, why);
+        run_prepare(run, kNoLimit, nullptr);
+        const int at[3] = {0, 0, kKeep};
+        double values[256];
+        bool same = true, stamped = true;
+        for (long k = 0; k < tr.nframes; ++k) {
+            for (int f = 0; f < kNumFields; ++f) {
+                run_reduce(run, run.psi, f, at, values);
+                for (int i = 0; i < 256; ++i) {
+                    same = same && tr.values[(k * kNumFields + f) * 256 + i] == static_cast<float>(values[i]);
+                }
+            }
+            stamped = stamped && tr.t[k] == run.dt * static_cast<double>(run.step);
+            run_advance(run, run_steps_to_row(run));
+        }
+        check(tr.nframes == 11 && tr.axis == 2 && tr.n == 256 && tr.x0 == coord(run.g, 2, 0) && tr.h == run.g.h[2],
+              "one frame for each of the 11 rows, on the line along z");
+        check(same, "every field of every frame: what run_reduce gives at that row, to single precision");
+        check(stamped, "and stamped with the time of that row");
+        trace_free(tr);
+        run_destroy(run);
+
+        session_start(s, cfg_bound);
+        wait_for(s, Stage::Finished);
+        tr = session_take_trace(s);
+        check(tr.values == nullptr && tr.nframes == 0, "a run on a plane keeps none");
+    }
+
     session_close(s);
     std::free(rows);
     std::printf("\n%s: %d of %d checks passed\n", g_failed == 0 ? "PASS" : "FAIL", g_checks - g_failed, g_checks);
