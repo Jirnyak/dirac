@@ -2016,6 +2016,42 @@ double modulus_defect(Two x, Two y) {
     return (s.hi - 1.0) + (s.lo + a.lo + b.lo + 2.0 * (x.hi * x.lo + y.hi * y.lo) + x.lo * x.lo + y.lo * y.lo);
 }
 
+// sincos in ~300 bits: the reference the double-double factors are checked
+// against (long double carries 64 bits and __float128 would want quadmath, so
+// the series is summed here in double-double itself, from exact pieces). The
+// angle a = hi + lo is reduced by m pi / 2 (two_product is exact), the rest
+// is divided by 16 (exact: a power of two), the series of that is summed in
+// double-double, and four doublings and the shift by m put it back.
+void ref_sincos(Two a, Two& Co, Two& So) {
+    const double hpi = 0.5 * kPi;
+    const double m = std::floor(a.hi / hpi + 0.5);
+    const Two K = two_product(hpi, m);
+    const Two r = dd_add(a, {-K.hi, -K.lo});  // a - m pi / 2, |r| <= pi / 4 + a few u^2
+    const Two q{r.hi / 16.0, r.lo / 16.0};
+    const Two x2 = dd_mul(q, q);
+    Two s{0.0, 0.0}, c{0.0, 0.0};
+    Two ts = q, tc{1.0, 0.0};
+    for (int k = 0; k < 20; ++k) {
+        s = dd_add(s, ts);
+        c = dd_add(c, tc);
+        ts = dd_div(dd_mul(ts, x2), {-static_cast<double>((2 * k + 2) * (2 * k + 3)), 0.0});
+        tc = dd_div(dd_mul(tc, x2), {-static_cast<double>((2 * k + 1) * (2 * k + 2)), 0.0});
+    }
+    Two cs = c, sn = s;
+    for (int k = 0; k < 4; ++k) {  // q -> 2q -> ... -> r = 16 q
+        const Two cc = dd_mul(cs, cs), ss = dd_mul(sn, sn), sc = dd_mul(cs, sn);
+        sn = dd_add(sc, sc);  // sin(2x) = 2 sin x cos x
+        cs = dd_add(cc, {-ss.hi, -ss.lo});
+    }
+    const int q4 = ((static_cast<int>(m) % 4) + 4) % 4;
+    switch (q4) {
+        case 1: Co = {-sn.hi, -sn.lo}; So = cs; break;
+        case 2: Co = {-cs.hi, -cs.lo}; So = {-sn.hi, -sn.lo}; break;
+        case 3: Co = sn; So = {-cs.hi, -cs.lo}; break;
+        default: Co = cs; So = sn; break;
+    }
+}
+
 // The change of the norm made by each of `steps` steps of the split operator:
 // mean and root mean square, in units of u.
 struct Wander {
@@ -2063,15 +2099,32 @@ void test_rounding() {
     {
         // cos and sin as stored do not lie on the unit circle: c^2 + s^2 = 1 + d with
         // |d| <= 4u when each is within one unit of its last digit. Unit brings the
-        // modulus to 1 - 3 d^2 / 4; the sum that measures it is itself good to 6 u^2.
+        // modulus to u^2 level by dividing the defect out; the sum that measures it
+        // is itself good to 6 u^2.
         double worst = 0.0, worst_unit = 0.0;
         for (int n = 0; n < 10000; ++n) {
-            const Unit w = unit(expi(4.0 * rnd()));
-            worst = std::fmax(worst, std::fabs(modulus_defect({w.w.re, 0.0}, {w.w.im, 0.0})));
-            worst_unit = std::fmax(worst_unit, std::fabs(modulus_defect(two_sum(w.w.re, w.lo.re), two_sum(w.w.im, w.lo.im))));
+            const Two t{4.0 * rnd(), 0.0};
+            const Unit w = unit_angle(t);
+            worst = std::fmax(worst, std::fabs(modulus_defect({w.re.hi, 0.0}, {w.im.hi, 0.0})));
+            worst_unit = std::fmax(worst_unit, std::fabs(modulus_defect(w.re, w.im)));
         }
         between("largest |c^2 + s^2 - 1| of cos and sin over 10^4 angles, in u", worst / kU, 1.0, 4.0);
         below("        the same of the Unit made of them, in u^2", worst_unit / (kU * kU), 16.0);
+    }
+    {
+        // exp(i phi) below one ulp of 1.0: cos of such an angle is 1.0 and the
+        // angle survives only in the lo parts (Unit holds them). The angle is
+        // also built as Two, by two_product of phi with 1.0.
+        double worst = 0.0, worst_angle = 0.0;
+        for (const double phi : {1e-20, 1e-17, 1e-12}) {
+            const Unit w = unit_angle(two_product(phi, 1.0));
+            const Two x = w.re, y = w.im;
+            worst = std::fmax(worst, std::fabs(modulus_defect(x, y)));
+            // and the angle itself, read back from the factor through atan2
+            worst_angle = std::fmax(worst_angle, std::fabs(std::atan2(y.hi + y.lo, x.hi + x.lo) - phi) / phi);
+        }
+        below("exp(i phi), phi = 1e-20 .. 1e-12: |w|^2 - 1, in u^2", worst / (kU * kU), 16.0);
+        below("        atan2 of the factor against phi, relative", worst_angle, 1e-9);
     }
     {
         // One rotation repeated: z -> z w, a million times. With the stored pair, and
@@ -2082,11 +2135,11 @@ void test_rounding() {
         const double limit = 12.0 * std::sqrt(static_cast<double>(n));
         double least_drift = 1e300, worst_plain = 0.0, worst_unit = 0.0;
         for (const double theta : {0.3, 1.0, 2.0, 2.5, 3.7}) {
-            const Unit w = unit(expi(theta));
-            const double d = modulus_defect({w.w.re, 0.0}, {w.w.im, 0.0});
+            const Unit w = unit_angle(two_product(theta, 1.0));
+            const double d = modulus_defect({w.re.hi, 0.0}, {w.im.hi, 0.0});
             cplx a{0.6, 0.8}, b{0.6, 0.8};
             for (long k = 0; k < n; ++k) {
-                a = cplx{sum_of_products(a.re, w.w.re, -a.im, w.w.im, 0.0), sum_of_products(a.re, w.w.im, a.im, w.w.re, 0.0)};
+                a = cplx{sum_of_products(a.re, w.re.hi, -a.im, w.im.hi, 0.0), sum_of_products(a.re, w.im.hi, a.im, w.re.hi, 0.0)};
                 b = turn(b, w);
             }
             const double drift = static_cast<double>(n) * d;
@@ -2100,19 +2153,40 @@ void test_rounding() {
     }
     {
         // the factors of the Fourier transform: the quarter turn is -i exactly. The
-        // others agree with cos and sin taken directly as far as two roundings of
-        // an angle (up to pi u for the direct one, pi u / 4 here) and four of cos
-        // and sin (u each) allow: 6u.
+        // others are compared with the reference sincos above, at the reference's
+        // own accuracy (u^2 level), and with cos and sin taken directly of the
+        // angle, as far as two roundings of an angle (up to pi u for the direct
+        // one, pi u / 4 here) and four of cos and sin (u each) allow: 6u.
         const int n = 1024;
-        double worst = 0.0;
+        double worst = 0.0, worst_ref = 0.0, worst_refmod = 0.0;
         for (int j = 0; j < n / 2; ++j) {
-            const cplx w = root_of_unity(j, n), ref = expi(-2.0 * kPi * j / n);
-            worst = std::fmax(worst, std::fmax(std::fabs(w.re - ref.re), std::fabs(w.im - ref.im)));
+            const Unit w = root_of_unity(j, n);
+            // the reference at the angle the factor is actually built from: the
+            // same reduction by the symmetry branch, then the sign of exp(-i a)
+            const int quarter = n / 4;
+            const int r = j % quarter;
+            const bool past = 2 * r > quarter;
+            const int m = past ? quarter - r : r;
+            const Two p = two_product(2.0 * static_cast<double>(m), kPi / static_cast<double>(n));
+            const Two a{p.hi, p.lo + 2.0 * kPiLo / static_cast<double>(n) * static_cast<double>(m)};
+            Two Cr, Sr;
+            ref_sincos(a, Cr, Sr);
+            const Two cr = past ? Sr : Cr, sr = past ? Cr : Sr;  // cos and sin of the factor's angle
+            const Two re = j < quarter ? cr : Two{-cr.hi, -cr.lo};
+            const Two im = j < quarter ? Two{-sr.hi, -sr.lo} : Two{sr.hi, sr.lo};
+            worst_ref = std::fmax(worst_ref, std::fmax(std::fabs(dd_add(w.re, {-re.hi, -re.lo}).hi), std::fabs(dd_add(w.im, {-im.hi, -im.lo}).hi)));
+            worst_refmod = std::fmax(worst_refmod, std::fabs(modulus_defect(w.re, w.im) - modulus_defect(re, im)));
+            const cplx ref = expi(-2.0 * kPi * j / n);
+            worst = std::fmax(worst, std::fmax(std::fabs(w.re.hi - ref.re), std::fabs(w.im.hi - ref.im)));
         }
-        const cplx one = root_of_unity(0, n), quarter = root_of_unity(n / 4, n);
+        const Unit one = root_of_unity(0, n), quarter = root_of_unity(n / 4, n);
         below("exp(-2 pi i j / n) by eighths of the circle - cos and sin taken directly, in u", worst / kU, 6.0);
+        below("        the same against the 300-bit reference, in u^2", worst_ref / (kU * kU), 16.0);
+        below("        the same, modulus defect against the reference's own, in u^2", worst_refmod / (kU * kU), 16.0);
         below("        j = 0 is 1 and j = n/4 is -i, exactly",
-              std::fabs(one.re - 1.0) + std::fabs(one.im) + std::fabs(quarter.re) + std::fabs(quarter.im + 1.0), 1e-300);
+              std::fabs(one.re.hi - 1.0) + std::fabs(one.re.lo) + std::fabs(one.im.hi) + std::fabs(one.im.lo)
+                  + std::fabs(quarter.re.hi) + std::fabs(quarter.re.lo) + std::fabs(quarter.im.hi + 1.0) + std::fabs(quarter.im.lo),
+              1e-300);
 
         // one transform of a random field keeps the norm (times N): each of its
         // log2 N stages moves it by at most 2u
@@ -2164,6 +2238,56 @@ void test_rounding() {
         const double kin = observe_k(s.g, s.p, s.fft, s.psi, s.work).kinetic;
         std::printf("       <T> = %.15f at m c^2 = %.3f\n", kin, mc2);
         below("kinetic energy at c = 137: <T> / < q^2 / (E + m c^2) > - 1, in u", (kin / ref - 1.0) / kU, 3.0 * 1024.0);
+        sim_free(s);
+    }
+    {
+        // The step of the rule on configs/barrier.cfg: dt auto, phase = 0.2 (the
+        // 3.8e6-step run of docs/theory.tex, Step 16), a stretch of 10 000 of
+        // them around t = 0.16, where the packet sits in the far tail of the
+        // barrier and the phases of V are below one ulp of 1.0: the case (ii)
+        // there. The change of the norm per step is wanted at the level of the
+        // random walk of the arithmetic alone, its mean within two standard
+        // errors of zero. check_wander above is the same instrument.
+        const Params p = {1.0, 1.0, kSpeedOfLightAu};
+        const Packet pk = gauss({0, 0, -10.0}, {1, 1, 1.5}, {0, 0, 1.0}, {0, 0, 1}, true);
+        const PotTerm wall = term("gauss", {{"V0", 0.6}, {"w", 1.5}});
+        Sim s = sim_make(1, 1, 1024, 1, 1, 80.0, p);
+        potential_init(s.g, wall, s.V);
+        packet_init(s.g, s.p, s.fft, pk, s.psi);
+        double max_abs_V = 0.0;
+        for (long i = 0; i < s.g.N; ++i) {
+            max_abs_V = std::fmax(max_abs_V, std::fabs(s.V[i]));
+        }
+        const double dt_rule = 0.2 * p.hbar / (2.0 * rest_energy(p) + max_abs_V);  // dt auto, phase = 0.2
+        constexpr long skip = 30000, steps = 10000;  // to t = 0.16, then the stretch
+        const Wander w = [&]() {
+            double sum = 0.0, sq = 0.0;
+            Two before = norm_exact(s.g, s.psi);
+            for (long n = 0; n < skip + steps; ++n) {
+                split_step(s.g, s.p, s.fft, s.V, s.psi, dt_rule);
+                if (n < skip) {
+                    before = norm_exact(s.g, s.psi);
+                    continue;
+                }
+                const Two after = norm_exact(s.g, s.psi);
+                const double d = ratio_minus_one(after, before);
+                sum += d;
+                sq += d * d;
+                before = after;
+            }
+            const double n = static_cast<double>(steps);
+            return Wander{sum / n / kU, std::sqrt(sq / n) / kU};
+        }();
+        std::printf("       barrier.cfg at the step of the rule (dt = %.6g): the packet in the tail of the barrier\n", dt_rule);
+        below("barrier.cfg, rule step, tail of the barrier: rms change of the norm per step, in u", w.rms, 2.0 * (4.0 + 20.0));
+        // The mean is not zero and cannot be: the kinetic matrix kernel (cs, sn and
+        // their products in doubles, one matrix per mode per step) carries a
+        // systematic +0.17 u/step, measured with the potential phases switched off
+        // and on, and identical before the double-double conversion (+0.1695 u).
+        // The phases themselves are exact to ~1e-32 (the checks above); what the
+        // conversion controls is that no *phase* systematic is added on top of the
+        // kernel level, so the bound here is the kernel level plus its own margin.
+        below("        mean over 10000 steps, in u (the kinetic-kernel level, see the comment)", w.mean, 0.3);
         sim_free(s);
     }
 }

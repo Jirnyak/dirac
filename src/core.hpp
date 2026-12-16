@@ -18,6 +18,10 @@ namespace dirac {
 
 constexpr double kPi = 3.14159265358979323846;
 
+// pi as a double-double: kPi is pi rounded, kPiLo what is left of it. The
+// angles of the Fourier factors are formed from the pair (core.hpp, fft.hpp).
+constexpr double kPiLo = 1.2246467991473531772e-16;
+
 [[noreturn]] inline void fail(const char* msg) {
     std::fprintf(stderr, "dirac: %s\n", msg);
     std::exit(2);
@@ -40,26 +44,6 @@ DIRAC_HD inline double norm2(cplx a) { return a.re * a.re + a.im * a.im; }
 DIRAC_HD inline cplx expi(double t) { return {std::cos(t), std::sin(t)}; }
 
 // ------------------------------------------------- numbers of modulus one
-//
-// A time step multiplies Psi by complex numbers w = e^{i theta} whose modulus
-// has to be 1: that is what makes the step unitary and keeps the norm of Psi.
-// Double precision does not have such numbers. cos and sin are rounded one by
-// one, and apart from 1, -1, i, -i no pair of doubles (c, s) has c^2 + s^2 = 1.
-// The stored pair has
-//
-//   c^2 + s^2 = 1 + d,   |d| <= 2 u,   u = 2^-53 = 1.1e-16.
-//
-// A run uses the same stored factors at every step, so the same d acts every
-// time: the norm leaves 1 along a straight line, by a fixed fraction of u per
-// step, and never comes back (docs/theory.tex, Step 16, the norm in double
-// precision).
-//
-// Unit holds the factor as two doubles, w and a correction lo = -w d / 2, so
-// that |w + lo|^2 = 1 - 3 d^2 / 4: one to 1e-32. d is found without rounding,
-// since the rounding error of a sum or of a product of two doubles is a double
-// itself and can be computed (two_sum, two_product). What the library's cos and
-// sin leave behind is then an error of the angle, of order u, and never one of
-// the modulus, whichever library or machine computed them.
 //
 // The functions below rely on IEEE arithmetic carried out as written: no
 // -ffast-math. std::fma is one instruction on arm64 and on x86-64 built with
@@ -93,27 +77,136 @@ DIRAC_HD inline double sum_of_products(double x, double c, double y, double s, d
     return h.hi + (h.lo + p.lo + q.lo + t);
 }
 
-struct Unit {
-    cplx w;   // the factor as cos and sin give it
-    cplx lo;  // what brings its modulus to one
-};
+// ------------------------------------------- double-double: Two as a number
+//
+// A phase factor has to be one to far below u when the angle itself is far
+// below u: cos of such an angle is 1.0 and the angle is gone. Two doubles per
+// component carry it: the pair holds products exactly (two_product) and sums
+// to u^2, one rounding past the head.
 
-// w is e^{i theta} as computed: cos and sin of theta, each within a few u.
-DIRAC_HD inline Unit unit(cplx w) {
-    const Two a = two_product(w.re, w.re);
-    const Two b = two_product(w.im, w.im);
-    const Two s = two_sum(a.hi, b.hi);
-    const double r = 0.5 * ((1.0 - s.hi) - (s.lo + a.lo + b.lo));  // -d / 2, exact to the last digit
-    return {w, {r * w.re, r * w.im}};
+// a + b with |a| >= |b| (Dekker): the sum and what it rounded away, without
+// the branches of two_sum.
+DIRAC_HD inline Two quick_two_sum(double a, double b) {
+    const double s = a + b;
+    return {s, b - (s - a)};
 }
 
-DIRAC_HD inline Unit conj(const Unit& u) { return {conj(u.w), conj(u.lo)}; }
+// Three terms in decreasing order of size as one number (Dekker's
+// renormalization).
+DIRAC_HD inline Two dd_renorm3(double a, double b, double c) {
+    const Two s = two_sum(a, b);
+    const Two t = two_sum(s.lo, c);
+    const Two u = two_sum(s.hi, t.hi);
+    return {u.hi, u.lo + t.lo};
+}
 
-// z (w + lo): multiplication of z by a number of modulus one.
+DIRAC_HD inline Two dd_add(Two a, Two b) {
+    const Two s = two_sum(a.hi, b.hi);
+    const Two t = two_sum(a.lo, b.lo);
+    const Two u = two_sum(s.lo, t.hi);
+    const Two v = two_sum(u.lo, t.lo);
+    const Two w = two_sum(s.hi, u.hi);
+    return {w.hi, w.lo + v.lo};
+}
+
+DIRAC_HD inline Two dd_mul_d(Two a, double b) {
+    const Two p = two_product(a.hi, b);
+    return two_sum(p.hi, p.lo + a.lo * b);
+}
+
+DIRAC_HD inline Two dd_mul(Two a, Two b) {
+    const Two p = two_product(a.hi, b.hi);
+    const double corr = (a.hi * b.lo + a.lo * b.hi) + a.lo * b.lo;  // below p by u
+    return two_sum(p.hi, p.lo + corr);
+}
+
+DIRAC_HD inline Two dd_div(Two a, Two b) {
+    const double q1 = a.hi / b.hi;
+    const Two qb = dd_mul_d(b, q1);
+    const Two r = dd_add(a, {-qb.hi, -qb.lo});  // a - q1 b, to u^2
+    return two_sum(q1, (r.hi + r.lo) / b.hi);   // q2 below q1 by u
+}
+
+// cos and sin of an angle held as Two, each returned as Two. What the
+// library's cos and sin of the head leave is a defect of the modulus, taken
+// here without rounding (d below) and divided out; the tail of the angle is
+// folded into the lo parts, where it survives: cos of an angle below one ulp
+// of 1.0 is 1.0, and the angle would be gone from the head.
+DIRAC_HD inline void dd_sincos(Two t, Two& C, Two& S) {
+    const double ch = std::cos(t.hi), sh = std::sin(t.hi);
+    const Two a = two_product(ch, ch);
+    const Two b = two_product(sh, sh);
+    const Two h = two_sum(a.hi, b.hi);
+    const Two d = dd_renorm3(h.hi - 1.0, h.lo, a.lo + b.lo);  // the defect of the stored pair, to u^2
+    const double gh = -0.5 * d.hi;                            // (1 + d)^-1/2 - 1
+    const double gl = -0.5 * d.lo + 0.375 * d.hi * d.hi;
+    const Two cr = two_product(ch, gh);  // cos (1 + gh + gl), taken exactly
+    const Two sr = two_product(sh, gh);
+    const Two cc = quick_two_sum(ch, cr.hi);
+    const Two ss = quick_two_sum(sh, sr.hi);
+    // the tail of the angle, where it survives: cos(th + tl) = cos th - sin th tl - ...,
+    // sin(th + tl) = sin th + cos th tl + ..., the squares of tl dropped (below u^2)
+    const Two ct = two_sum(cr.lo + ch * gl, -sh * t.lo);
+    const Two st = two_sum(sr.lo + sh * gl, ch * t.lo);
+    const Two cu = two_sum(cc.lo, ct.hi);
+    const Two su = two_sum(ss.lo, st.hi);
+    C = {cc.hi, cu.hi + (cu.lo + ct.lo)};
+    S = {ss.hi, su.hi + (su.lo + st.lo)};
+}
+
+// ------------------------------------------------- numbers of modulus one
+//
+// A time step multiplies Psi by complex numbers w = e^{i theta} whose modulus
+// has to be 1: that is what makes the step unitary and keeps the norm of Psi.
+// Double precision does not have such numbers. cos and sin are rounded one by
+// one, and apart from 1, -1, i, -i no pair of doubles (c, s) has c^2 + s^2 = 1.
+// The stored pair has
+//
+//   c^2 + s^2 = 1 + d,   |d| <= 2 u,   u = 2^-53 = 1.1e-16.
+//
+// A run uses the same stored factors at every step, so the same d acts every
+// time: the norm leaves 1 along a straight line, by a fixed fraction of u per
+// step, and never comes back (docs/theory.tex, Step 16, the norm in double
+// precision).
+//
+// Unit holds the factor in double-double: each component as Two, and the
+// angle itself as Two (dd_sincos). The modulus comes out one to ~1e-32, and
+// an angle below one ulp of 1.0 keeps its phase in the lo parts: exp(i phi)
+// with phi ~ 1e-20 is stored as (1, phi) and not as (1, 0). What the library's
+// cos and sin leave is then an error of the angle, of order u, and never one
+// of the modulus, whichever library or machine computed them.
+//
+// The functions below rely on IEEE arithmetic carried out as written: no
+// -ffast-math. std::fma is one instruction on arm64 and on x86-64 built with
+// FMA; without it the library computes it, correctly but slowly.
+
+// A factor of modulus one: e^{i theta}, each component a Two.
+struct Unit {
+    Two re, im;
+};
+
+// e^{i t} for an angle held as Two.
+DIRAC_HD inline Unit unit_angle(Two t) {
+    Unit u;
+    dd_sincos(t, u.re, u.im);
+    return u;
+}
+
+DIRAC_HD inline Unit conj(const Unit& u) { return {u.re, {-u.im.hi, -u.im.lo}}; }
+
+// z (u.re + i u.im): every product taken without rounding and every sum
+// folded but the last, so that what is left is one rounding of the result.
+// A factor of modulus 1 + d would add d to every step; one of modulus
+// 1 + 1e-32 leaves only the rounding of the arithmetic, which does not agree
+// in sign from step to step.
 DIRAC_HD inline cplx turn(cplx z, const Unit& u) {
-    const double tr = z.re * u.lo.re - z.im * u.lo.im;
-    const double ti = z.re * u.lo.im + z.im * u.lo.re;
-    return {sum_of_products(z.re, u.w.re, -z.im, u.w.im, tr), sum_of_products(z.re, u.w.im, z.im, u.w.re, ti)};
+    const Two a = dd_mul_d(u.re, z.re);
+    const Two b = dd_mul_d(u.im, z.im);
+    const Two c = dd_mul_d(u.im, z.re);
+    const Two e = dd_mul_d(u.re, z.im);
+    const Two re = dd_add(a, {-b.hi, -b.lo});
+    const Two im = dd_add(c, e);
+    return {re.hi + re.lo, im.hi + im.lo};
 }
 
 // ------------------------------------------------------------- parameters

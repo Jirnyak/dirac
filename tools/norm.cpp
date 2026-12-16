@@ -118,7 +118,8 @@ Plain plain_make(const Run& r) {
             fail("out of memory");
         }
         for (int j = 0; j < half; ++j) {
-            d.tw[a][j] = defect(r.fft.tw[a][j].w);
+            // what the doubles alone would give: the heads of the dd pair
+            d.tw[a][j] = defect({r.fft.tw[a][j].re.hi, r.fft.tw[a][j].im.hi});
         }
     }
     return d;

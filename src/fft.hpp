@@ -21,21 +21,31 @@ struct Fft {
     Unit* tw[3];  // tw[d][j] = exp(-2 pi i j / n[d]),  j < n[d] / 2
 };
 
-// exp(-2 pi i j / n) for 0 <= j < n / 2, n a multiple of 8. cos and sin are
-// taken of an angle of the first eighth of the circle only; the rest follows
-// by exchanging them and by a quarter turn. The quarter turn then comes out
-// as -i exactly. Taken directly, cos of the rounded pi / 2 is 6e-17 and not 0:
-// a factor (6e-17, -1), which adds to every value it multiplies a term below
+// exp(-2 pi i j / n) for 0 <= j < n / 2, n a multiple of 8, as a Unit of
+// double-double parts (core.hpp). The angle is taken of the first eighth of
+// the circle only; the rest follows by exchanging cos and sin and by a
+// quarter turn, exactly as before. The quarter turn then comes out as -i
+// exactly. Taken directly, cos of the rounded pi / 2 is 6e-17 and not 0: a
+// factor (6e-17, -1), which adds to every value it multiplies a term below
 // the spacing of doubles; the rounding of such a term is not random, and the
 // norm follows the phase of the wave function through it.
-inline cplx root_of_unity(int j, int n) {
+//
+// The angle 2 pi m / n is a Two to the last digit: n is a power of two, so
+// kPi / n and its doubling are exact, two_product holds 2 m (kPi / n) without
+// rounding, and the lo part takes in the tail of pi itself (kPiLo, the part
+// of pi the double kPi leaves behind).
+inline Unit root_of_unity(int j, int n) {
     const int quarter = n / 4;
     const int r = j % quarter;
     const bool past = 2 * r > quarter;  // beyond pi / 4: the angle counted back from pi / 2
-    const double a = 2.0 * kPi * static_cast<double>(past ? quarter - r : r) / static_cast<double>(n);
-    const double c = past ? std::sin(a) : std::cos(a);
-    const double s = past ? std::cos(a) : std::sin(a);
-    return (j < quarter) ? cplx{c, -s} : cplx{0.0 - s, -c};
+    const int m = past ? quarter - r : r;
+    const Two p = two_product(2.0 * static_cast<double>(m), kPi / static_cast<double>(n));
+    const Two a{p.hi, p.lo + (2.0 * kPiLo / static_cast<double>(n)) * static_cast<double>(m)};
+    Two C, S;
+    dd_sincos(a, C, S);
+    const Two c = past ? S : C;  // cos of the angle of the factor
+    const Two s = past ? C : S;  // sin of it
+    return (j < quarter) ? Unit{c, {-s.hi, -s.lo}} : Unit{{-s.hi, -s.lo}, {-c.hi, -c.lo}};
 }
 
 inline Fft fft_alloc(const Grid& g) {
@@ -50,7 +60,7 @@ inline Fft fft_alloc(const Grid& g) {
             fail("out of memory");
         }
         for (int j = 0; j < half; ++j) {
-            f.tw[d][j] = unit(root_of_unity(j, g.n[d]));
+            f.tw[d][j] = root_of_unity(j, g.n[d]);
         }
     }
     return f;

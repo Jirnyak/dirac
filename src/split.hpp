@@ -27,7 +27,9 @@ namespace dirac {
 // KERNEL (pointwise in r): Psi *= exp(-i V t / hbar)
 inline void potential_phase(long N, const Params& p, const double* V, double t, Field4& f) {
     for (long i = 0; i < N; ++i) {
-        const Unit w = unit(expi(-V[i] * t / p.hbar));
+        // the phase as a Two: -V[i] * t is taken exactly, the division by
+        // hbar rounds once past it (core.hpp, unit_angle)
+        const Unit w = unit_angle(dd_div(two_product(-V[i], t), {p.hbar, 0.0}));
         for (int a = 0; a < 4; ++a) {
             f.c[a][i] = turn(f.c[a][i], w);
         }

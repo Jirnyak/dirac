@@ -107,7 +107,7 @@ DIRAC_HD inline double rotation_correction(double cs, double sn, const double q[
 // Fourier transform of Psi.
 inline void free_k_step(const Grid& g, const Params& p, double t, Field4& f) {
     const double mc2 = rest_energy(p);
-    const Unit phase = unit(expi(mc2 * t / p.hbar));  // energy zero at m c^2
+    const Unit phase = unit_angle(dd_div(two_product(mc2, t), {p.hbar, 0.0}));  // energy zero at m c^2
     for (int iz = 0; iz < g.n[2]; ++iz) {
         for (int iy = 0; iy < g.n[1]; ++iy) {
             for (int ix = 0; ix < g.n[0]; ++ix) {
@@ -150,7 +150,7 @@ inline void schroedinger_k_step(const Grid& g, const Params& p, double t, Field4
                 double q[3];
                 kinetic_vector(g, p, j, q);
                 const double T = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]) / (2.0 * mc2);
-                const Unit phase = unit(expi(-T * t / p.hbar));
+                const Unit phase = unit_angle(dd_div(two_product(-T, t), {p.hbar, 0.0}));
                 for (int n = 0; n < 4; ++n) {
                     f.c[n][i] = turn(f.c[n][i], phase);
                 }
