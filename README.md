@@ -61,9 +61,12 @@ Ready-made runs are in `configs/`:
 | `moving.cfg` | the same packet with a momentum of 1 atomic unit: it moves and spreads |
 | `barrier.cfg` | 1D, a moving packet at physical `c` meeting a smooth Gaussian barrier; with `--equation schroedinger` the same by the Schroedinger equation |
 | `square.cfg` | the same packet meeting a square barrier, with a detector behind it |
+| `moving_barrier.cfg` | a potential that depends on time: the square barrier coming at the packet at rest, by the Schroedinger equation the same experiment as `square.cfg` |
 | `fast.cfg` | a free packet with momentum `m c`: velocity, spreading and energy differ between the two equations |
 | `fast_barrier.cfg` | that packet meeting a barrier between its two kinetic energies: reflected by the Dirac equation, passed by Schroedinger's |
 | `klein.cfg` | that packet meeting a step higher than its energy plus `m c^2`: part of it enters by the Dirac equation (Klein), none by Schroedinger's |
+| `wall.cfg` | the same step as a scalar potential: a wall that nothing enters |
+| `absorber.cfg` | an absorbing layer where the periodic box closes: the packet leaves instead of coming back in |
 | `zitterbewegung.cfg` | a packet with empty lower components at `c = 1`: the trembling and its cause |
 | `two_packets.cfg` | one electron in two packets running into each other: fringes where they meet, none if their spins are opposite |
 | `well.cfg` | 2D, a packet passing through a shallow round well: spin up and down are deflected oppositely |
@@ -78,16 +81,21 @@ The run has three ingredients, and the code keeps them apart:
   the modules in `src/packets/`, placed at `r0`, carrying the
   wavevector `k0`) times four amplitudes, the `spinor`; or a sum of such
   packets;
-- **the local term** `V(r)` - a sum of terms, each a shape from the modules
-  in `src/potentials/` with its own numbers;
+- **the local term**, a matrix at every point, `M(r, t) = V + beta S - i W` -
+  three kinds of real field (the electrostatic, the scalar and the
+  absorbing potential), each a sum of terms; a
+  term is a shape from the modules in `src/potentials/` with its own numbers,
+  any of which may follow a law of time from the modules in `src/laws/`. A
+  run with terms of `V` alone is the electron in an electrostatic potential;
 - **the kinetic operator** `T`, which is the equation: `c alpha.p +
   (beta - 1) m c^2` for `equation = dirac`, `p^2 / 2m` for
   `equation = schroedinger` - one kernel each, `src/kinetic.hpp`.
 
-A new envelope or a new shape of potential is one file in `src/packets/` or
-`src/potentials/` and one line of the list beside it (`src/packets.hpp`,
-`src/potentials.hpp`); the command line, the config files, the help text and
-the window pick it up from there.
+A new envelope, a new shape of potential or a new law of time is one file in
+`src/packets/`, `src/potentials/` or `src/laws/` and one line of the list
+beside it (`src/packets.hpp`, `src/potentials.hpp`, `src/laws.hpp`); the
+command line, the config files, the help text and the window pick it up from
+there.
 
 ## The initial condition
 
@@ -164,6 +172,85 @@ circulates about the spin, which the Schroedinger current lacks: pictures of
 `jx jy jz` differ by it, the flux through the detector does not. `stepper =
 rk4` integrates the Dirac equation only.
 
+## The local term: three kinds of potential
+
+Everything that acts on the electron at a point enters the equation as a
+matrix on the four components that is local in `r`,
+
+    M(r, t) = V + beta S - i W
+
+- `V`, the electrostatic potential energy, multiplies the four components by
+  the same number;
+- `S`, a scalar potential, is added to the rest energy, `beta (m c^2 + S)`:
+  inside it the electron is heavier. Unlike `V` it does not shift the
+  negative energies up against the positive ones, so a high `S` is a wall
+  that nothing enters, where a `V` above `2 m c^2` is transparent (Klein);
+- `W >= 0`, an absorbing potential, takes the wave function away where it is
+  positive: the density falls there at the rate `2 W / hbar`.
+
+A term of the sum goes to the part its line names, and `vary` acts on a term
+of any part:
+
+    pot    = gauss V0=-0.1 w=1.5        # V
+    scalar = slab V0=60000 w=0.002 ...  # S
+    absorb = slab V0=3 w=3 s0=40 len=20 # W: a layer where the box closes
+
+A part without terms is zero and costs nothing: a run whose terms are all
+`pot` is made exactly as before. Each key has its own `none`.
+
+The step is the same, `e^{-i M dt/2hbar} e^{-i T dt/hbar} e^{-i M dt/2hbar}`.
+The matrix is diagonal, so the local factor is a phase for each component -
+of `V + S` for the upper two, of `V - S` for the lower two - times the real
+factor `e^{-W dt/2hbar}`. The phases are unitary; the factor of `W` is not:
+with it the norm falls, by design, and the column `absorbed` counts what
+each step takes.
+
+The Schroedinger equation has one local energy, `V + S`, and `W`.
+`stepper = rk4` takes `pot` only, and the energy filter no absorber. The
+columns `rate_*`, `first_*` (the first-order spin precession) know the field
+of `V` alone.
+
+`configs/wall.cfg` is the step of `klein.cfg` as a scalar term: nothing
+enters (`8e-14` against `0.469`). `configs/absorber.cfg` puts an absorbing
+layer where the periodic box closes on itself: the packet leaves instead of
+coming back in at the other side, `norm = 9e-8` at the end with
+`norm + absorbed = 1` to `1e-12`.
+
+## A potential that depends on time
+
+A term of the potential depends on time through its parameters. `vary` makes
+a parameter of the term above it follow a law of time: its value at time `t`
+is the number given in the term plus the law.
+
+    pot = slab V0=0.6 w=0.15 s0=0 len=3
+    vary = s0 line rate=-1          # s0(t) = 0 - 1 t: the slab moves
+    vary = V0 cos amp=0.1 omega=2   # V0(t) = 0.6 + 0.1 cos(2 t): and its height oscillates
+
+The laws are `line` (`rate t`), `cos` (`amp cos(omega t + phase)`), `pulse`
+(a Gaussian pulse `amp exp(-(t - t0)^2 / 2T^2)`) and `ramp` (a smooth switch
+from 0 to `to`, beginning at `t0` and taking the time `T`); a height that
+follows one is a potential switched on or oscillating, a position that
+follows one is a potential that moves. `vary` may be repeated, on one
+parameter too (the laws add up), and `vary = none` forgets the laws of the
+term. A term without laws does not change: every run without `vary` is made
+exactly as before.
+
+The split-operator step takes `V` at the middle of the step, so it stays
+unitary and of second order in `dt`; a row of observables takes `V` at its
+own moment. The energy is then not conserved: `d<H>/dt = <dV/dt>`, the work
+done on the electron. With `dt = auto` the step is set by the largest `|V|`
+at the moments of the output rows. `stepper = rk4` and the energy filter take
+a potential that does not change in time. In the window, `vary a parameter in
+time` under a term of the potential adds a law, and the film shows the
+potential of the moment shown.
+
+`configs/moving_barrier.cfg` is `square.cfg` seen by an observer who moves
+with the packet: the packet is at rest and the barrier comes at it. By
+Galilean invariance the Schroedinger density is the same, moved; the part
+that has passed is `0.3184` in both runs. For the Dirac equation a moving
+scalar potential alone is a model and not the same experiment in motion: a
+moving charge also makes a vector potential, which this program does not have.
+
 ## The window
 
     ./build/gui/dirac_gui configs/well.cfg          # from the top of the repository
@@ -171,7 +258,8 @@ rk4` integrates the Dirac equation only.
 On the left, every parameter of the run, drawn from the same tables as the
 command line, and the same config files, loaded and saved. On the right, the
 wave function of the run - any of `rho`, `j`, `s`, the densities `rho1..rho4`
-of the four components, or `V`, on the line of a 1D
+of the four components, or a part of the local term (`V`, `S`, `W`), on the
+line of a 1D
 grid, the plane of a 2D grid, or a plane through a 3D grid (cut at a point or
 integrated across) - and two plots of the observables against time. With
 `components` the densities of the four components, which add up to `rho`, are
@@ -185,7 +273,9 @@ the rows of the runs before stay in the plots, each named by what it changed.
 A plot showing a single observable tells the runs apart by colour. On a 1D
 grid the earlier runs stay in the picture of the wave function as well: each
 is drawn in its colour at the frame of its film nearest to the moment shown,
-its potential under it.
+its potential under it. Under the picture of a 1D run stand the parts of the
+local term that have terms, each as a line; in the list of terms, `in` says
+which part a term adds to.
 
 The window keeps the wave function of every output row (the film), so the
 run can be looked at again while it goes on and when it is over. The strip
@@ -210,7 +300,8 @@ Every output row carries (columns are named in the first line of the CSV):
 | columns | meaning |
 |---|---|
 | `norm` | the integral of `Psi^+ Psi`. The step is unitary and its factors are held to modulus one beyond double precision, so it stays 1 within the rounding of the arithmetic: `6e-14` after `2e5` steps of `barrier.cfg` (it was `8e-12`), `7e-13` after `3.8e6`. It is an observable: never rescaled |
-| `energy`, `kinetic`, `potential` | energy counted from `m c^2`; the kinetic part is exact (Fourier space) |
+| `energy`, `kinetic`, `potential` | energy counted from `m c^2`; the kinetic part is exact (Fourier space); `potential` is the mean of the local term without its absorbing part, `<V + beta S>` |
+| `absorbed` | the part of the norm taken by the absorbing potential so far, counted from the factor of every step: `norm + absorbed` stays 1 within rounding (zero without an absorbing term) |
 | `x y z`, `wx wy wz`, `vx vy vz` | mean position, rms widths, mean velocity (`<c alpha>`; `<p> / m` for Schroedinger) |
 | `sx sy sz` | `<Sigma>`; its direction also moves with the momentum distribution |
 | `mx my mz` | mean spin (rest-frame spin of every momentum component): use this to follow a spin rotation |
@@ -255,11 +346,12 @@ depths, widths or spins, and prints a table.
 |---|---|---|
 | `src/core.hpp` | complex number, numbers of modulus one (`Unit`), parameters, grid, four-component field | data layout |
 | `src/kinetic.hpp` | the kinetic operator `T` of each equation in Fourier space and its exponential | pointwise kernel |
-| `src/potential.hpp` | the local term `V` as a sum of terms: the form of a shape module, and filling `V` on the grid | host |
-| `src/potentials/*.hpp`, `src/potentials.hpp` | one shape of `V` per file (`gauss`, `tube`, `helix`, `coulomb`, `slab`), and their list | host |
+| `src/potential.hpp` | the local term: its parts `V`, `S`, `W`, each a sum of terms; the form of a shape module, the laws of time on its parameters, and filling a part on the grid at a given time | host |
+| `src/potentials/*.hpp`, `src/potentials.hpp` | one shape per file (`gauss`, `tube`, `helix`, `coulomb`, `slab`, `uniform`), and their list | host |
+| `src/law.hpp`, `src/laws/*.hpp`, `src/laws.hpp` | a law of time for a parameter of a term: its form, one law per file (`line`, `cos`, `pulse`, `ramp`), and their list | host |
 | `src/packet.hpp` | the initial condition: the form of an envelope module, and filling `Psi` = a sum of envelopes times spinors | host |
 | `src/packets/*.hpp`, `src/packets.hpp` | one envelope per file (`gauss`, `ring`), and their list | host |
-| `src/split.hpp` | split-operator step (main integrator) | two pointwise kernels + FFT |
+| `src/split.hpp` | split-operator step (main integrator), and the exponential of the local term at a point | two pointwise kernels + FFT |
 | `src/fft.hpp` | Fourier transform over the active axes, its factors held as `Unit` | this one, or cuFFT with a norm that drifts: open |
 | `src/rhs.hpp` | finite-difference right-hand side | stencil kernel |
 | `src/rk4.hpp` | Runge-Kutta 4 (cross-check of the main integrator) | pointwise kernels |

@@ -282,7 +282,7 @@ void ensemble(Run& r) {
         const Two start = norm_exact(g, r.psi);
         for (int row = 0; row < kRows; ++row) {
             for (long s = 0; s < tenth; ++s) {
-                split_step(g, r.cfg.par, r.fft, r.V, r.psi, r.dt);
+                split_step(g, r.cfg.par, r.fft, r.M, r.psi, r.dt);
             }
             change[m][row] = ratio_minus_one(norm_exact(g, r.psi), start, 1.0);
         }

@@ -819,6 +819,99 @@ halved; hence $\Delta t\approx10^{-5}$ a.u.\ at the physical $c$.
 For the Schr\"odinger equation (Step~\ref{st:schroedinger}) $e^{-iT\Delta t/\hbar}$ is the phase
 $e^{-i\hbar k^2\Delta t/2m}$ and the rest is the same.
 
+\noindent\textbf{The local term.}\label{par:local} $V$ in the step above stands for everything in the equation that
+is local in $\vect r$. The program takes a local term made of three kinds of real field,
+\begin{equation}\label{eq:local}
+M(\vect r,t)=V+\beta S-iW,\qquad
+i\hbar\,\partial_t\Psi=\bigl[c\,\vect\alpha\!\cdot\!\vect p+\beta(\mc+S)-\mc+V-iW\bigr]\Psi .
+\end{equation}
+$V$ is the electrostatic potential energy: the same number for the four components. $S$ is a scalar potential:
+it is added to the rest energy, so inside it the electron is heavier by $S/c^2$; the positive and the negative
+energies move apart there instead of moving up together, and a high $S$ is a wall, where a $V$ above $2\mc$ is
+transparent (Klein). $W\ge0$ is an absorbing potential: it is not a field of nature but a way to let the electron
+leave the box, and it makes the equation lose norm, $d\langle\Psi|\Psi\rangle/dt=-(2/\hbar)\langle W\rangle$, for
+any state, of either sign of energy. Each part is a sum of terms; a part without terms is zero, and a run with
+terms of $V$ alone is what the step above describes.
+
+The matrix is diagonal, so the local factor of the step is, for each component, a phase and a real number,
+\begin{equation}
+e^{-iM\tau/\hbar}=e^{-W\tau/\hbar}\;\mathrm{diag}\bigl(e^{-i(V+S)\tau/\hbar},\,e^{-i(V+S)\tau/\hbar},\,
+e^{-i(V-S)\tau/\hbar},\,e^{-i(V-S)\tau/\hbar}\bigr):
+\end{equation}
+the upper components have the local energy $V+S$ and the lower ones $V-S$. The phases are held to modulus one
+as that of $V$ is. Only the factor of $W$ is not unitary; what it takes from the norm at each half-step,
+$\sum|\Psi|^2(1-e^{-2W\tau/\hbar})$, is added up as \texttt{absorbed}, so that the norm plus \texttt{absorbed}
+stays at one within rounding and remains a check of the run. For the Schr\"odinger equation the local energy is
+$V+S$: to the leading order a slow electron cannot tell the two apart.
+
+Each kind of part has a check that shares nothing with the code. The factor against the Taylor series of
+$e^{-iM\tau/\hbar}$ for the explicit $4\times4$ matrices, at 64 points with random $V$, $S$, $W$:
+$2\times10^{-16}$. A scalar potential that is the same everywhere is a heavier electron,
+$\beta(\mc+S)=\beta m'c^2$ with $m'=m+S/c^2$, whose free run the kinetic step makes exactly: against it the run
+with $S=30$ at $c=10$ differs by the splitting alone, $1.2\times10^{-5}$, $3.1\times10^{-6}$, $7.7\times10^{-7}$ in
+the density for $\Delta t=5\times10^{-4}$ and its half and quarter (ratios $4.001$, $4.000$). One that is the
+same everywhere and varies in time, on a state that is the same everywhere, commutes with the kinetic operator:
+the upper components turn by $-\theta$ and the lower ones by $+\theta$ against the free run,
+$\theta=\hbar^{-1}\!\int S\,dt$, to $2\times10^{-15}$. Through a well of $V$ and a hill of $S$ the energy
+$\langle T\rangle+\langle V+\beta S\rangle$ changes by $9.6\times10^{-8}$ and $2.4\times10^{-8}$ at $\Delta t$ and
+$\Delta t/2$. An absorbing potential that is the same everywhere commutes with the rest: the norm is
+$\exp[-(2/\hbar)\!\int W\,dt]$ to $2\times10^{-16}$ and the norm plus \texttt{absorbed} is one to $9\times10^{-16}$.
+
+\noindent\emph{A wall and an absorber.} \texttt{configs/wall.cfg} is the step of \texttt{configs/klein.cfg}
+($60000=3.2\,\mc$ high) as a scalar term: during the reflection at most $0.002$ of the packet is inside it, the
+decaying tail, and at the end $8\times10^{-14}$, with $P_-=10^{-14}$, where the electrostatic step lets in
+$0.469$. \texttt{configs/absorber.cfg} puts an absorbing layer where the periodic box closes on itself, of
+height $3$ for a kinetic energy of $4.5$ and with edges $3$ wide: the norm falls to $9\times10^{-8}$ instead of
+the packet coming back in at the other side, and the norm plus \texttt{absorbed} stays one to $10^{-12}$ through
+$3\times10^5$ steps. A layer absorbs when its height is about the kinetic energy and its edge several
+wavelengths wide; much lower it is passed, much sharper it reflects. RK4 takes the electrostatic part only, the
+energy filter no absorber, and the first-order spin precession \eqref{eq:omega} (columns \texttt{rate},
+\texttt{first}) knows the field of $V$ alone.
+
+\noindent\textbf{A potential that depends on time.}\label{par:varies} A term of a part is a shape with parameters
+(a height, a width, a position), and it depends on time through them: a parameter $p$ may follow a law of time $f$,
+\begin{equation}
+p(t)=p+f(t),\qquad f(t)=\text{rate}\cdot t,\quad A\cos(\omega t+\varphi),\quad A\,e^{-(t-t_0)^2/2\tau^2},\quad
+\text{a smooth switch from $0$ to $A$}.
+\end{equation}
+A height that follows a law is a potential switched on or oscillating; a position that follows one is a
+potential that moves; a term without laws is the potential that does not change. The equation is the same,
+$i\hbar\,\partial_t\Psi=(T+V(\vect r,t))\Psi$, and so is the step, with $V$ taken at its middle:
+\begin{equation}
+\Psi(t+\Delta t)=e^{-iV(t+\Delta t/2)\,\Delta t/2\hbar}\,\mathcal F^{-1}e^{-iT(\vect k)\Delta t/\hbar}\mathcal F\,
+e^{-iV(t+\Delta t/2)\,\Delta t/2\hbar}\,\Psi(t).
+\end{equation}
+Every factor is still unitary, and the error is still of second order: over one step the exact propagator is
+$\exp[-\tfrac{i}{\hbar}\int H\,dt]$ up to terms of order $\Delta t^3$, and the integral of $V$ over the step is
+$V(t+\Delta t/2)\,\Delta t$ up to the same order. Two checks have nothing in common with the code that is checked.
+A potential that is the same everywhere, $V(t)$, commutes with $T$ and only turns the phase of the whole wave
+function by $\theta=\hbar^{-1}\!\int V\,dt$; the step gives $\theta$ by the midpoint rule, whose error is known,
+\begin{equation}
+\sum_n V(t_n+\tfrac{\Delta t}2)\,\Delta t-\int_0^{T}\!V\,dt=-\frac{\Delta t^2}{24}\,[V'(T)-V'(0)]
+\Bigl(1+O\bigl((\omega\Delta t)^2\bigr)\Bigr).
+\end{equation}
+For the Dirac equation with $V=0.3+0.5\cos(3t+0.4)$ and $\Delta t=0.02$ the state is the free one times
+$e^{-i\theta}$ to $3\times10^{-15}$, and the phase is off the integral by $1.000105$ of that formula, where the
+next term of the expansion is $\tfrac{7}{240}(\omega\Delta t)^2=1.05\times10^{-4}$. The second check is Galilean
+invariance of the Schr\"odinger equation: a packet with the velocity $v$ meeting a barrier at rest, and the same
+packet at rest met by the barrier moving at $-v$, are one experiment seen by two observers. The density of the
+second run is that of the first moved by $-vt$; on the periodic grid this is exact when $mv/\hbar$ is a wavevector
+of the grid, and what is left is the splitting: against the first run made with a step 64 times shorter the
+largest difference of the densities is $5.9\times10^{-6}$, $1.5\times10^{-6}$, $3.7\times10^{-7}$ for
+$\Delta t=0.0124$ and its half and quarter, ratios $4.001$ and $4.004$. In \texttt{configs/moving\_barrier.cfg},
+which is \texttt{configs/square.cfg} seen by the observer moving with the packet, the part that has passed is
+$0.31836188$ against $0.31836174$.
+
+The energy is no longer conserved, $d\langle H\rangle/dt=\langle\partial V/\partial t\rangle$: a potential that
+changes does work on the electron. In that run it rises from $0.0556$ to $1.158012$, which is the energy of the
+first observer's run seen in motion, $E-\vect v\!\cdot\!\langle\vect p\rangle+\tfrac12mv^2=0.555556+0.102456+0.5$.
+For the Dirac equation a moving $V$ alone is a model and not the same experiment seen in motion: a moving charge
+also makes a vector potential, and the equation here has none. The step is set by the largest $|V|$ at the
+moments of the output rows, and a term is checked at the middle of every step before the run begins, so that a
+parameter that stops making sense on the way (a width that reaches zero) is refused with the moment it happens.
+RK4 and the energy filter (Step~\ref{st:filter}) take a potential that does not change: the first would need
+$V$ at three moments of a step, and a stationary state exists only where $H$ does not depend on time.
+
 \noindent\textbf{What is conserved.} Every factor of the step is unitary, so the method conserves the norm exactly;
 what double precision leaves of that is the subject of the paragraphs after the table. The energy is conserved by
 the equation but not exactly by the step: its
@@ -1114,6 +1207,27 @@ one rotation $10^6$ times: the stored pair vs $n\,d$ of \eqref{eq:defect}; the \
 & both within $u\sqrt n$\\
 change of the norm per step of the split operator, four runs: its mean & below $2$ standard errors\\
 kinetic energy at the physical $c$ vs $\langle q^2/(E+\mc)\rangle$ & to the last digit\\
+\bottomrule
+\end{tabular}
+\end{center}
+The local term and its dependence on time (Tests 18 and 19, Step~\ref{st:integration}):
+\begin{center}
+\begin{tabular}{p{0.62\textwidth}p{0.28\textwidth}}
+\toprule
+check & agreement\\
+\midrule
+$V(t)$ the same everywhere: the state vs the free one times $e^{-i\theta}$; $\theta$ vs the midpoint rule
+& $3\times10^{-15}$; $1.0001$\\
+Schr\"odinger: a barrier moving at a packet at rest vs the barrier at rest, on halving $\Delta t$
+& falls by $4.001$, $4.004$\\
+local factor $e^{-iM\tau/\hbar}$ with random $V$, $S$, $W$ vs the Taylor series of the matrix
+& $2\times10^{-16}$\\
+uniform $S$ vs the free electron of mass $m+S/c^2$, on halving $\Delta t$ & falls by $4.001$, $4.000$\\
+uniform $S(t)$ on a state at rest: upper and lower components vs the free ones turned by $\mp\theta$
+& $2\times10^{-15}$\\
+uniform $W(t)$: norm vs $\exp[-(2/\hbar)\!\int W dt]$; norm plus \texttt{absorbed} & $2\times10^{-16}$;
+$9\times10^{-16}$\\
+$V$ and $S$ in one run: change of the energy on halving $\Delta t$ & falls by $3.998$\\
 \bottomrule
 \end{tabular}
 \end{center}

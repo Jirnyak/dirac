@@ -45,26 +45,29 @@ namespace dirac {
 //   n1..n4   weight of each of the four components; they add up to 1
 //   lower    weight of the lower components, n3 + n4  p_minus  weight of negative-energy solutions
 //   probe_*, flux_*  the detector slab (zero when it is off)
+//   absorbed  the part of the norm taken by the absorbing potential so far: norm + absorbed
+//             stays at the norm of the start (zero without an absorbing part)
 // turn_* and first_* are accumulated from one row to the next.
 inline const char* const kColumns[] = {
     "step", "t", "norm", "energy", "kinetic", "potential", "x", "y", "z", "wx", "wy", "wz",
     "vx", "vy", "vz", "sx", "sy", "sz", "mx", "my", "mz", "lx", "ly", "lz",
     "rate_x", "rate_y", "rate_z", "turn_x", "turn_y", "turn_z", "first_x", "first_y", "first_z",
     "soc_factor", "n1", "n2", "n3", "n4", "lower", "p_minus",
-    "probe_norm", "probe_sx", "probe_sy", "probe_sz", "flux_lo", "flux_hi",
+    "probe_norm", "probe_sx", "probe_sy", "probe_sz", "flux_lo", "flux_hi", "absorbed",
 };
 constexpr int kNumColumns = static_cast<int>(sizeof(kColumns) / sizeof(kColumns[0]));
 
 // Local quantities on the grid, in order: probability density, probability
 // current density, spin density (units of hbar/2), the density of each of the
-// four components (rho = rho1 + rho2 + rho3 + rho4), potential.
-inline const char* const kFields[] = {"rho", "jx", "jy", "jz", "sx", "sy", "sz",
-                                      "rho1", "rho2", "rho3", "rho4", "V"};
+// four components (rho = rho1 + rho2 + rho3 + rho4), then the parts of the local
+// term in the order of kParts: V, S, W.
+inline const char* const kFields[] = {"rho", "jx", "jy", "jz", "sx", "sy", "sz", "rho1", "rho2",
+                                      "rho3", "rho4", "V",  "S",  "W"};
 constexpr int kNumFields = static_cast<int>(sizeof(kFields) / sizeof(kFields[0]));
 constexpr int kFieldJ = 1;     // where jx, sx, rho1 and V stand in kFields
 constexpr int kFieldS = 4;
 constexpr int kFieldComp = 7;
-constexpr int kFieldV = 11;
+constexpr int kFieldV = 11;    // part k of the local term is the field kFieldV + k
 
 struct Run {
     Config cfg;
@@ -75,10 +78,14 @@ struct Run {
     Field4 work;
     Field4 work2;
     Rk4Work rk;
-    double* V;
+    LocalTerm M;       // the local term at the time it was last asked for (run_potential)
+    double* V;         // its electrostatic part, M.part[kPartV]
+    bool varies;       // it depends on time: a parameter of a term follows a law
+    double absorbed;   // the part of the norm its absorbing part has taken so far
     double* field[6];  // position about `origin` (0..2) and grad V (3..5), for cross_momentum
     double* cur[3];    // scratch: the current density of the state last asked about (run_current)
-    double max_abs_V;
+    double max_abs_V;  // the largest energy of the local term at a point, |V| + |S| + W;
+                       // of one that varies, the largest at the output rows
     double dt;         // the time step in use
     long every;        // steps between output rows
     long steps;        // steps of the whole run
@@ -96,16 +103,49 @@ struct Run {
 
 constexpr long kNoLimit = LONG_MAX;
 
+// The local term at the time t, into r.M: every term is added to its part.
+// The terms of a potential that varies were checked at every time it is asked
+// for when the run was made.
+inline void run_potential(Run& r, double t) {
+    for (int k = 0; k < kNumParts; ++k) {
+        if (r.M.part[k] != nullptr) {
+            std::memset(r.M.part[k], 0, static_cast<std::size_t>(r.g.N) * sizeof(double));
+        }
+    }
+    for (int k = 0; k < r.cfg.npot; ++k) {
+        potential_add(r.g, r.cfg.pot[k], t, r.M.part[r.cfg.pot[k].part]);
+    }
+}
+
+// The largest energy the local term has at a point of the grid, as it stands.
+inline double run_local_bound(const Run& r) {
+    const double* S = r.M.part[kPartS];
+    const double* W = r.M.part[kPartW];
+    double bound = 0.0;
+    for (long i = 0; i < r.g.N; ++i) {
+        bound = std::fmax(bound, std::fabs(r.V[i]) + (S != nullptr ? std::fabs(S[i]) : 0.0) + (W != nullptr ? std::fabs(W[i]) : 0.0));
+    }
+    return bound;
+}
+
+// One time step from the time step * dt. A potential that varies is taken at
+// the middle of the step: both half-steps of the local term in split_step then
+// use M(t + dt/2), the step stays unitary (but for the absorbing part) and its
+// error stays of second order in dt. What the absorbing part takes is counted.
 inline void run_step(Run& r) {
     if (r.cfg.stepper == kRk4) {
         rk4_step(r.g, r.cfg.par, r.st, r.V, r.psi, r.dt, r.rk);
     } else {
-        split_step(r.g, r.cfg.par, r.fft, r.V, r.psi, r.dt);
+        if (r.varies) {
+            run_potential(r, (static_cast<double>(r.step) + 0.5) * r.dt);
+        }
+        r.absorbed += split_step(r.g, r.cfg.par, r.fft, r.M, r.psi, r.dt);
     }
 }
 
 inline double run_energy(Run& r) {
-    return observe_k(r.g, r.cfg.par, r.fft, r.psi, r.work).kinetic + observe(r.g, r.V, r.psi).potential;
+    return observe_k(r.g, r.cfg.par, r.fft, r.psi, r.work).kinetic + observe(r.g, r.V, r.psi).potential
+           + local_energy(r.g, r.M, r.psi);
 }
 
 // The current density of the wave function psi along axis d, into r.cur[d].
@@ -119,7 +159,15 @@ inline void run_current(Run& r, const Field4& psi, int d) {
 inline double run_megabytes(const Config& cfg) {
     const double N = static_cast<double>(cfg.n[0]) * cfg.n[1] * cfg.n[2];
     const double fields = (cfg.stepper == kRk4) ? 6.0 : 3.0;  // four-component fields
-    return N * (fields * 4.0 * sizeof(cplx) + 10.0 * sizeof(double)) / 1048576.0;
+    bool has[kNumParts] = {true};  // the parts of the local term that are on the grid: V always
+    for (int k = 0; k < cfg.npot; ++k) {
+        has[cfg.pot[k].part] = true;
+    }
+    double parts = 0.0;
+    for (int k = 0; k < kNumParts; ++k) {
+        parts += has[k] ? 1.0 : 0.0;
+    }
+    return N * (fields * 4.0 * sizeof(cplx) + (9.0 + parts) * sizeof(double)) / 1048576.0;
 }
 
 // Frees whatever the run holds (nothing, if it was never created).
@@ -131,7 +179,9 @@ inline void run_destroy(Run& r) {
     for (int k = 0; k < 6; ++k) {
         std::free(r.field[k]);
     }
-    std::free(r.V);
+    for (int k = 0; k < kNumParts; ++k) {
+        std::free(r.M.part[k]);  // V among them
+    }
     field4_free(r.work2);
     field4_free(r.work);
     field4_free(r.psi);
@@ -161,6 +211,16 @@ inline bool run_create(Run& r, const Config& cfg, std::FILE* log, char why[kText
     }
     const std::size_t count = static_cast<std::size_t>(r.g.N);
     r.V = static_cast<double*>(std::calloc(count, sizeof(double)));
+    r.M.part[kPartV] = r.V;
+    for (int k = 0; k < cfg.npot; ++k) {  // the other parts of the local term: those that have terms
+        double*& part = r.M.part[cfg.pot[k].part];
+        if (part == nullptr) {
+            part = static_cast<double*>(std::calloc(count, sizeof(double)));
+            if (part == nullptr) {
+                fail("out of memory");
+            }
+        }
+    }
     for (int k = 0; k < 6; ++k) {
         r.field[k] = static_cast<double*>(std::calloc(count, sizeof(double)));
         if (r.field[k] == nullptr || r.V == nullptr) {
@@ -174,17 +234,35 @@ inline bool run_create(Run& r, const Config& cfg, std::FILE* log, char why[kText
         }
     }
 
+    // The local term, and its largest energy for the time step below. One that
+    // varies is put on the grid at the moment of every output row, the first
+    // one last: it is left as it is at t = 0.
+    r.varies = config_varies(cfg);
     const char* refusal = nullptr;
-    for (int k = 0; k < cfg.npot && refusal == nullptr; ++k) {
-        refusal = potential_add(r.g, cfg.pot[k], r.V);
+    for (long row = (r.varies && cfg.span > 0.0) ? cfg.rows : 0; row >= 0; --row) {
+        const double t = cfg.span * static_cast<double>(row) / static_cast<double>(cfg.rows);
+        for (int k = 0; k < cfg.npot && refusal == nullptr; ++k) {
+            refusal = pot_check(r.g, cfg.pot[k], t);
+            if (refusal != nullptr) {
+                std::snprintf(why, kTextLen, "potential term %d '%s' at t = %g: %s", k + 1, cfg.pot[k].shape->name, t, refusal);
+            }
+        }
+        if (refusal == nullptr) {
+            run_potential(r, t);
+            const double* W = r.M.part[kPartW];
+            for (long i = 0; W != nullptr && i < r.g.N; ++i) {
+                if (W[i] < 0.0) {
+                    refusal = "negative";
+                    std::snprintf(why, kTextLen, "the absorbing potential is negative at t = %g: it would create probability", t);
+                    break;
+                }
+            }
+        }
         if (refusal != nullptr) {
-            std::snprintf(why, kTextLen, "potential term %d '%s': %s", k + 1, cfg.pot[k].shape->name, refusal);
             run_destroy(r);
             return false;
         }
-    }
-    for (long i = 0; i < r.g.N; ++i) {
-        r.max_abs_V = std::fmax(r.max_abs_V, std::fabs(r.V[i]));
+        r.max_abs_V = std::fmax(r.max_abs_V, run_local_bound(r));
     }
     refusal = packet_fill(r.g, par, r.fft, cfg.packet, cfg.npacket, r.psi);
     if (refusal != nullptr) {
@@ -208,10 +286,12 @@ inline bool run_create(Run& r, const Config& cfg, std::FILE* log, char why[kText
     // exact for V = 0 whatever its length, so there one step per row is taken.
     // The Schroedinger equation takes the step of the Dirac equation, so that
     // the rows of the two runs of one configuration fall on the same times.
+    // max|V| stands for the largest energy of the local term at a point
+    // (run_local_bound); of one that varies, the largest at the output rows.
     const double mc2 = rest_energy(par);
     const double e_rk4 = rk4_energy_bound(r.g, par, r.st, r.max_abs_V);
     const double e_fast = (cfg.stepper == kRk4) ? e_rk4 : 2.0 * mc2 + r.max_abs_V;
-    const bool exact = cfg.stepper == kSplit && r.max_abs_V == 0.0;
+    const bool exact = cfg.stepper == kSplit && r.max_abs_V == 0.0 && !r.varies;
     double dt_max = std::isnan(cfg.dt) ? cfg.phase * par.hbar / e_fast : cfg.dt;
     if (cfg.span > 0.0) {
         const double row_time = cfg.span / static_cast<double>(cfg.rows);
@@ -231,6 +311,18 @@ inline bool run_create(Run& r, const Config& cfg, std::FILE* log, char why[kText
         r.every = 1;
         r.steps = 0;
         r.dt = dt_max;
+    }
+    // a potential that varies is asked for at the middle of every step
+    for (long s = 0; r.varies && s < r.steps; ++s) {
+        const double t = (static_cast<double>(s) + 0.5) * r.dt;
+        for (int k = 0; k < cfg.npot; ++k) {
+            refusal = (cfg.pot[k].nvary > 0) ? pot_check(r.g, cfg.pot[k], t) : nullptr;
+            if (refusal != nullptr) {
+                std::snprintf(why, kTextLen, "potential term %d '%s' at t = %g: %s", k + 1, cfg.pot[k].shape->name, t, refusal);
+                run_destroy(r);
+                return false;
+            }
+        }
     }
 
     if (log != nullptr) {
@@ -266,6 +358,10 @@ inline bool run_create(Run& r, const Config& cfg, std::FILE* log, char why[kText
         } else {
             std::fprintf(log, "# split: (2 m c^2 + max|V|) dt / hbar = %.3g; the splitting error grows as its square\n",
                          e_fast * r.dt / par.hbar);
+        }
+        if (r.varies) {
+            std::fprintf(log, "# the potential varies: it is taken at the middle of every step; max|V| = %.6g is the largest"
+                              " at the output rows\n", r.max_abs_V);
         }
     }
 
@@ -326,18 +422,25 @@ inline long run_steps_to_row(const Run& r) {
 inline void run_advance(Run& r, long nsteps) {
     for (long s = 0; s < nsteps; ++s) {
         run_step(r);
+        ++r.step;
     }
-    r.step += nsteps;
 }
 
-// One row of observables for the present state, in the order of kColumns.
+// One row of observables for the present state, in the order of kColumns. Of a
+// potential that varies, the row takes V and grad V as they are at its moment.
 inline void run_sample(Run& r, double row[kNumColumns]) {
     const Params& par = r.cfg.par;
     const double t = r.dt * static_cast<double>(r.step);
     const double* const pos[3] = {r.field[0], r.field[1], r.field[2]};
     const double* const grad[3] = {r.field[3], r.field[4], r.field[5]};
+    if (r.varies) {
+        double* const fresh[3] = {r.field[3], r.field[4], r.field[5]};
+        run_potential(r, t);
+        gradient_field(r.g, r.fft, r.V, r.work.c[0], fresh);
+    }
 
-    const Obs o = observe(r.g, r.V, r.psi);
+    Obs o = observe(r.g, r.V, r.psi);
+    o.potential += local_energy(r.g, r.M, r.psi);  // the scalar part
     ProbeObs q{};
     if (r.cfg.probe_axis != 0) {
         const int axis = r.cfg.probe_axis - 1;
@@ -361,7 +464,7 @@ inline void run_sample(Run& r, double row[kNumColumns]) {
         rate[0], rate[1], rate[2], r.meter.turn[0], r.meter.turn[1], r.meter.turn[2],
         r.meter.first[0], r.meter.first[1], r.meter.first[2], k.soc_factor,
         o.comp[0], o.comp[1], o.comp[2], o.comp[3], o.lower, k.p_minus,
-        q.norm, q.spin[0], q.spin[1], q.spin[2], q.flux_lo, q.flux_hi};
+        q.norm, q.spin[0], q.spin[1], q.spin[2], q.flux_lo, q.flux_hi, r.absorbed};
     for (int i = 0; i < kNumColumns; ++i) {
         row[i] = values[i];
     }
@@ -397,8 +500,9 @@ inline double run_field(const Run& r, const Field4& psi, int which, long i) {
     if (which >= kFieldComp && which < kFieldV) {
         return norm2(psi.c[which - kFieldComp][i]);
     }
-    if (which == kFieldV) {
-        return r.V[i];
+    if (which >= kFieldV) {
+        const double* part = r.M.part[which - kFieldV];
+        return (part != nullptr) ? part[i] : 0.0;
     }
     const Local q = local_densities(psi.c[0][i], psi.c[1][i], psi.c[2][i], psi.c[3][i]);
     return (which == 0) ? q.rho : q.s[which - kFieldS];

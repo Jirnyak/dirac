@@ -177,7 +177,7 @@ struct Session {
     int ndim;           // 0: no picture, 1: a line, 2: a plane
     int axis[2];        // the axes of the box that run in it
     double* picture;    // n[axis[0]] x n[axis[1]] values, axis[0] running fastest
-    double* profile;    // a line only: the potential along it
+    double* profile;    // a line only: the parts of the local term along it, V first (kNumParts lines)
     double* parts;      // view.parts only: rho1, rho2, rho3, rho4 on the points of the picture, one after another
     double weight[4];   // and the weight of each component in the whole box
 };
@@ -212,12 +212,15 @@ inline long plane_points(const Grid& g) {
     return m;
 }
 
-// Takes the picture `v` of the run into `picture` (and V along it into
-// `profile` if it is a line; with v.parts the densities of the four components
-// on the same points into `parts`, and their integrals over the box into
-// `weight`); returns the number of axes that run, 0 if there is no such picture.
-inline int take_picture(Run& run, const Film& film, const View& v, double* picture, double* profile, double* parts,
-                        double weight[4], int axis[2]) {
+// Takes the picture `v` of the run into `picture` (if it is a line, V and the
+// other parts of the local term along it into `profile`, one after another;
+// with v.parts the densities of the four components on the same points into
+// `parts`, and their integrals over the box into `weight`); returns the number
+// of axes that run, 0 if there is no such picture.
+// A potential that varies is put on the grid as it is at the moment of the
+// picture; frame_t holds the times of the frames of the film.
+inline int take_picture(Run& run, const Film& film, const double* frame_t, const View& v, double* picture, double* profile,
+                        double* parts, double weight[4], int axis[2]) {
     int ndim = 0;
     for (int d = 0; d < 3; ++d) {
         if (v.at[d] == kKeep) {
@@ -233,9 +236,14 @@ inline int take_picture(Run& run, const Film& film, const View& v, double* pictu
         return 0;
     }
     const Field4 psi = (v.frame == kNow) ? run.psi : film_frame(film, run.g.N, v.frame);
+    if (run.varies) {
+        run_potential(run, (v.frame == kNow) ? run.dt * static_cast<double>(run.step) : frame_t[v.frame]);
+    }
     run_reduce(run, psi, v.field, v.at, picture);
     if (ndim == 1) {
-        run_reduce(run, psi, kFieldV, v.at, profile);
+        for (int k = 0; k < kNumParts; ++k) {
+            run_reduce(run, psi, kFieldV + k, v.at, profile + k * run.g.n[axis[0]]);
+        }
     }
     if (v.parts) {
         const long count = static_cast<long>(run.g.n[axis[0]]) * (ndim == 2 ? run.g.n[axis[1]] : 1);
@@ -335,10 +343,10 @@ inline void thread_main(Session* s) {
                     std::calloc(static_cast<std::size_t>(series.cap) * kNumColumns, sizeof(double)));
                 const std::size_t points = static_cast<std::size_t>(plane_points(run.g));
                 back = static_cast<double*>(std::calloc(points, sizeof(double)));
-                back_profile = static_cast<double*>(std::calloc(points, sizeof(double)));
+                back_profile = static_cast<double*>(std::calloc(kNumParts * points, sizeof(double)));
                 back_parts = static_cast<double*>(std::calloc(4 * points, sizeof(double)));
                 front = static_cast<double*>(std::calloc(points, sizeof(double)));
-                front_profile = static_cast<double*>(std::calloc(points, sizeof(double)));
+                front_profile = static_cast<double*>(std::calloc(kNumParts * points, sizeof(double)));
                 front_parts = static_cast<double*>(std::calloc(4 * points, sizeof(double)));
                 if (series.rows == nullptr || back == nullptr || back_profile == nullptr || back_parts == nullptr
                     || front == nullptr || front_profile == nullptr || front_parts == nullptr) {
@@ -380,7 +388,8 @@ inline void thread_main(Session* s) {
                 }
             }
             int axis[2] = {0, 0};
-            const int ndim = (alive && have_view) ? take_picture(run, film, view, back, back_profile, back_parts, weight, axis) : 0;
+            const int ndim =
+                (alive && have_view) ? take_picture(run, film, frame_t, view, back, back_profile, back_parts, weight, axis) : 0;
 
             hold.lock();
             s->cfg = cfg;
@@ -520,7 +529,9 @@ inline void thread_main(Session* s) {
             }
         }
         int axis[2] = {0, 0};
-        const int ndim = (alive && have_view) ? take_picture(run, film, view, back, back_profile, back_parts, weight, axis) : 0;
+        // the times of the frames are written by this thread alone
+        const int ndim =
+            (alive && have_view) ? take_picture(run, film, s->frame_t, view, back, back_profile, back_parts, weight, axis) : 0;
 
         hold.lock();
         if (alive) {

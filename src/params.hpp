@@ -15,8 +15,15 @@
 //                  packet = ring s=0.4 M=1                    --packet ring s=0.4 M=1
 //                  plus = gauss sz=1                          --plus gauss sz=1
 //                  pot = gauss V0=-9 w=1                      --pot gauss V0=-9 w=1
+//                  vary = s0 line rate=-1                     --vary s0 line rate=-1
+//                  absorb = slab V0=3 s0=30 len=8             --absorb slab V0=3 s0=30 len=8
 // `pot` may be repeated; the terms add up, and `pot = none` forgets those given
-// so far. `plus` adds a packet: the initial wave function is the sum of the
+// so far. `pot` adds a term to the electrostatic potential V; `scalar` and
+// `absorb` add one to the other parts of the local term (the list kParts,
+// potential.hpp), each with its own `none`.
+// `vary` makes a parameter of the term above it follow a law of time
+// (the list kLaws, laws.hpp); it may be repeated, and `vary = none` forgets the
+// laws of that term. `plus` adds a packet: the initial wave function is the sum of the
 // packets, and the packet lines that follow (packet, r0, k0, spinor, basis)
 // describe the new one; `plus = none` keeps the first packet only. `#` starts
 // a comment in a file.
@@ -25,6 +32,7 @@
 // answered with the reason, and the caller decides what to do with it.
 
 #include "core.hpp"
+#include "laws.hpp"
 #include "packets.hpp"
 #include "potentials.hpp"
 
@@ -251,7 +259,7 @@ inline const char* set_pairs(int ntok, const char* const* tok, Setter set) {
         std::memcpy(key, tok[i], static_cast<std::size_t>(eq - tok[i]));
         key[eq - tok[i]] = '\0';
         if (!set(key, v)) {
-            return "this shape has no parameter of that name";
+            return "there is no parameter of that name";
         }
     }
     return nullptr;
@@ -351,9 +359,17 @@ inline const char* config_set(Config& c, const char* name, int ntok, const char*
         }
         return why;
     }
-    if (std::strcmp(name, "pot") == 0) {
+    for (int part = 0; part < kNumParts; ++part) {  // pot, scalar, absorb: a term of that part
+        if (std::strcmp(name, kParts[part].key) != 0) {
+            continue;
+        }
         if (std::strcmp(tok[0], "none") == 0) {
-            c.npot = 0;  // forget the terms given so far, e.g. those of the config file
+            // forget the terms of this part given so far, e.g. those of the config file
+            int kept = 0;
+            for (int t = 0; t < c.npot; ++t) {
+                if (c.pot[t].part != part) c.pot[kept++] = c.pot[t];
+            }
+            c.npot = kept;
             return (ntok == 1) ? nullptr : "`none` takes no parameters";
         }
         if (c.npot == kMaxTerms) {
@@ -364,9 +380,54 @@ inline const char* config_set(Config& c, const char* name, int ntok, const char*
             return "no potential shape of that name";
         }
         PotTerm t = pot_term_of(shape);
+        t.part = part;
         const char* why = set_pairs(ntok - 1, tok + 1, [&](const char* k, double v) { return pot_set(t, k, v); });
         if (why == nullptr) {
             c.pot[c.npot++] = t;
+        }
+        return why;
+    }
+    if (std::strcmp(name, "vary") == 0) {
+        if (c.npot == 0) {
+            return "there is no potential term above it";
+        }
+        PotTerm& term = c.pot[c.npot - 1];  // the term the `vary` lines describe
+        if (std::strcmp(tok[0], "none") == 0) {
+            term.nvary = 0;  // forget the laws given so far
+            return (ntok == 1) ? nullptr : "`none` takes no parameters";
+        }
+        if (ntok < 2) {
+            return "expected  vary = PARAMETER LAW [name=number ...]";
+        }
+        if (term.nvary == kMaxVary) {
+            return "too many laws on one term";
+        }
+        Vary v{};
+        v.par = -1;
+        for (int k = 0; k < term.shape->npar; ++k) {
+            if (std::strcmp(tok[0], term.shape->par[k]) == 0) v.par = k;
+        }
+        if (v.par < 0) {
+            return "the term above has no parameter of that name";
+        }
+        v.law = law_find(tok[1]);
+        if (v.law == nullptr) {
+            return "no law of that name";
+        }
+        for (int i = 0; i < v.law->npar; ++i) {
+            v.p[i] = v.law->def[i];
+        }
+        const char* why = set_pairs(ntok - 2, tok + 2, [&](const char* k, double value) {
+            for (int i = 0; i < v.law->npar; ++i) {
+                if (std::strcmp(k, v.law->par[i]) == 0) {
+                    v.p[i] = value;
+                    return true;
+                }
+            }
+            return false;
+        });
+        if (why == nullptr) {
+            term.vary[term.nvary++] = v;
         }
         return why;
     }
@@ -383,6 +444,22 @@ inline const char* config_set(Config& c, const char* name, int ntok, const char*
     return "no such parameter";
 }
 
+// Whether the potential depends on time: a parameter of a term follows a law.
+inline bool config_varies(const Config& c) {
+    for (int t = 0; t < c.npot; ++t) {
+        if (c.pot[t].nvary > 0) return true;
+    }
+    return false;
+}
+
+// Whether the local term has a term of one of the parts first .. last.
+inline bool config_has_part(const Config& c, int first, int last) {
+    for (int t = 0; t < c.npot; ++t) {
+        if (c.pot[t].part >= first && c.pot[t].part <= last) return true;
+    }
+    return false;
+}
+
 // Whether a run can be made of these values, as far as can be told without
 // building it; if not, `why` holds the reason in words.
 inline bool config_check(const Config& c, char why[kTextLen]) {
@@ -393,7 +470,11 @@ inline bool config_check(const Config& c, char why[kTextLen]) {
     else if (c.dt <= 0.0) w = "dt must be positive (or auto)";
     else if (c.fd != 2 && c.fd != 4 && c.fd != 6) w = "fd must be 2, 4 or 6";
     else if (c.stepper == kRk4 && c.par.equation != kDirac) w = "stepper rk4 integrates the Dirac equation only";
+    else if (c.stepper == kRk4 && config_varies(c)) w = "stepper rk4 takes a potential that does not change in time";
+    else if (c.stepper == kRk4 && config_has_part(c, kPartS, kPartW)) w = "stepper rk4 takes the electrostatic potential (pot) only";
     else if (!(c.filter_tau >= 0.0) || c.filter_passes < 1) w = "filter_tau must not be negative and filter_passes at least 1";
+    else if (c.filter_tau > 0.0 && config_varies(c)) w = "the energy filter takes a potential that does not change in time";
+    else if (c.filter_tau > 0.0 && config_has_part(c, kPartW, kPartW)) w = "the energy filter takes a potential that absorbs nothing";
     else if (c.probe_axis != 0 && !(c.probe_lo < c.probe_hi)) w = "the detector needs probe_lo < probe_hi";
     else if (c.probe_axis != 0 && c.n[c.probe_axis - 1] == 1) w = "the detector axis is switched off";
     else w = grid_check(c.n, c.L);
@@ -410,7 +491,7 @@ inline bool config_check(const Config& c, char why[kTextLen]) {
         }
     }
     for (int t = 0; t < c.npot; ++t) {
-        w = c.pot[t].shape->check(g, c.pot[t].p);
+        w = pot_check(g, c.pot[t], 0.0);
         if (w != nullptr) {
             std::snprintf(why, kTextLen, "potential term %d '%s': %s", t + 1, c.pot[t].shape->name, w);
             return false;
@@ -542,8 +623,14 @@ inline void config_write(std::FILE* f, const Config& c, const char* prefix) {
                     }
                 }
                 for (int t = 0; t < c.npot; ++t) {
-                    std::fprintf(f, "%spot = ", prefix);
-                    module_write(f, c.pot[t].shape->name, c.pot[t].shape->npar, c.pot[t].shape->par, c.pot[t].p);
+                    const PotTerm& term = c.pot[t];
+                    std::fprintf(f, "%s%s = ", prefix, kParts[term.part].key);
+                    module_write(f, term.shape->name, term.shape->npar, term.shape->par, term.p);
+                    for (int k = 0; k < term.nvary; ++k) {
+                        const Vary& v = term.vary[k];
+                        std::fprintf(f, "%svary = %s ", prefix, term.shape->par[v.par]);
+                        module_write(f, v.law->name, v.law->npar, v.law->par, v.p);
+                    }
                 }
             }
         }
@@ -584,9 +671,22 @@ inline void config_help(std::FILE* f) {
     }
     std::fprintf(f, "\npot = SHAPE [name=number ...]        a term of the potential; repeat to add terms,\n"
                     "                                     `pot = none` forgets the terms given so far\n");
+    std::fprintf(f, "The local term is V + beta S - i W; a term goes to the part its line names\n"
+                    "(`scalar = SHAPE ...` and so on, each with its own `none`):\n");
+    for (int k = 0; k < kNumParts; ++k) {
+        std::fprintf(f, "  %-8s %-3s %s\n", kParts[k].key, kParts[k].symbol, kParts[k].what);
+    }
+    std::fprintf(f, "The shapes:\n");
     for (int s = 0; s < kNumShapes; ++s) {
         std::fprintf(f, "  %-8s %s\n           ", kShapes[s].name, kShapes[s].what);
         module_write(f, "", kShapes[s].npar, kShapes[s].par, kShapes[s].def);
+    }
+    std::fprintf(f, "\nvary = PARAMETER LAW [name=number ...]  the parameter of the term above follows a law of time:\n"
+                    "                                     its value at time t is the number given plus the law;\n"
+                    "                                     repeat to add laws, `vary = none` forgets those of the term\n");
+    for (int s = 0; s < kNumLaws; ++s) {
+        std::fprintf(f, "  %-8s %s\n           ", kLaws[s].name, kLaws[s].what);
+        module_write(f, "", kLaws[s].npar, kLaws[s].par, kLaws[s].def);
     }
 }
 

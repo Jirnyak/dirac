@@ -12,6 +12,7 @@
 #include "potentials.hpp"
 #include "rhs.hpp"
 #include "rk4.hpp"
+#include "run.hpp"
 #include "split.hpp"
 
 #include <complex>
@@ -283,7 +284,7 @@ PotTerm pot_term(const char* name) {
     return pot_term_of(shape);
 }
 void potential_init(const Grid& g, const PotTerm& t, double* V) {
-    const char* why = potential_add(g, t, V);
+    const char* why = potential_add(g, t, 0.0, V);
     if (why != nullptr) {
         std::printf("test: potential '%s': %s\n", t.shape->name, why);
         std::exit(1);
@@ -687,7 +688,7 @@ void test_zitterbewegung() {
         const double dt = T_zb / per_period;
         double worst = 0.0, peak = 0.0;
         for (int n = 1; n <= per_period * periods; ++n) {
-            split_step(s.g, s.p, s.fft, s.V, s.psi, dt);
+            split_step(s.g, s.p, s.fft, local_of(s.V), s.psi, dt);
             const Obs o = observe(s.g, s.V, s.psi);
             const double ref = lower_ref(dt * n);
             worst = std::fmax(worst, std::fabs(o.lower - ref));
@@ -737,7 +738,7 @@ void test_zitterbewegung() {
         const double dt = T_zb / per_period;
         double worst_par = 0.0, worst_perp = 0.0, peak_par = 0.0, peak_perp = 0.0;
         for (int n = 1; n <= per_period * periods; ++n) {
-            split_step(m.g, m.p, m.fft, m.V, m.psi, dt);
+            split_step(m.g, m.p, m.fft, local_of(m.V), m.psi, dt);
             const KObs o = observe_k(m.g, m.p, m.fft, m.psi, m.work);
             const double t = dt * n;
             const double par = k_average(m.g, m.p, m.fft, psi0, m.work, [&](const double* q, double E) {
@@ -771,7 +772,7 @@ void test_zitterbewegung() {
 // ================================================================ potential
 
 void run_split(Sim& s, double dt, long steps) {
-    for (long n = 0; n < steps; ++n) split_step(s.g, s.p, s.fft, s.V, s.psi, dt);
+    for (long n = 0; n < steps; ++n) split_step(s.g, s.p, s.fft, local_of(s.V), s.psi, dt);
 }
 
 // Split-operator and RK4 solving the same finite-difference equations: the
@@ -883,7 +884,7 @@ double probe_mismatch(int nz, const Params& p, double* transmitted) {
     const double n_start = q.norm;
     double charge = 0.0, prev = q.flux_lo - q.flux_hi;
     for (long n = 0; n < steps; ++n) {
-        split_step(s.g, s.p, s.fft, s.V, s.psi, dt);
+        split_step(s.g, s.p, s.fft, local_of(s.V), s.psi, dt);
         current_density(s.g, s.p, s.fft, s.psi, probe.axis, s.work, jn);
         q = observe_probe(s.g, probe, s.psi, jn);
         const double now = q.flux_lo - q.flux_hi;
@@ -1312,7 +1313,7 @@ void test_angular_momentum() {
                 pauli_rate(s, v, om);
                 turn_add(meter, dt * static_cast<double>(n), observe_k(s.g, s.p, s.fft, s.psi, s.work).mean_spin, om);
             }
-            if (n < steps) split_step(s.g, s.p, s.fft, s.V, s.psi, dt);
+            if (n < steps) split_step(s.g, s.p, s.fft, local_of(s.V), s.psi, dt);
         }
         std::printf("       spin turned by %.6e rad, first-order theory %.6e rad\n", meter.turn[2], meter.first[2]);
         between("ring current in a shallow well, c = 20: turn / first order", meter.turn[2] / meter.first[2], 0.97, 1.03);
@@ -1398,7 +1399,7 @@ void test_energy_and_filter() {
             filter_begin(s.g, acc);
             for (long k = 0; k <= n; ++k) {
                 filter_add(s.g, s.p, flt, dt * static_cast<double>(k), (k == 0 || k == n) ? 0.5 * dt : dt, s.psi, acc);
-                if (k < n) split_step(s.g, s.p, s.fft, s.V, s.psi, dt);
+                if (k < n) split_step(s.g, s.p, s.fft, local_of(s.V), s.psi, dt);
             }
             filter_end(s.g, acc, s.psi);
             e_pass[pass] = energy(s);
@@ -1927,10 +1928,10 @@ void test_sum_of_packets() {
         Field4 one[2] = {field4_alloc(s.g.N), field4_alloc(s.g.N)};
         for (int n = 0; n < 2; ++n) {
             packet_init(s.g, s.p, s.fft, pk[n], one[n]);
-            for (int k = 0; k < steps; ++k) split_step(s.g, s.p, s.fft, s.V, one[n], dt);
+            for (int k = 0; k < steps; ++k) split_step(s.g, s.p, s.fft, local_of(s.V), one[n], dt);
         }
         packet_fill(s.g, s.p, s.fft, pk, 2, s.psi);
-        for (int k = 0; k < steps; ++k) split_step(s.g, s.p, s.fft, s.V, s.psi, dt);
+        for (int k = 0; k < steps; ++k) split_step(s.g, s.p, s.fft, local_of(s.V), s.psi, dt);
         for (int c = 0; c < 4; ++c) {
             for (long i = 0; i < s.g.N; ++i) one[0].c[c][i] = len[0] * one[0].c[c][i] + len[1] * one[1].c[c][i];
         }
@@ -2025,7 +2026,7 @@ Wander norm_wander(Sim& s, double dt, long steps) {
     double sum = 0.0, sq = 0.0;
     Two before = norm_exact(s.g, s.psi);
     for (long n = 0; n < steps; ++n) {
-        split_step(s.g, s.p, s.fft, s.V, s.psi, dt);
+        split_step(s.g, s.p, s.fft, local_of(s.V), s.psi, dt);
         const Two after = norm_exact(s.g, s.psi);
         const double d = ratio_minus_one(after, before);
         sum += d;
@@ -2168,6 +2169,539 @@ void test_rounding() {
     }
 }
 
+// ================================================= potential varying in time
+
+Config config_of(std::initializer_list<std::initializer_list<const char*>> lines) {
+    Config c = config_default();
+    for (const auto& l : lines) {
+        const char* tok[16];
+        int ntok = 0;
+        const char* name = nullptr;
+        for (const char* word : l) {
+            if (name == nullptr) name = word;
+            else if (ntok < 16) tok[ntok++] = word;
+        }
+        const char* why = config_set(c, name, ntok, tok);
+        if (why != nullptr) {
+            std::printf("test: %s: %s\n", name, why);
+            std::exit(1);
+        }
+    }
+    return c;
+}
+
+// The run of a configuration at its end.
+void run_to_end(Run& r, const Config& c) {
+    char why[kTextLen];
+    if (!run_create(r, c, nullptr, why)) {
+        std::printf("test: %s\n", why);
+        std::exit(1);
+    }
+    run_prepare(r, kNoLimit, nullptr);
+    run_advance(r, r.steps);
+}
+
+void test_time_dependent_potential() {
+    section("18. A potential that varies in time: its parameters follow laws of time");
+    {
+        // A uniform potential V(t) commutes with everything, so the state is the free
+        // one times exp(-i theta), theta = (1/hbar) * integral of V dt. The step takes V
+        // at its middle, so theta is that integral by the midpoint rule: a sum the test
+        // makes itself. Dirac equation, c = 10; 100 steps of 0.02.
+        Config free = config_of({{"n", "1", "1", "256"}, {"L", "1", "1", "40"}, {"c", "10"}, {"k0", "0", "0", "1"},
+                                 {"packet", "gauss", "sz=1"}, {"span", "2"}, {"rows", "4"}, {"dt", "0.02"}});
+        Config with = free;
+        const double V0 = 0.3, amp = 0.5, omega = 3.0, phase = 0.4;
+        with.pot[0] = pot_term_of(&kShapeUniform);
+        with.pot[0].p[0] = V0;
+        with.pot[0].vary[0] = Vary{0, law_find("cos"), {amp, omega, phase}};
+        with.pot[0].nvary = 1;
+        with.npot = 1;
+        Run a, b;
+        run_to_end(a, free);
+        run_to_end(b, with);
+        const double T = b.dt * static_cast<double>(b.steps);
+        double theta = 0.0;
+        for (long s = 0; s < b.steps; ++s) {
+            theta += (V0 + amp * std::cos(omega * (static_cast<double>(s) + 0.5) * b.dt + phase)) * b.dt;
+        }
+        zc overlap = 0.0;
+        double dist = 0.0;
+        const cplx turn_back = expi(theta);
+        for (int c = 0; c < 4; ++c) {
+            for (long i = 0; i < a.g.N; ++i) {
+                overlap += std::conj(Z(a.psi.c[c][i])) * Z(b.psi.c[c][i]) * a.g.dV;
+                dist += norm2(b.psi.c[c][i] * turn_back - a.psi.c[c][i]) * a.g.dV;
+            }
+        }
+        // a step is two transforms of log2 N stages, each a complex multiplication and an
+        // addition (4 u), the kernel of T (8 u) and two phases (2 u each)
+        const double per_step = (8.0 * std::log2(256.0) + 12.0) * kU;
+        below("uniform V(t), Dirac: |Psi - Psi_free exp(-i sum V(t_mid) dt)|", std::sqrt(dist), static_cast<double>(b.steps) * per_step);
+        // the midpoint rule: sum - integral = -(dt^2/24) [V'(T) - V'(0)], and the next
+        // term of that expansion is smaller by (7/240) (omega dt)^2 = 1.05e-4
+        const double exact = V0 * T + amp / omega * (std::sin(omega * T + phase) - std::sin(phase));
+        const double slope = -amp * omega * (std::sin(omega * T + phase) - std::sin(phase));
+        const double predicted = -b.dt * b.dt / 24.0 * slope;
+        const double next = 7.0 / 240.0 * (omega * b.dt) * (omega * b.dt);
+        std::printf("       phase of the overlap %.12f, integral of V dt %.12f, midpoint rule off by %.3e\n", -std::arg(overlap),
+                    exact, predicted);
+        between("        its phase - integral of V dt, over -(dt^2/24)[V'(T) - V'(0)]", (-std::arg(overlap) - exact) / predicted,
+                1.0 - 2.0 * next, 1.0 + 2.0 * next);
+        // the row of observables takes V at its own moment
+        double row[kNumColumns];
+        run_sample(b, row);
+        int cpot = 0;
+        for (int k = 0; k < kNumColumns; ++k) {
+            if (std::strcmp(kColumns[k], "potential") == 0) cpot = k;
+        }
+        below("        <V> in the last row - V(T), a sum of N equal terms", row[cpot] - (V0 + amp * std::cos(omega * T + phase)),
+              256.0 * kU * (V0 + amp));
+        run_destroy(a);
+        run_destroy(b);
+    }
+    {
+        // Galilean invariance of the Schroedinger equation. A packet with the wavevector
+        // k0 meeting a barrier at rest, and the same packet at rest met by the barrier
+        // moving at -v, v = hbar k0 / m, are one experiment: the density of the second is
+        // that of the first moved by -v t. On the periodic grid this is exact if k0 is a
+        // wavevector of the grid, the shift at the end a whole number of cells and the
+        // barrier smooth on the scale of a cell. What is left is the splitting, of second
+        // order in dt: against the first experiment made with a step 64 times shorter,
+        // the distance of the second falls by 4 when its step is halved; the next term of
+        // the expansion is smaller by (E dt / hbar)^2, 2e-3 at E = 3.4, the kinetic
+        // energy three widths above the mean momentum, and dt = 0.0125.
+        const int n = 512, cells = 112;
+        const double L = 40.0, h = L / n;
+        const double k0 = 2.0 * kPi * 7.0 / L;  // v = 1.0996
+        const double T = static_cast<double>(cells) * h / k0;
+        char sk0[32], sT[32], rate[48], sdt[32];
+        std::snprintf(sk0, sizeof sk0, "%.17g", k0);
+        std::snprintf(sT, sizeof sT, "%.17g", T);
+        std::snprintf(rate, sizeof rate, "rate=%.17g", -k0);
+        auto density = [&](bool moving, double dt, double* rho) {
+            std::snprintf(sdt, sizeof sdt, "%.17g", dt);
+            Config c = config_of({{"n", "1", "1", "512"}, {"L", "1", "1", "40"}, {"equation", "schroedinger"},
+                                  {"r0", "0", "0", "-6"}, {"k0", "0", "0", moving ? "0" : sk0}, {"packet", "gauss", "sz=1"},
+                                  {"pot", "gauss", "V0=0.6", "w=0.5"}, {"span", sT}, {"rows", "1"}, {"dt", sdt}});
+            if (moving) {
+                const char* law[] = {"z0", "line", rate};
+                if (config_set(c, "vary", 3, law) != nullptr) std::exit(1);
+            }
+            Run r;
+            run_to_end(r, c);
+            for (int i = 0; i < n; ++i) {
+                // the barrier moving at -v leaves the packet v T = `cells` cells behind
+                const int from = moving ? i : (i + cells) % n;
+                rho[i] = norm2(r.psi.c[0][from]) + norm2(r.psi.c[1][from]);
+            }
+            run_destroy(r);
+        };
+        static double ref[512], rho[512];
+        const double dt0 = T / 640.0;  // 0.0124
+        density(false, dt0 / 64.0, ref);
+        double err[3];
+        for (int level = 0; level < 3; ++level) {
+            density(true, dt0 / static_cast<double>(1 << level), rho);
+            err[level] = 0.0;
+            for (int i = 0; i < n; ++i) err[level] = std::fmax(err[level], std::fabs(rho[i] - ref[i]));
+        }
+        double transmitted = 0.0;
+        for (int i = 0; i < n; ++i) {
+            if (-0.5 * L + i * h > -static_cast<double>(cells) * h) transmitted += rho[i] * h;
+        }
+        std::printf("       moving barrier, Schroedinger: v = %.4f, T = %.4f, passed %.4f; largest difference of the densities"
+                    " %.3e, %.3e, %.3e\n", k0, T, transmitted, err[0], err[1], err[2]);
+        between("moving barrier against the barrier at rest: error(dt) / error(dt/2)", err[0] / err[1], 3.8, 4.2);
+        between("        error(dt/2) / error(dt/4)", err[1] / err[2], 3.8, 4.2);
+    }
+    {
+        // `vary` in the grammar: the laws belong to the term above them, a written
+        // config reads back, and what cannot be meant is refused with the reason.
+        Config c = config_of({{"pot", "slab", "V0=0.6", "s0=2"}, {"vary", "s0", "line", "rate=-1"},
+                              {"vary", "V0", "cos", "amp=0.1", "omega=2"}, {"pot", "gauss", "V0=1"},
+                              {"vary", "w", "ramp", "to=1", "T=3"}});
+        const bool fields = c.npot == 2 && c.pot[0].nvary == 2 && c.pot[1].nvary == 1
+                            && c.pot[0].vary[0].par == 3 && c.pot[0].vary[0].law == law_find("line") && c.pot[0].vary[0].p[0] == -1.0
+                            && c.pot[0].vary[1].par == 0 && c.pot[0].vary[1].p[1] == 2.0 && c.pot[0].vary[1].p[2] == 0.0
+                            && c.pot[1].vary[0].par == 1 && c.pot[1].vary[0].law == law_find("ramp") && c.pot[1].vary[0].p[2] == 3.0;
+        below("vary: each term holds the laws written under it", fields ? 0.0 : 1.0, 0.5);
+        double p[kPotMaxPar];
+        pot_at(c.pot[0], 1.5, p);
+        below("        the parameters at t = 1.5: s0 - (2 - 1.5), V0 - (0.6 + 0.1 cos 3)",
+              std::fabs(p[3] - 0.5) + std::fabs(p[0] - (0.6 + 0.1 * std::cos(3.0))), 4.0 * kU);
+        char path[] = "/tmp/dirac_test_XXXXXX";
+        const int fd = mkstemp(path);
+        std::FILE* f = (fd >= 0) ? fdopen(fd, "w") : nullptr;
+        bool same = false;
+        if (f != nullptr) {
+            config_write(f, c, "");
+            std::fclose(f);
+            Config back = config_default();
+            char why[kTextLen];
+            static char wrote[8192], reread[8192];
+            if (config_read_file(back, path, why)) {
+                config_text(c, wrote, sizeof wrote);
+                config_text(back, reread, sizeof reread);
+                same = wrote[0] != '\0' && std::strcmp(wrote, reread) == 0 && back.pot[0].nvary == 2 && back.pot[1].nvary == 1;
+            }
+            std::remove(path);
+        }
+        below("        two terms with three laws written and read back: differences", same ? 0.0 : 1.0, 0.5);
+
+        int refused = 0;
+        Config d = c;
+        const char* no_par[] = {"x0", "line"};
+        const char* no_law[] = {"s0", "wave"};
+        const char* no_key[] = {"w", "line", "speed=1"};
+        const char* one[] = {"w", "line"};
+        refused += config_set(d, "vary", 2, no_par) != nullptr ? 0 : 1;  // the term above is the gauss: x0 exists
+        d = c;
+        d.npot = 1;  // the slab is the last term now, and has no x0
+        refused += config_set(d, "vary", 2, no_par) != nullptr ? 1 : 0;
+        refused += config_set(d, "vary", 2, no_law) != nullptr ? 1 : 0;
+        refused += config_set(d, "vary", 3, no_key) != nullptr ? 1 : 0;
+        refused += (config_set(d, "vary", 2, one) == nullptr && config_set(d, "vary", 2, one) == nullptr
+                    && config_set(d, "vary", 2, one) != nullptr) ? 1 : 0;  // four laws on a term, not five
+        Config none = config_default();
+        refused += config_set(none, "vary", 2, one) != nullptr ? 1 : 0;  // no term above it
+        below("        6 cases right: x0 taken by the gauss; refused: x0 of the slab, an unknown law, its unknown parameter, a fifth law, no term",
+              6.0 - refused, 0.5);
+        const char* forget[] = {"none"};
+        config_set(c, "vary", 1, forget);
+        below("        vary = none forgets the laws of the last term only", c.pot[1].nvary == 0 && c.pot[0].nvary == 2 ? 0.0 : 1.0, 0.5);
+
+        // what a run cannot do with a potential that varies, and a term that stops making sense on the way
+        char why[kTextLen];
+        Config bad = config_of({{"n", "1", "1", "64"}, {"L", "1", "1", "20"}, {"c", "10"}, {"pot", "slab", "V0=0.1", "w=0.5"},
+                                {"vary", "s0", "line", "rate=1"}, {"span", "1"}, {"rows", "2"}});
+        Config rk = bad;
+        rk.stepper = kRk4;
+        Config filtered = bad;
+        filtered.filter_tau = 1.0;
+        Config shrinking = bad;
+        shrinking.pot[0].vary[0] = Vary{1, law_find("line"), {-1.0}};  // w(t) = 0.5 - t reaches zero at t = 0.5
+        Run r;
+        const bool at_time = !run_create(r, shrinking, nullptr, why) && std::strstr(why, "at t = ") != nullptr
+                             && std::strstr(why, "w must be positive") != nullptr;
+        char w1[kTextLen], w2[kTextLen];
+        below("        refused: rk4, the energy filter, a width that reaches zero during the run (of 3)",
+              3.0 - (config_check(rk, w1) ? 0 : 1) - (config_check(filtered, w2) ? 0 : 1) - (at_time ? 1 : 0), 0.5);
+        below("        the same configuration with the split operator and no filter runs", config_check(bad, w1) ? 0.0 : 1.0, 0.5);
+    }
+}
+
+// ============================================== the parts of the local term
+
+// The density of the state a configuration reaches at its end, on a line of n points.
+void density_at_end(const Config& c, int n, double* rho) {
+    Run r;
+    run_to_end(r, c);
+    for (int i = 0; i < n; ++i) {
+        rho[i] = norm2(r.psi.c[0][i]) + norm2(r.psi.c[1][i]) + norm2(r.psi.c[2][i]) + norm2(r.psi.c[3][i]);
+    }
+    run_destroy(r);
+}
+
+double largest_difference(const double* a, const double* b, int n) {
+    double worst = 0.0;
+    for (int i = 0; i < n; ++i) worst = std::fmax(worst, std::fabs(a[i] - b[i]));
+    return worst;
+}
+
+int column(const char* name) {
+    for (int k = 0; k < kNumColumns; ++k) {
+        if (std::strcmp(kColumns[k], name) == 0) return k;
+    }
+    std::printf("test: no column '%s'\n", name);
+    std::exit(1);
+}
+
+void test_local_term() {
+    section("19. The local term V + beta S - i W: electrostatic, scalar and absorbing parts");
+    {
+        // The kernel against explicit matrices: at 64 points with random V, S and
+        // W >= 0, exp(-i M t/hbar) Psi by the Taylor series of the 4x4 matrix M.
+        const Params p = {1.0, 1.0, 10.0};
+        const int n[3] = {1, 1, 64};
+        const double L[3] = {1.0, 1.0, 8.0};
+        const Grid g = grid_make(n, L);
+        Field4 psi = field4_alloc(g.N), out = field4_alloc(g.N);
+        static double part[kNumParts][64];
+        LocalTerm M{};
+        for (int k = 0; k < kNumParts; ++k) {
+            for (int i = 0; i < 64; ++i) {
+                part[k][i] = (k == kPartW) ? std::fabs(2.0 * rnd()) : 3.0 * rnd();
+            }
+            M.part[k] = part[k];
+        }
+        fill_random(g, psi);
+        field4_copy(g.N, psi, out);
+        const double t = 0.07;
+        const double lost = local_step(g, p, M, t, out);
+        double worst = 0.0, went = 0.0;
+        for (int i = 0; i < 64; ++i) {
+            Mat4 K;
+            for (int r = 0; r < 4; ++r)
+                for (int c = 0; c < 4; ++c)
+                    K.m[r][c] = zc(part[kPartV][i], -part[kPartW][i]) * One.m[r][c] + part[kPartS][i] * B.m[r][c];
+            zc term[4], sum[4], tmp[4];
+            for (int a = 0; a < 4; ++a) sum[a] = term[a] = Z(psi.c[a][i]);
+            for (int k = 1; k < 80; ++k) {
+                apply(K, term, tmp);
+                for (int a = 0; a < 4; ++a) {
+                    term[a] = tmp[a] * zc(0.0, -t / p.hbar) / static_cast<double>(k);
+                    sum[a] += term[a];
+                }
+            }
+            for (int a = 0; a < 4; ++a) {
+                worst = std::fmax(worst, std::abs(Z(out.c[a][i]) - sum[a]));
+                went += (norm2(psi.c[a][i]) - norm2(out.c[a][i])) * g.dV;
+            }
+        }
+        below("local_step = exp(-i (V + beta S - i W) t/hbar), 64 random points", worst, 1e-13);
+        below("        the norm it reports as absorbed - the norm that went", lost - went, 1e-13);
+
+        // the special cases are the kernel that was there before, to the last bit
+        Field4 a = field4_alloc(g.N), b = field4_alloc(g.N);
+        field4_copy(g.N, psi, a);
+        field4_copy(g.N, psi, b);
+        local_step(g, p, local_of(part[kPartV]), t, a);
+        potential_phase(g.N, p, part[kPartV], t, b);
+        bool same = true;
+        for (int c = 0; c < 4; ++c) same = same && std::memcmp(a.c[c], b.c[c], 64 * sizeof(cplx)) == 0;
+        below("        V alone: bits that differ from potential_phase", same ? 0.0 : 1.0, 0.5);
+        // Schroedinger: the local energy is V + S
+        Params ps = p;
+        ps.equation = kSchroedinger;
+        LocalTerm VS = local_of(part[kPartV]);
+        VS.part[kPartS] = part[kPartS];
+        static double sum_vs[64];
+        for (int i = 0; i < 64; ++i) sum_vs[i] = part[kPartV][i] + part[kPartS][i];
+        field4_copy(g.N, psi, a);
+        field4_copy(g.N, psi, b);
+        local_step(g, ps, VS, t, a);
+        potential_phase(g.N, ps, sum_vs, t, b);
+        same = true;
+        for (int c = 0; c < 4; ++c) same = same && std::memcmp(a.c[c], b.c[c], 64 * sizeof(cplx)) == 0;
+        below("        Schroedinger, V and S: bits that differ from the phase of V + S", same ? 0.0 : 1.0, 0.5);
+        field4_free(a);
+        field4_free(b);
+        field4_free(psi);
+        field4_free(out);
+    }
+    {
+        // A scalar potential that is the same everywhere is a change of the mass:
+        // beta (m c^2 + S) = beta m' c^2 with m' = m + S / c^2 (and the zero of energy
+        // moved by S, a phase). So a run with it is the free run of the heavier
+        // electron, which the kinetic step makes exactly. What is left is the
+        // splitting, of second order: the next term is smaller by
+        // (2 m c^2 dt/hbar)^2 = 1e-2 at dt = 5e-4.
+        static double ref[256], rho[256];
+        Config exact = config_of({{"n", "1", "1", "256"}, {"L", "1", "1", "40"}, {"c", "10"}, {"basis", "components"},
+                                  {"k0", "0", "0", "1"}, {"packet", "gauss", "sz=1"}, {"span", "1"}, {"rows", "1"}});
+        exact.par.m = 1.3;  // m + S / c^2 with S = 30
+        density_at_end(exact, 256, ref);
+        double err[3];
+        for (int level = 0; level < 3; ++level) {
+            char sdt[32];
+            std::snprintf(sdt, sizeof sdt, "%.17g", 5e-4 / static_cast<double>(1 << level));
+            const Config c = config_of({{"n", "1", "1", "256"}, {"L", "1", "1", "40"}, {"c", "10"}, {"basis", "components"},
+                                        {"k0", "0", "0", "1"}, {"packet", "gauss", "sz=1"}, {"scalar", "uniform", "V0=30"},
+                                        {"span", "1"}, {"rows", "1"}, {"dt", sdt}});
+            density_at_end(c, 256, rho);
+            err[level] = largest_difference(rho, ref, 256);
+        }
+        std::printf("       uniform S = 30 against the mass 1.3: largest difference of the densities %.3e, %.3e, %.3e\n", err[0], err[1],
+                    err[2]);
+        between("scalar part, uniform: a heavier free electron; error(dt) / error(dt/2)", err[0] / err[1], 3.8, 4.2);
+        between("        error(dt/2) / error(dt/4)", err[1] / err[2], 3.8, 4.2);
+    }
+    {
+        // A scalar potential that is the same everywhere and varies in time, on a
+        // state that is the same everywhere (k = 0). There the kinetic operator is
+        // (beta - 1) m c^2 and commutes with beta S(t), so against the free run the
+        // upper components turn by -theta and the lower ones by +theta,
+        // theta = (1/hbar) * integral of S dt by the midpoint rule of the step.
+        Config free = config_of({{"n", "1", "1", "64"}, {"L", "1", "1", "20"}, {"c", "10"}, {"basis", "components"},
+                                 {"packet", "gauss", "sz=1"}, {"span", "1"}, {"rows", "2"}, {"dt", "0.01"}});
+        Config with = free;
+        const char* term[] = {"uniform", "V0=2"};
+        const char* law[] = {"V0", "cos", "amp=1.5", "omega=4", "phase=0.3"};
+        config_set(with, "scalar", 2, term);
+        config_set(with, "vary", 5, law);
+        Run a, b;
+        char why[kTextLen];
+        if (!run_create(a, free, nullptr, why) || !run_create(b, with, nullptr, why)) std::exit(1);
+        const cplx amplitude[4] = {{0.5, 0.1}, {-0.2, 0.3}, {0.4, -0.3}, {0.1, 0.6}};
+        for (Run* r : {&a, &b}) {
+            for (int c = 0; c < 4; ++c) {
+                for (long i = 0; i < r->g.N; ++i) r->psi.c[c][i] = amplitude[c];
+            }
+            normalize(r->g, r->psi);
+            run_advance(*r, r->steps);
+        }
+        double theta = 0.0;
+        for (long s = 0; s < b.steps; ++s) {
+            theta += (2.0 + 1.5 * std::cos(4.0 * (static_cast<double>(s) + 0.5) * b.dt + 0.3)) * b.dt;
+        }
+        double dist = 0.0;
+        for (int c = 0; c < 4; ++c) {
+            const cplx back = expi(c < 2 ? theta : -theta);
+            for (long i = 0; i < a.g.N; ++i) dist += norm2(b.psi.c[c][i] * back - a.psi.c[c][i]) * a.g.dV;
+        }
+        // a step is two transforms of log2 N stages, each a complex multiplication and an
+        // addition (4 u), the kernel of T (8 u) and two phases (2 u each)
+        below("uniform S(t), Dirac, a state at rest: |Psi - Psi_free exp(-+ i sum S(t_mid) dt)|", std::sqrt(dist),
+              static_cast<double>(b.steps) * (8.0 * std::log2(64.0) + 12.0) * kU);
+        run_destroy(a);
+        run_destroy(b);
+    }
+    {
+        // An absorbing potential that is the same everywhere commutes with the rest: the
+        // norm is exp(-(2/hbar) * integral of W dt), with the integral by the midpoint
+        // rule as the step takes it. What the step counts as absorbed is the rest.
+        Config c = config_of({{"n", "1", "1", "256"}, {"L", "1", "1", "40"}, {"c", "10"}, {"k0", "0", "0", "1"},
+                              {"packet", "gauss", "sz=1"}, {"absorb", "uniform", "V0=0.3"},
+                              {"vary", "V0", "cos", "amp=0.2", "omega=3"}, {"span", "2"}, {"rows", "4"}, {"dt", "0.01"}});
+        Run r;
+        run_to_end(r, c);
+        double sum = 0.0;
+        for (long s = 0; s < r.steps; ++s) {
+            sum += (0.3 + 0.2 * std::cos(3.0 * (static_cast<double>(s) + 0.5) * r.dt)) * r.dt;
+        }
+        double row[kNumColumns];
+        run_sample(r, row);
+        const double norm = row[column("norm")], absorbed = row[column("absorbed")];
+        // a step multiplies the norm by two factors exp(-W dt), each good to 2 u, and by the
+        // unitary rest, good to 4 u; the absorbed part is a sum of 256 terms at every half-step
+        const double bound = (static_cast<double>(r.steps) * 8.0 + 256.0) * kU;
+        std::printf("       norm %.15f, absorbed %.15f\n", norm, absorbed);
+        below("uniform W(t), Dirac: norm / exp(-2 sum W(t_mid) dt) - 1", norm / std::exp(-2.0 * sum) - 1.0, bound);
+        below("        norm + absorbed - 1", norm + absorbed - 1.0, bound);
+        run_destroy(r);
+    }
+    {
+        // The energy <T> + <V + beta S> of a run through a well of V and a hill of S: the
+        // equation conserves it and the step keeps it to dt^2 - if the mean of the scalar
+        // part were taken wrongly, it would change by the size of the hill as the packet
+        // crosses it.
+        double change[2] = {0.0, 0.0};
+        double norm = 0.0;
+        for (int level = 0; level < 2; ++level) {
+            char sdt[32];
+            std::snprintf(sdt, sizeof sdt, "%.17g", 5e-4 / static_cast<double>(1 << level));
+            const Config c = config_of({{"n", "1", "1", "256"}, {"L", "1", "1", "40"}, {"c", "10"}, {"r0", "0", "0", "-6"},
+                                        {"k0", "0", "0", "2"}, {"packet", "gauss", "sz=1"}, {"pot", "gauss", "V0=-0.5", "w=1", "z0=-2"},
+                                        {"scalar", "gauss", "V0=1.5", "w=1", "z0=2"}, {"span", "5"}, {"rows", "50"}, {"dt", sdt}});
+            Run r;
+            char why[kTextLen];
+            if (!run_create(r, c, nullptr, why)) std::exit(1);
+            run_prepare(r, kNoLimit, nullptr);
+            double row[kNumColumns], first = 0.0;
+            const int ce = column("energy"), cn = column("norm");
+            for (int k = 0; k <= 50; ++k) {
+                run_sample(r, row);
+                if (k == 0) first = row[ce];
+                change[level] = std::fmax(change[level], std::fabs(row[ce] - first));
+                norm = row[cn];
+                if (k < 50) run_advance(r, run_steps_to_row(r));
+            }
+            run_destroy(r);
+        }
+        std::printf("       largest |E(t) - E(0)| while the packet crosses a well of V and a hill of S: %.3e, %.3e\n", change[0],
+                    change[1]);
+        between("V and S together: the change of the energy, dt against dt/2", change[0] / change[1], 3.8, 4.2);
+        below("        norm - 1 at the end (20000 steps)", norm - 1.0, 20000.0 * 4.0 * kU);
+    }
+    {
+        // The Schroedinger equation has one local energy: a scalar term is a term of V,
+        // also when it moves.
+        Run a, b;
+        const std::initializer_list<const char*> base[] = {{"n", "1", "1", "128"}, {"L", "1", "1", "40"}, {"equation", "schroedinger"},
+                                                           {"k0", "0", "0", "1"}, {"packet", "gauss", "sz=1"}, {"span", "1"},
+                                                           {"rows", "2"}, {"dt", "0.01"}};
+        Config ca = config_default(), cb = config_default();
+        for (const auto& l : base) {
+            const char* tok[8];
+            int ntok = 0;
+            const char* name = nullptr;
+            for (const char* word : l) {
+                if (name == nullptr) name = word;
+                else tok[ntok++] = word;
+            }
+            config_set(ca, name, ntok, tok);
+            config_set(cb, name, ntok, tok);
+        }
+        const char* hill[] = {"gauss", "V0=0.7", "w=1", "z0=2"};
+        const char* moves[] = {"z0", "line", "rate=-1"};
+        config_set(ca, "pot", 4, hill);
+        config_set(cb, "scalar", 4, hill);
+        config_set(ca, "vary", 3, moves);
+        config_set(cb, "vary", 3, moves);
+        run_to_end(a, ca);
+        run_to_end(b, cb);
+        bool same = true;
+        for (int c = 0; c < 4; ++c) same = same && std::memcmp(a.psi.c[c], b.psi.c[c], 128 * sizeof(cplx)) == 0;
+        double ra[kNumColumns], rb[kNumColumns];
+        run_sample(a, ra);
+        run_sample(b, rb);
+        below("Schroedinger: a moving scalar term against the same term of V, bits that differ",
+              same && ra[column("energy")] == rb[column("energy")] ? 0.0 : 1.0, 0.5);
+        run_destroy(a);
+        run_destroy(b);
+    }
+    {
+        // The grammar: a term goes to the part its line names, each part has its own
+        // `none`, a written config reads back, and what cannot be done is refused.
+        Config c = config_of({{"pot", "gauss", "V0=1"}, {"scalar", "slab", "V0=2"}, {"vary", "s0", "line", "rate=1"},
+                              {"absorb", "slab", "V0=3", "s0=10"}, {"pot", "tube", "V0=-1"}});
+        const bool parts = c.npot == 4 && c.pot[0].part == kPartV && c.pot[1].part == kPartS && c.pot[1].nvary == 1
+                           && c.pot[2].part == kPartW && c.pot[2].nvary == 0 && c.pot[3].part == kPartV;
+        below("pot, scalar, absorb: each term in its part, the law on the term above it", parts ? 0.0 : 1.0, 0.5);
+        char path[] = "/tmp/dirac_test_XXXXXX";
+        const int fd = mkstemp(path);
+        std::FILE* f = (fd >= 0) ? fdopen(fd, "w") : nullptr;
+        bool same = false;
+        if (f != nullptr) {
+            config_write(f, c, "");
+            std::fclose(f);
+            Config back = config_default();
+            char why[kTextLen];
+            static char wrote[8192], reread[8192];
+            if (config_read_file(back, path, why)) {
+                config_text(c, wrote, sizeof wrote);
+                config_text(back, reread, sizeof reread);
+                same = wrote[0] != '\0' && std::strcmp(wrote, reread) == 0 && back.npot == 4 && back.pot[2].part == kPartW;
+            }
+            std::remove(path);
+        }
+        below("        four terms of three kinds written and read back: differences", same ? 0.0 : 1.0, 0.5);
+        const char* none[] = {"none"};
+        config_set(c, "pot", 1, none);
+        below("        pot = none forgets the terms of V and no others",
+              c.npot == 2 && c.pot[0].part == kPartS && c.pot[1].part == kPartW ? 0.0 : 1.0, 0.5);
+
+        char why[kTextLen];
+        Config base = config_of({{"n", "1", "1", "64"}, {"L", "1", "1", "20"}, {"c", "10"}, {"span", "0.1"}, {"rows", "2"}});
+        const char* hill[] = {"gauss", "V0=1", "w=1"};
+        const char* pit[] = {"gauss", "V0=-1", "w=1"};
+        Config rk = base;
+        config_set(rk, "scalar", 3, hill);
+        rk.stepper = kRk4;
+        Config filt = base;
+        config_set(filt, "absorb", 3, hill);
+        filt.filter_tau = 1.0;
+        Config gain = base;
+        config_set(gain, "absorb", 3, pit);
+        Run r;
+        const bool negative = config_check(gain, why) && !run_create(r, gain, nullptr, why) && std::strstr(why, "negative") != nullptr;
+        char w1[kTextLen], w3[kTextLen];
+        below("        refused: rk4 with a scalar term, the energy filter with an absorber, W < 0 (of 3)",
+              3.0 - (config_check(rk, w1) ? 0 : 1) - (config_check(filt, w3) ? 0 : 1) - (negative ? 1 : 0), 0.5);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -2188,6 +2722,8 @@ int main() {
     test_schroedinger();
     test_sum_of_packets();
     test_rounding();
+    test_time_dependent_potential();
+    test_local_term();
     std::printf("\n%s: %d of %d checks passed\n", g_failed == 0 ? "PASS" : "FAIL", g_checks - g_failed, g_checks);
     return g_failed == 0 ? 0 : 1;
 }

@@ -158,7 +158,7 @@ int main() {
         const int at[3] = {kKeep, kSum, 4};
         double line[16], potential[16];
         run_reduce(run, run.psi, 0, at, line);
-        run_reduce(run, run.psi, kNumFields - 1, at, potential);
+        run_reduce(run, run.psi, kFieldV, at, potential);
         // the density summed over y at one z, integrated over x and z, is the norm
         const int all[3] = {kSum, kSum, kSum};
         double total = 0.0;
@@ -362,6 +362,31 @@ int main() {
         wait_for(s, Stage::Finished);
         tr = session_take_trace(s);
         check(tr.values == nullptr && tr.nframes == 0, "a run on a plane keeps none");
+    }
+
+    std::printf("\nA potential that varies in time: a picture shows the potential of its own moment\n");
+    {
+        const char* const sliding[] = {
+            "n 1 1 64", "L 1 1 20", "c 10", "k0 0 0 1", "packet gauss sz=1",
+            "pot slab V0=1 w=0.5 len=2", "vary s0 line rate=2", "span 1", "rows 4",
+        };
+        const Config cfg = make(sliding, static_cast<int>(sizeof sliding / sizeof sliding[0]));
+        session_start(s, cfg);
+        wait_for(s, Stage::Finished);
+        const Grid g = grid_make(cfg.n, cfg.L);
+        bool same = true;
+        double last = 0.0;
+        // back through the film, then the present state: the slab stands where it was at each time
+        for (long k = 5; k >= 0; --k) {
+            look_and_wait(s, View{kFieldV, {0, 0, kKeep}, k == 5 ? kNow : k, false});
+            std::lock_guard<std::mutex> hold(s.lock);
+            const double t = (k == 5) ? s.dt * static_cast<double>(s.steps) : s.frame_t[k];
+            double V[64] = {};
+            potential_add(g, cfg.pot[0], t, V);
+            same = same && s.nframes == 5 && s.ndim == 1 && std::memcmp(s.picture, V, sizeof V) == 0;
+            if (k == 4) last = t;
+        }
+        check(same && last == 1.0, "V of the present state and of every frame of the film: the slab at s0 + 2 t");
     }
 
     session_close(s);

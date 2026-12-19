@@ -5,6 +5,7 @@
 #include "core.hpp"
 #include "fft.hpp"
 #include "kinetic.hpp"
+#include "potential.hpp"
 
 namespace dirac {
 
@@ -49,6 +50,26 @@ struct Obs {
 
 // Everything here is a sum over grid points; no derivative is involved.
 //
+// The mean of the scalar part of the local term, < beta S >, divided by the
+// norm: with <V> it is the mean of the local term without its absorbing part,
+// the potential energy of the state. Psi^+ beta Psi is the density of the upper
+// components minus that of the lower ones; the Schroedinger wave function has
+// no lower ones, and its mean is < S >. Zero without a scalar part.
+inline double local_energy(const Grid& g, const LocalTerm& M, const Field4& psi) {
+    const double* S = M.part[kPartS];
+    if (S == nullptr) {
+        return 0.0;
+    }
+    double norm = 0.0, sum = 0.0;
+    for (long i = 0; i < g.N; ++i) {
+        const double upper = norm2(psi.c[0][i]) + norm2(psi.c[1][i]);
+        const double lower = norm2(psi.c[2][i]) + norm2(psi.c[3][i]);
+        norm += upper + lower;
+        sum += (upper - lower) * S[i];
+    }
+    return sum / norm;
+}
+
 // The box is a torus, so "the position" needs a state that stays on one side of
 // it. The centre is taken from the first Fourier moment of the density, and
 // position and width are the mean and the spread of the shortest displacement

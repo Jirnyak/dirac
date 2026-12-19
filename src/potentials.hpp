@@ -9,6 +9,7 @@
 #include "potentials/helix.hpp"
 #include "potentials/slab.hpp"
 #include "potentials/tube.hpp"
+#include "potentials/uniform.hpp"
 
 namespace dirac {
 
@@ -18,6 +19,7 @@ inline const PotShape kShapes[] = {
     kShapeHelix,
     kShapeCoulomb,
     kShapeSlab,
+    kShapeUniform,
 };
 constexpr int kNumShapes = static_cast<int>(sizeof(kShapes) / sizeof(kShapes[0]));
 

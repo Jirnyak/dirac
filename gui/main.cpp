@@ -187,7 +187,7 @@ struct App {
     int ndim, nu, nv, axis[2];
     double t;
     double* values;            // nu x nv
-    double* profile;           // a line: the potential along it
+    double* profile;           // a line: the parts of the local term along it, V first (kNumParts lines)
     double* coords;            // a line: the coordinate of each point
     unsigned char* pixels;
     long cap;
@@ -383,6 +383,33 @@ void config_diff(const Config& before, const Config& now, char* out, std::size_t
             if (before.pot[t].p[k] != now.pot[t].p[k]) {
                 module_par_format(now.pot[t].shape->par[k], now.pot[t].p[k], b, sizeof b);
                 add(a, now.pot[t].shape->par[k], b);
+            }
+        }
+        // the part of the local term it adds to, and its laws of time: a law is
+        // named after the parameter it moves (pot1.s0.rate)
+        const PotTerm& p0 = before.pot[t];
+        const PotTerm& p1 = now.pot[t];
+        if (p0.part != p1.part) {
+            add(a, "in", kParts[p1.part].key);
+        }
+        if (p0.nvary != p1.nvary) {
+            std::snprintf(b, sizeof b, "%d", p1.nvary);
+            add(a, "laws", b);
+        }
+        for (int k = 0; k < p1.nvary && k < p0.nvary; ++k) {
+            const Vary& v0 = p0.vary[k];
+            const Vary& v1 = p1.vary[k];
+            if (v0.par != v1.par || v0.law != v1.law) {
+                add(a, p1.shape->par[v1.par], v1.law->name);
+                continue;
+            }
+            for (int i = 0; i < v1.law->npar; ++i) {
+                if (v0.p[i] != v1.p[i]) {
+                    char sub[64];
+                    std::snprintf(sub, sizeof sub, "%s.%s", p1.shape->par[v1.par], v1.law->par[i]);
+                    std::snprintf(b, sizeof b, "%.12g", v1.p[i]);
+                    add(a, sub, b);
+                }
             }
         }
     }
@@ -598,6 +625,66 @@ void edit_packets(Config& c) {
     ImGui::EndDisabled();
 }
 
+// The laws of time of a term of the potential: which parameter follows which
+// law, the parameters of the law, and a list to give another parameter one.
+void edit_laws(PotTerm& term) {
+    int remove = -1;
+    for (int k = 0; k < term.nvary; ++k) {
+        Vary& v = term.vary[k];
+        ImGui::PushID(1000 + k);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(rgb(kInkSoft), "%s(t) = %s +", term.shape->par[v.par], term.shape->par[v.par]);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
+        if (ImGui::BeginCombo("##law", v.law->name)) {
+            for (int s = 0; s < kNumLaws; ++s) {
+                if (ImGui::Selectable(kLaws[s].name, &kLaws[s] == v.law) && &kLaws[s] != v.law) {
+                    v.law = &kLaws[s];
+                    for (int i = 0; i < kLawMaxPar; ++i) {
+                        v.p[i] = (i < v.law->npar) ? v.law->def[i] : 0.0;
+                    }
+                }
+                help_tip(kLaws[s].what);
+            }
+            ImGui::EndCombo();
+        }
+        help_tip(v.law->what);
+        ImGui::SameLine();  // at the right edge, and not beyond it
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize("remove").x
+                             - 2.0f * ImGui::GetStyle().FramePadding.x);
+        if (ImGui::SmallButton("remove")) remove = k;
+        if (table_begin("law")) {
+            for (int i = 0; i < v.law->npar; ++i) {
+                edit_module_par(v.law->par[i], v.p[i]);
+            }
+            ImGui::EndTable();
+        }
+        ImGui::PopID();
+    }
+    if (remove >= 0) {
+        std::memmove(&term.vary[remove], &term.vary[remove + 1], sizeof(Vary) * static_cast<std::size_t>(term.nvary - 1 - remove));
+        --term.nvary;
+    }
+    ImGui::BeginDisabled(term.nvary == kMaxVary);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::BeginCombo("##vary", "vary a parameter in time")) {
+        for (int k = 0; k < term.shape->npar; ++k) {
+            if (ImGui::Selectable(term.shape->par[k])) {
+                Vary v{};
+                v.par = k;
+                v.law = &kLaws[0];
+                for (int i = 0; i < v.law->npar; ++i) {
+                    v.p[i] = v.law->def[i];
+                }
+                term.vary[term.nvary++] = v;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    help_tip("the parameter follows a law of time: its value at time t is the number above plus the law");
+    ImGui::EndDisabled();
+}
+
 void edit_potential(Config& c) {
     int remove = -1;
     for (int t = 0; t < c.npot; ++t) {
@@ -605,6 +692,18 @@ void edit_potential(Config& c) {
         ImGui::AlignTextToFramePadding();
         ImGui::TextColored(rgb(kInkSoft), "%d  %s", t + 1, c.pot[t].shape->name);
         help_tip(c.pot[t].shape->what);
+        ImGui::SameLine();
+        ImGui::TextDisabled("in");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);  // the part of the local term it adds to
+        if (ImGui::BeginCombo("##part", kParts[c.pot[t].part].key)) {
+            for (int k = 0; k < kNumParts; ++k) {
+                if (ImGui::Selectable(kParts[k].key, k == c.pot[t].part)) c.pot[t].part = k;
+                help_tip(kParts[k].what);
+            }
+            ImGui::EndCombo();
+        }
+        help_tip(kParts[c.pot[t].part].what);
         ImGui::SameLine();  // at the right edge, and not beyond it
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize("remove").x
                              - 2.0f * ImGui::GetStyle().FramePadding.x);
@@ -615,6 +714,7 @@ void edit_potential(Config& c) {
             }
             ImGui::EndTable();
         }
+        edit_laws(c.pot[t]);
         ImGui::PopID();
     }
     if (remove >= 0) {
@@ -843,7 +943,7 @@ void picture_update(App& app, const Status& st) {
     if (count > app.cap) {
         const std::size_t n = static_cast<std::size_t>(count);
         app.values = static_cast<double*>(std::realloc(app.values, n * sizeof(double)));
-        app.profile = static_cast<double*>(std::realloc(app.profile, n * sizeof(double)));
+        app.profile = static_cast<double*>(std::realloc(app.profile, kNumParts * n * sizeof(double)));
         app.coords = static_cast<double*>(std::realloc(app.coords, n * sizeof(double)));
         app.part = static_cast<double*>(std::realloc(app.part, 4 * n * sizeof(double)));
         app.pixels = static_cast<unsigned char*>(std::realloc(app.pixels, n * 4));
@@ -869,7 +969,7 @@ void picture_update(App& app, const Status& st) {
         }
     }
     if (s.ndim == 1) {
-        std::memcpy(app.profile, s.profile, static_cast<std::size_t>(count) * sizeof(double));
+        std::memcpy(app.profile, s.profile, kNumParts * static_cast<std::size_t>(count) * sizeof(double));
         for (int i = 0; i < app.nu; ++i) {
             app.coords[i] = coord(s.g, s.axis[0], i);
         }
@@ -1120,7 +1220,7 @@ void panel_picture(App& app, const Status& st, const ImVec2& pos, const ImVec2& 
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5.0f);
     ImGui::Combo("##field", &app.field, kFields, kNumFields);
     help_tip("rho: probability density;  j: probability current density;\ns: spin density, in units of hbar/2;  "
-             "rho1..rho4: the density of each of the four components;\nV: the potential");
+             "rho1..rho4: the density of each of the four components;\nV, S, W: the parts of the local term");
     ImGui::SameLine();
     ImGui::Checkbox("components", &app.parts);
     help_tip("beside the picture, the density of each of the four components of the wave function:\n"
@@ -1180,7 +1280,17 @@ void panel_picture(App& app, const Status& st, const ImVec2& pos, const ImVec2& 
             ++overlays;
             kept_v = kept_v || app.kept[r].has_v;
         }
-        const bool with_v = (st.cfg.npot > 0 || kept_v) && app.field != kFieldV;
+        // the parts of the local term this run has are drawn under the field, on the same coordinate
+        bool has[kNumParts];
+        int nparts = 0, only = kPartV;
+        for (int k = 0; k < kNumParts; ++k) {
+            has[k] = config_has_part(st.cfg, k, k);
+            if (has[k]) {
+                ++nparts;
+                only = k;
+            }
+        }
+        const bool with_v = (nparts > 0 || kept_v) && app.field < kFieldV;
         float ratios[2] = {3.0f, 1.0f};
         char xlabel[2] = {axes[app.axis[0]], '\0'};
         char label[160];
@@ -1193,18 +1303,21 @@ void panel_picture(App& app, const Status& st, const ImVec2& pos, const ImVec2& 
                 draw_detector(st, app.axis, 1);
                 ImPlot::EndPlot();
             }
-            if (with_v && ImPlot::BeginPlot("##potential", ImVec2(-1.0f, 0.0f), ImPlotFlags_NoLegend)) {
-                ImPlot::SetupAxes(xlabel, "V", fit, fit);
-                for (int r = 0; r < app.nkept; ++r) {
+            if (with_v && ImPlot::BeginPlot("##potential", ImVec2(-1.0f, 0.0f), nparts > 1 ? 0 : ImPlotFlags_NoLegend)) {
+                ImPlot::SetupAxes(xlabel, nparts > 1 ? "local term" : kParts[only].symbol, fit, fit);
+                ImPlot::SetupLegend(ImPlotLocation_North, ImPlotLegendFlags_Horizontal);  // the plot is low: one row
+                for (int r = 0; r < app.nkept; ++r) {  // of an earlier run, its V at the frame that is drawn
                     const Kept& k = app.kept[r];
                     if (at[r] < 0 || !k.has_v) continue;
                     std::snprintf(label, sizeof label, "##keptV%d", r);
                     ImPlot::SetNextLineStyle(rgb(kSeriesColour[k.slot]), 1.0f);
-                    ImPlot::PlotLine(label, k.trace.values + kFieldV * k.trace.n, k.trace.n, k.trace.h, k.trace.x0);
+                    ImPlot::PlotLine(label, k.trace.values + (at[r] * kNumFields + kFieldV) * k.trace.n, k.trace.n, k.trace.h,
+                                     k.trace.x0);
                 }
-                if (st.cfg.npot > 0) {
-                    ImPlot::SetNextLineStyle(rgb(kInkSoft), 2.0f);
-                    ImPlot::PlotLine("V", app.coords, app.profile, app.nu);
+                for (int k = 0; k < kNumParts; ++k) {
+                    if (!has[k]) continue;
+                    ImPlot::SetNextLineStyle(k == kPartV ? rgb(kInkSoft) : rgb(kSeriesColour[k]), 2.0f);
+                    ImPlot::PlotLine(kParts[k].symbol, app.coords, app.profile + static_cast<long>(k) * app.nu, app.nu);
                 }
                 ImPlot::EndPlot();
             }
