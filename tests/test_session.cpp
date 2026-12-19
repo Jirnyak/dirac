@@ -78,7 +78,7 @@ void look_and_wait(Session& s, const View& view) {
     for (;;) {
         {
             std::lock_guard<std::mutex> hold(s.lock);
-            if (!s.look_changed && std::memcmp(&s.view, &view, sizeof view) == 0) return;
+            if (!s.look_changed && view_same(s.view, view)) return;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
@@ -112,7 +112,7 @@ int main() {
 
     std::printf("\nA run on a thread gives the rows of the console loop\n");
     long n = reference(cfg_bound, rows);
-    session_look(s, View{0, {kKeep, kKeep, 0}, kNow});
+    session_look(s, View{0, {kKeep, kKeep, 0}, kNow, false});
     session_start(s, cfg_bound);
     wait_for(s, Stage::Finished);
     check(n == 17 && same_rows(s, rows, n), "2D, filter and detector: all rows identical");
@@ -126,7 +126,7 @@ int main() {
     session_start(s, cfg_bound);
     for (int k = 0; k < 40; ++k) {
         session_pause(s, k % 2 == 0);
-        session_look(s, View{k % kNumFields, {kKeep, (k % 3 == 0) ? kSum : kKeep, 0}, (k % 4 == 0) ? kNow : k % 7});
+        session_look(s, View{k % kNumFields, {kKeep, (k % 3 == 0) ? kSum : kKeep, 0}, (k % 4 == 0) ? kNow : k % 7, k % 5 == 0});
         std::this_thread::sleep_for(std::chrono::milliseconds(3));
     }
     session_pause(s, false);
@@ -143,7 +143,7 @@ int main() {
     }
     const bool half_way = stage_of(s) != Stage::Finished;
     n = reference(cfg_moving, rows);
-    session_look(s, View{0, {kKeep, kSum, 4}, kNow});
+    session_look(s, View{0, {kKeep, kSum, 4}, kNow, false});
     session_start(s, cfg_moving);
     wait_for(s, Stage::Finished);
     check(half_way && n == 13 && same_rows(s, rows, n), "3D, RK4, started over a run in progress: all rows identical");
@@ -164,11 +164,37 @@ int main() {
         double total = 0.0;
         run_reduce(run, run.psi, 0, all, &total);
         check(std::fabs(total - 1.0) < 1e-9, "run_reduce: the density integrated over the box is 1");
-        std::lock_guard<std::mutex> hold(s.lock);
-        check(s.ndim == 1 && s.axis[0] == 0 && std::memcmp(s.picture, line, sizeof line) == 0
-              && std::memcmp(s.profile, potential, sizeof potential) == 0,
-              "density along x and the potential under it: identical to run_reduce");
-        check(s.t == run.dt * static_cast<double>(run.steps), "and stamped with the final time");
+        {
+            std::lock_guard<std::mutex> hold(s.lock);
+            check(s.ndim == 1 && s.axis[0] == 0 && std::memcmp(s.picture, line, sizeof line) == 0
+                  && std::memcmp(s.profile, potential, sizeof potential) == 0,
+                  "density along x and the potential under it: identical to run_reduce");
+            check(s.t == run.dt * static_cast<double>(run.steps), "and stamped with the final time");
+        }
+        // the same picture with the densities of the four components under it
+        double parts[4][16];
+        for (int a = 0; a < 4; ++a) {
+            run_reduce(run, run.psi, kFieldComp + a, at, parts[a]);
+        }
+        int norm = 0, n1 = 0;
+        for (int k = 0; k < kNumColumns; ++k) {
+            if (std::strcmp(kColumns[k], "norm") == 0) norm = k;
+            if (std::strcmp(kColumns[k], "n1") == 0) n1 = k;
+        }
+        const double* last = rows + (n - 1) * kNumColumns;
+        look_and_wait(s, View{0, {kKeep, kSum, 4}, kNow, true});
+        {
+            std::lock_guard<std::mutex> hold(s.lock);
+            check(std::memcmp(s.picture, line, sizeof line) == 0 && std::memcmp(s.parts, parts, sizeof parts) == 0,
+                  "with the components: the same density, and rho1..rho4 along x identical to run_reduce");
+            // n_a of the row is that sum divided by the sum of the density; the norm, the latter
+            // times the cell. Their product is the weight after three more roundings.
+            bool weights = true;
+            for (int a = 0; a < 4; ++a) {
+                weights = weights && std::fabs(s.weight[a] - last[n1 + a] * last[norm]) <= 4.0 * DBL_EPSILON;
+            }
+            check(weights, "and their weights in the box: the columns n1..n4 of the last row, times its norm");
+        }
         run_destroy(run);
     }
 
@@ -190,7 +216,7 @@ int main() {
         double line[16];
         for (long k = 0; k < frames; ++k) {
             run_reduce(run, run.psi, 0, at, line);
-            look_and_wait(s, View{0, {kKeep, kSum, 4}, k});
+            look_and_wait(s, View{0, {kKeep, kSum, 4}, k, false});
             {
                 std::lock_guard<std::mutex> hold(s.lock);
                 same = same && s.ndim == 1 && std::memcmp(s.picture, line, sizeof line) == 0;
@@ -200,12 +226,12 @@ int main() {
         }
         check(same, "every frame: the density the run had at that row, to the last bit");
         check(stamped, "and stamped with the time of that row");
-        look_and_wait(s, View{0, {kKeep, kSum, 4}, kNow});
+        look_and_wait(s, View{0, {kKeep, kSum, 4}, kNow, false});
         {
             std::lock_guard<std::mutex> hold(s.lock);
             check(s.ndim == 1 && std::memcmp(s.picture, line, sizeof line) == 0, "the present state is still the final one");
         }
-        look_and_wait(s, View{0, {kKeep, kSum, 4}, frames});
+        look_and_wait(s, View{0, {kKeep, kSum, 4}, frames, false});
         {
             std::lock_guard<std::mutex> hold(s.lock);
             check(s.ndim == 0, "a frame that is not there gives no picture");
@@ -244,7 +270,7 @@ int main() {
             run_advance(run, kept[k] * run.every - run.step);
             double line[16];
             run_reduce(run, run.psi, 0, at, line);
-            look_and_wait(s, View{0, {kKeep, kSum, 4}, k});
+            look_and_wait(s, View{0, {kKeep, kSum, 4}, k, false});
             std::lock_guard<std::mutex> hold(s.lock);
             same = same && s.ndim == 1 && std::memcmp(s.picture, line, sizeof line) == 0
                    && s.t == run.dt * static_cast<double>(run.step);

@@ -4,10 +4,11 @@
 // The window never touches the memory of the engine. It hands a Config to the
 // session and reads what the session publishes: how far the run is, the rows
 // of observables so far, the notes the engine wrote about the run, and one
-// picture of the wave function - a field on a line or on a plane. The picture
-// is of the present state or of an earlier one: the thread keeps the wave
-// function of the output rows (the film), so that the run can be looked at
-// again from its start when it has moved on or is over.
+// picture of the wave function - a field on a line or on a plane, and with it,
+// if asked for, the density of each of the four components on the same points.
+// The picture is of the present state or of an earlier one: the thread keeps
+// the wave function of the output rows (the film), so that the run can be
+// looked at again from its start when it has moved on or is over.
 //
 // The thread does exactly what the console program does: run_create,
 // run_prepare, then a row, the steps to the next row, a row, and so on. The
@@ -41,14 +42,21 @@ enum class Stage {
 
 // Which picture of the wave function is wanted: one of kFields, for every axis
 // whether it runs (kKeep), is integrated over (kSum) or is cut at an index, and
-// of which state: a frame of the film, or the present one (kNow).
+// of which state: a frame of the film, or the present one (kNow). With `parts`
+// the densities of the four components are taken on the same points as well.
 constexpr long kNow = -1;
 
 struct View {
     int field;
     int at[3];
     long frame;
+    bool parts;
 };
+
+inline bool view_same(const View& a, const View& b) {
+    return a.field == b.field && a.at[0] == b.at[0] && a.at[1] == b.at[1] && a.at[2] == b.at[2] && a.frame == b.frame
+           && a.parts == b.parts;
+}
 
 // The film of a run: the wave function at its output rows, every one of them
 // or as many, equally spaced, as the memory given to it holds. The last row is
@@ -170,6 +178,8 @@ struct Session {
     int axis[2];        // the axes of the box that run in it
     double* picture;    // n[axis[0]] x n[axis[1]] values, axis[0] running fastest
     double* profile;    // a line only: the potential along it
+    double* parts;      // view.parts only: rho1, rho2, rho3, rho4 on the points of the picture, one after another
+    double weight[4];   // and the weight of each component in the whole box
 };
 
 namespace session_detail {
@@ -203,9 +213,11 @@ inline long plane_points(const Grid& g) {
 }
 
 // Takes the picture `v` of the run into `picture` (and V along it into
-// `profile` if it is a line); returns the number of axes that run, 0 if there
-// is no such picture.
-inline int take_picture(Run& run, const Film& film, const View& v, double* picture, double* profile, int axis[2]) {
+// `profile` if it is a line; with v.parts the densities of the four components
+// on the same points into `parts`, and their integrals over the box into
+// `weight`); returns the number of axes that run, 0 if there is no such picture.
+inline int take_picture(Run& run, const Film& film, const View& v, double* picture, double* profile, double* parts,
+                        double weight[4], int axis[2]) {
     int ndim = 0;
     for (int d = 0; d < 3; ++d) {
         if (v.at[d] == kKeep) {
@@ -225,6 +237,17 @@ inline int take_picture(Run& run, const Film& film, const View& v, double* pictu
     if (ndim == 1) {
         run_reduce(run, psi, kFieldV, v.at, profile);
     }
+    if (v.parts) {
+        const long count = static_cast<long>(run.g.n[axis[0]]) * (ndim == 2 ? run.g.n[axis[1]] : 1);
+        for (int a = 0; a < 4; ++a) {
+            run_reduce(run, psi, kFieldComp + a, v.at, parts + a * count);
+            double sum = 0.0;
+            for (long i = 0; i < run.g.N; ++i) {
+                sum += norm2(psi.c[a][i]);
+            }
+            weight[a] = sum * run.g.dV;
+        }
+    }
     return ndim;
 }
 
@@ -234,6 +257,8 @@ inline void thread_main(Session* s) {
     std::FILE* notes = nullptr;  // what the engine says about it
     double* back = nullptr;      // the picture being drawn; swapped with the published one
     double* back_profile = nullptr;
+    double* back_parts = nullptr;
+    double weight[4] = {};
     Film film{};                 // the wave function at the rows of this run
     float* trace_row = nullptr;  // a run on a line: the fields of the frame being kept
     int line = -1;               // and that line: its axis and points
@@ -267,8 +292,9 @@ inline void thread_main(Session* s) {
             trace_free(s->trace);
             std::free(s->picture);
             std::free(s->profile);
+            std::free(s->parts);
             std::free(s->frame_t);
-            s->picture = s->profile = s->frame_t = nullptr;
+            s->picture = s->profile = s->parts = s->frame_t = nullptr;
             s->nframes = s->film_every = 0;
             hold.unlock();
 
@@ -281,7 +307,8 @@ inline void thread_main(Session* s) {
             line = -1;
             std::free(back);
             std::free(back_profile);
-            back = back_profile = nullptr;
+            std::free(back_parts);
+            back = back_profile = back_parts = nullptr;
             if (notes != nullptr) {
                 std::fclose(notes);
             }
@@ -292,6 +319,7 @@ inline void thread_main(Session* s) {
             Trace trace{};
             double* front = nullptr;
             double* front_profile = nullptr;
+            double* front_parts = nullptr;
             double* frame_t = nullptr;
             if (!config_check(cfg, why)) {
                 // refused as it stands
@@ -308,10 +336,12 @@ inline void thread_main(Session* s) {
                 const std::size_t points = static_cast<std::size_t>(plane_points(run.g));
                 back = static_cast<double*>(std::calloc(points, sizeof(double)));
                 back_profile = static_cast<double*>(std::calloc(points, sizeof(double)));
+                back_parts = static_cast<double*>(std::calloc(4 * points, sizeof(double)));
                 front = static_cast<double*>(std::calloc(points, sizeof(double)));
                 front_profile = static_cast<double*>(std::calloc(points, sizeof(double)));
-                if (series.rows == nullptr || back == nullptr || back_profile == nullptr || front == nullptr
-                    || front_profile == nullptr) {
+                front_parts = static_cast<double*>(std::calloc(4 * points, sizeof(double)));
+                if (series.rows == nullptr || back == nullptr || back_profile == nullptr || back_parts == nullptr
+                    || front == nullptr || front_profile == nullptr || front_parts == nullptr) {
                     fail("out of memory");
                 }
                 // the film: without it the run is still made, and only its present state is seen
@@ -350,7 +380,7 @@ inline void thread_main(Session* s) {
                 }
             }
             int axis[2] = {0, 0};
-            const int ndim = (alive && have_view) ? take_picture(run, film, view, back, back_profile, axis) : 0;
+            const int ndim = (alive && have_view) ? take_picture(run, film, view, back, back_profile, back_parts, weight, axis) : 0;
 
             hold.lock();
             s->cfg = cfg;
@@ -360,6 +390,7 @@ inline void thread_main(Session* s) {
             s->trace = trace;
             s->picture = front;
             s->profile = front_profile;
+            s->parts = front_parts;
             s->frame_t = frame_t;
             s->film_every = (film.cap > 0) ? film.every : 0;
             s->step = s->prep_done = 0;
@@ -377,6 +408,8 @@ inline void thread_main(Session* s) {
                 s->axis[1] = axis[1];
                 std::swap(s->picture, back);
                 std::swap(s->profile, back_profile);
+                std::swap(s->parts, back_parts);
+                std::memcpy(s->weight, weight, sizeof weight);
                 ++s->serial;
             } else {
                 s->stage = Stage::Refused;
@@ -487,7 +520,7 @@ inline void thread_main(Session* s) {
             }
         }
         int axis[2] = {0, 0};
-        const int ndim = (alive && have_view) ? take_picture(run, film, view, back, back_profile, axis) : 0;
+        const int ndim = (alive && have_view) ? take_picture(run, film, view, back, back_profile, back_parts, weight, axis) : 0;
 
         hold.lock();
         if (alive) {
@@ -507,6 +540,8 @@ inline void thread_main(Session* s) {
             s->axis[1] = axis[1];
             std::swap(s->picture, back);
             std::swap(s->profile, back_profile);
+            std::swap(s->parts, back_parts);
+            std::memcpy(s->weight, weight, sizeof weight);
             ++s->serial;
         }
     }
@@ -516,6 +551,7 @@ inline void thread_main(Session* s) {
     std::free(trace_row);
     std::free(back);
     std::free(back_profile);
+    std::free(back_parts);
     if (notes != nullptr) {
         std::fclose(notes);
     }
@@ -539,9 +575,10 @@ inline void session_close(Session& s) {
     trace_free(s.trace);
     std::free(s.picture);
     std::free(s.profile);
+    std::free(s.parts);
     std::free(s.frame_t);
     s.series = Series{};
-    s.picture = s.profile = s.frame_t = nullptr;
+    s.picture = s.profile = s.parts = s.frame_t = nullptr;
     s.nframes = 0;
 }
 

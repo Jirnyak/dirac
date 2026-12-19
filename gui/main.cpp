@@ -144,6 +144,13 @@ struct Kept {
     int slot;
 };
 
+struct Image {  // a plane of values as a texture, one texel per grid point
+    unsigned texture;
+    long serial;    // of the picture that is in it
+    double scale;   // what its colours were scaled to
+    bool polarity;  // and which scale of colours it was painted with
+};
+
 struct Panel {  // one plot of observables against time
     bool shown[kNumColumns];
     int slot[kNumColumns];
@@ -186,9 +193,15 @@ struct App {
     long cap;
     double peak;               // largest |value| in the picture
     double scale;              // what the colours are scaled to
-    unsigned texture;
-    long painted;              // the serial of the picture that is in the texture
-    bool painted_polarity;     // and the scale of colours it was painted with
+    Image image;
+
+    // under it, the density of each of the four components on the same points
+    bool parts;
+    double* part;              // 4 x (nu x nv): rho1, rho2, rho3, rho4
+    double weight[4];          // the weight of each component in the whole box
+    double part_peak[4];
+    double part_scale[4];
+    Image part_image[4];
 
     // which moment of the run the picture shows
     long frame;                // a frame of the film, or kNow: the present state
@@ -790,6 +803,7 @@ void picture_update(App& app, const Status& st) {
     View want{};
     want.field = app.field;
     want.frame = app.frame;
+    want.parts = app.parts;
     int active = 0;
     for (int d = 0; d < 3; ++d) {
         want.at[d] = (st.g.n[d] > 1) ? kKeep : 0;
@@ -799,7 +813,7 @@ void picture_update(App& app, const Status& st) {
         if (app.cut < 0 || app.cut >= st.g.n[app.normal]) app.cut = st.g.n[app.normal] / 2;  // the middle
         want.at[app.normal] = app.sum ? kSum : app.cut;
     }
-    if (!app.has_asked || std::memcmp(&want, &app.asked, sizeof want) != 0) {
+    if (!app.has_asked || !view_same(want, app.asked)) {
         session_look(app.session, want);
         app.asked = want;
         app.has_asked = true;
@@ -810,7 +824,8 @@ void picture_update(App& app, const Status& st) {
     // plays, the frame shown is the one asked for a moment ago.
     Session& s = app.session;
     std::lock_guard<std::mutex> hold(s.lock);
-    if (s.has_next || s.ndim == 0 || s.view.field != want.field || std::memcmp(s.view.at, want.at, sizeof want.at) != 0) {
+    if (s.has_next || s.ndim == 0 || s.view.field != want.field || s.view.parts != want.parts
+        || std::memcmp(s.view.at, want.at, sizeof want.at) != 0) {
         app.ndim = 0;  // no picture, or not yet the one asked for
         return;
     }
@@ -830,8 +845,10 @@ void picture_update(App& app, const Status& st) {
         app.values = static_cast<double*>(std::realloc(app.values, n * sizeof(double)));
         app.profile = static_cast<double*>(std::realloc(app.profile, n * sizeof(double)));
         app.coords = static_cast<double*>(std::realloc(app.coords, n * sizeof(double)));
+        app.part = static_cast<double*>(std::realloc(app.part, 4 * n * sizeof(double)));
         app.pixels = static_cast<unsigned char*>(std::realloc(app.pixels, n * 4));
-        if (app.values == nullptr || app.profile == nullptr || app.coords == nullptr || app.pixels == nullptr) {
+        if (app.values == nullptr || app.profile == nullptr || app.coords == nullptr || app.part == nullptr
+            || app.pixels == nullptr) {
             fail("out of memory");
         }
         app.cap = count;
@@ -841,6 +858,16 @@ void picture_update(App& app, const Status& st) {
     for (long i = 0; i < count; ++i) {
         app.peak = std::fmax(app.peak, std::fabs(app.values[i]));
     }
+    if (want.parts) {
+        std::memcpy(app.part, s.parts, 4 * static_cast<std::size_t>(count) * sizeof(double));
+        std::memcpy(app.weight, s.weight, sizeof app.weight);
+        for (int a = 0; a < 4; ++a) {
+            app.part_peak[a] = 0.0;
+            for (long i = 0; i < count; ++i) {
+                app.part_peak[a] = std::fmax(app.part_peak[a], app.part[a * count + i]);
+            }
+        }
+    }
     if (s.ndim == 1) {
         std::memcpy(app.profile, s.profile, static_cast<std::size_t>(count) * sizeof(double));
         for (int i = 0; i < app.nu; ++i) {
@@ -849,28 +876,40 @@ void picture_update(App& app, const Status& st) {
     }
 }
 
-// The plane as an image: one texel per grid point.
-void picture_paint(App& app, bool polarity) {
+// The scale of colours of a plane: it follows the largest value, or is held once it has one.
+double scale_of(double held, double peak, bool follow) {
+    if (peak > 0.0 && (follow || held <= 0.0)) return peak;
+    return (held > 0.0) ? held : 1.0;
+}
+
+// A plane of the picture as an image: painted anew when the picture, its scale
+// or its colours have changed.
+void image_paint(App& app, Image& im, const double* values, double scale, bool polarity) {
+    if (im.texture != 0 && im.serial == app.serial && im.scale == scale && im.polarity == polarity) {
+        return;
+    }
     const Ramp& ramp = polarity ? app.polarity : app.magnitude;
-    const double scale = (app.scale > 0.0) ? app.scale : 1.0;
     const long count = static_cast<long>(app.nu) * app.nv;
     for (long i = 0; i < count; ++i) {
-        const double v = app.values[i] / scale;
+        const double v = values[i] / scale;
         const double x = polarity ? 0.5 + 0.5 * v : v;
         const int k = (x <= 0.0) ? 0 : (x >= 1.0) ? 255 : static_cast<int>(x * 255.0 + 0.5);
         std::memcpy(app.pixels + 4 * i, ramp.rgba[k], 4);
     }
-    if (app.texture == 0) {
-        glGenTextures(1, &app.texture);
-        glBindTexture(GL_TEXTURE_2D, app.texture);
+    if (im.texture == 0) {
+        glGenTextures(1, &im.texture);
+        glBindTexture(GL_TEXTURE_2D, im.texture);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     }
-    glBindTexture(GL_TEXTURE_2D, app.texture);
+    glBindTexture(GL_TEXTURE_2D, im.texture);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, app.nu, app.nv, 0, GL_RGBA, GL_UNSIGNED_BYTE, app.pixels);
+    im.serial = app.serial;
+    im.scale = scale;
+    im.polarity = polarity;
 }
 
 // The detector slab, if it crosses the picture: its two faces, the first one named.
@@ -978,6 +1017,89 @@ void film_strip(App& app, const Status& st) {
     ImGui::EndDisabled();
 }
 
+// The lines of a plot of a run on a line: field `field` of every earlier run on
+// the same axis, each at the frame at[r] of its film and in the colour of its
+// run, then `values`, the same field of the present run.
+void draw_lines(const App& app, const long* at, int overlays, int field, const double* values) {
+    char label[160];
+    for (int r = 0; r < app.nkept; ++r) {
+        if (at[r] < 0) continue;
+        const Kept& k = app.kept[r];
+        std::snprintf(label, sizeof label, "%.30s%s##kept%d", k.label, std::strlen(k.label) > 30 ? "..." : "", r);
+        ImPlot::SetNextLineStyle(rgb(kSeriesColour[k.slot]), 1.5f);
+        ImPlot::PlotLine(label, k.trace.values + (at[r] * kNumFields + field) * k.trace.n, k.trace.n, k.trace.h, k.trace.x0);
+    }
+    if (overlays > 0) std::snprintf(label, sizeof label, "%.30s%s##now", app.label, std::strlen(app.label) > 30 ? "..." : "");
+    else std::snprintf(label, sizeof label, "%s", kFields[field]);
+    ImPlot::SetNextLineStyle(rgb(kSeriesColour[overlays > 0 ? app.slot : 0]), 2.0f);
+    ImPlot::PlotLine(label, app.coords, values, app.nu);
+}
+
+// A plane of the picture in the plot begun: its image and, under the mouse,
+// the point and the value there.
+void draw_plane(const App& app, const Status& st, const Image& im, const double* values, const char* name) {
+    const char* const axes = "xyz";
+    const int a = app.axis[0], b = app.axis[1];
+    // the point (i, j) of the grid is the centre of its cell
+    const ImPlotPoint lo(coord(st.g, a, 0) - 0.5 * st.g.h[a], coord(st.g, b, 0) - 0.5 * st.g.h[b]);
+    const ImPlotPoint hi(lo.x + st.g.L[a], lo.y + st.g.L[b]);
+    ImPlot::SetupAxesLimits(lo.x, hi.x, lo.y, hi.y, app.fit ? ImPlotCond_Always : ImPlotCond_Once);
+    ImPlot::PlotImage("##field", static_cast<ImTextureID>(im.texture), lo, hi, ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
+    if (ImPlot::IsPlotHovered()) {
+        const ImPlotPoint m = ImPlot::GetPlotMousePos();
+        const int i = static_cast<int>(std::floor((m.x - lo.x) / st.g.h[a]));
+        const int j = static_cast<int>(std::floor((m.y - lo.y) / st.g.h[b]));
+        if (i >= 0 && i < app.nu && j >= 0 && j < app.nv) {
+            ImGui::SetTooltip("%c = %.4g   %c = %.4g\n%s = %.6g", axes[a], coord(st.g, a, i), axes[b], coord(st.g, b, j), name,
+                              values[i + static_cast<long>(app.nu) * j]);
+        }
+    }
+}
+
+// Beside the picture (under a line, to the right of a plane), the density of
+// each of the four components on the same points; the four add up to rho. Each
+// has a scale of its own and is named with its weight, the integral of that
+// density over the box - a plane also with the range of its colours, having no
+// axis to read it from. The four are zoomed together.
+void draw_parts(App& app, const Status& st, const long* at, int overlays, float strip) {
+    const bool line = app.ndim == 1;
+    const long count = static_cast<long>(app.nu) * app.nv;
+    if (!ImPlot::BeginSubplots("##parts", 2, 2, ImVec2(-1.0f, -strip),
+                               ImPlotSubplotFlags_NoResize | ImPlotSubplotFlags_LinkAllX | (line ? 0 : ImPlotSubplotFlags_LinkAllY))) {
+        return;
+    }
+    for (int a = 0; a < 4; ++a) {
+        const char* const name = kFields[kFieldComp + a];
+        const double* const values = app.part + a * count;
+        char title[96];
+        if (line) {
+            std::snprintf(title, sizeof title, "%s     n%d = %.4g###part%d", name, a + 1, app.weight[a], a);
+            if (ImPlot::BeginPlot(title, ImVec2(-1.0f, 0.0f), ImPlotFlags_NoLegend)) {
+                const ImPlotAxisFlags fit = app.fit ? ImPlotAxisFlags_AutoFit : 0;
+                ImPlot::SetupAxes(nullptr, nullptr, fit | (a < 2 ? ImPlotAxisFlags_NoTickLabels : 0), fit);
+                draw_lines(app, at, overlays, kFieldComp + a, values);
+                ImPlot::EndPlot();
+            }
+        } else {
+            app.part_scale[a] = scale_of(app.part_scale[a], app.part_peak[a], app.fit);
+            image_paint(app, app.part_image[a], values, app.part_scale[a], false);
+            std::snprintf(title, sizeof title, "%s    n%d = %.4g    0 .. %.3g###part%d", name, a + 1, app.weight[a],
+                          app.part_scale[a], a);
+            // the edge of the box is drawn: zero has the colour of the surface
+            ImPlot::PushStyleVar(ImPlotStyleVar_PlotBorderSize, 1.0f);
+            ImPlot::PushStyleColor(ImPlotCol_PlotBorder, rgb(kEdge));
+            if (ImPlot::BeginPlot(title, ImVec2(-1.0f, 0.0f), ImPlotFlags_Equal | ImPlotFlags_NoLegend)) {
+                ImPlot::SetupAxes(nullptr, nullptr, ImPlotAxisFlags_NoDecorations, ImPlotAxisFlags_NoDecorations);
+                draw_plane(app, st, app.part_image[a], values, name);
+                ImPlot::EndPlot();
+            }
+            ImPlot::PopStyleColor();
+            ImPlot::PopStyleVar();
+        }
+    }
+    ImPlot::EndSubplots();
+}
+
 void panel_picture(App& app, const Status& st, const ImVec2& pos, const ImVec2& size) {
     ImGui::SetNextWindowPos(pos);
     ImGui::SetNextWindowSize(size);
@@ -999,6 +1121,12 @@ void panel_picture(App& app, const Status& st, const ImVec2& pos, const ImVec2& 
     ImGui::Combo("##field", &app.field, kFields, kNumFields);
     help_tip("rho: probability density;  j: probability current density;\ns: spin density, in units of hbar/2;  "
              "rho1..rho4: the density of each of the four components;\nV: the potential");
+    ImGui::SameLine();
+    ImGui::Checkbox("components", &app.parts);
+    help_tip("beside the picture, the density of each of the four components of the wave function:\n"
+             "rho = rho1 + rho2 + rho3 + rho4. Each has a scale of its own and is named with its weight,\n"
+             "the integral of that density over the box (the columns n1..n4); on a plane, also with\n"
+             "the range of its colours");
     const bool solid = alive && st.g.n[0] > 1 && st.g.n[1] > 1 && st.g.n[2] > 1;
     if (solid) {
         ImGui::SameLine();
@@ -1028,14 +1156,18 @@ void panel_picture(App& app, const Status& st, const ImVec2& pos, const ImVec2& 
     // everything but the density and the densities of the components has a sign
     const bool polarity = app.field != 0 && !(app.field >= kFieldComp && app.field < kFieldV);
     const float strip = ImGui::GetFrameHeightWithSpacing();  // kept free under the picture for the film
+    // the picture takes the room above the film, or shares it with the components:
+    // a line has them under it, a plane beside it
+    const ImVec2 room = ImGui::GetContentRegionAvail();
+    const float tall = (app.parts && app.ndim == 1) ? std::floor(0.42f * (room.y - strip)) : -strip;
+    long at[kMaxKept];  // a line: the frame of each earlier run that is drawn beside the present one
+    int overlays = 0;
     if (app.ndim == 0) {
         ImGui::TextDisabled(alive ? "..." : "the wave function of the run appears here");
     } else if (app.ndim == 1) {
         // a line: the field, and the potential under it on the same coordinate. The
         // earlier runs on the same axis are drawn too, each at the frame of its film
         // nearest to the moment shown and in the colour of its run.
-        long at[kMaxKept];
-        int overlays = 0;
         bool kept_v = false;
         for (int r = 0; r < app.nkept; ++r) {
             const Trace& tr = app.kept[r].trace;
@@ -1052,23 +1184,12 @@ void panel_picture(App& app, const Status& st, const ImVec2& pos, const ImVec2& 
         float ratios[2] = {3.0f, 1.0f};
         char xlabel[2] = {axes[app.axis[0]], '\0'};
         char label[160];
-        if (ImPlot::BeginSubplots("##line", with_v ? 2 : 1, 1, ImVec2(-1.0f, -strip),
+        if (ImPlot::BeginSubplots("##line", with_v ? 2 : 1, 1, ImVec2(-1.0f, tall),
                                   ImPlotSubplotFlags_LinkAllX | ImPlotSubplotFlags_NoResize, ratios)) {
             const ImPlotAxisFlags fit = app.fit ? ImPlotAxisFlags_AutoFit : 0;
             if (ImPlot::BeginPlot("##field", ImVec2(-1.0f, 0.0f), overlays > 0 ? 0 : ImPlotFlags_NoLegend)) {
                 ImPlot::SetupAxes(with_v ? nullptr : xlabel, kFields[app.field], fit | (with_v ? ImPlotAxisFlags_NoTickLabels : 0), fit);
-                for (int r = 0; r < app.nkept; ++r) {
-                    if (at[r] < 0) continue;
-                    const Kept& k = app.kept[r];
-                    std::snprintf(label, sizeof label, "%.30s%s##kept%d", k.label, std::strlen(k.label) > 30 ? "..." : "", r);
-                    ImPlot::SetNextLineStyle(rgb(kSeriesColour[k.slot]), 1.5f);
-                    ImPlot::PlotLine(label, k.trace.values + (at[r] * kNumFields + app.field) * k.trace.n, k.trace.n,
-                                     k.trace.h, k.trace.x0);
-                }
-                if (overlays > 0) std::snprintf(label, sizeof label, "%.30s%s##now", app.label, std::strlen(app.label) > 30 ? "..." : "");
-                else std::snprintf(label, sizeof label, "%s", kFields[app.field]);
-                ImPlot::SetNextLineStyle(rgb(kSeriesColour[overlays > 0 ? app.slot : 0]), 2.0f);
-                ImPlot::PlotLine(label, app.coords, app.values, app.nu);
+                draw_lines(app, at, overlays, app.field, app.values);
                 draw_detector(st, app.axis, 1);
                 ImPlot::EndPlot();
             }
@@ -1090,39 +1211,24 @@ void panel_picture(App& app, const Status& st, const ImVec2& pos, const ImVec2& 
             ImPlot::EndSubplots();
         }
     } else {
-        const double before = app.scale;
-        if (app.fit && app.peak > 0.0) app.scale = app.peak;
-        if (app.scale <= 0.0) app.scale = (app.peak > 0.0) ? app.peak : 1.0;
-        if (app.painted != app.serial || app.painted_polarity != polarity || before != app.scale) {
-            picture_paint(app, polarity);
-            app.painted = app.serial;
-            app.painted_polarity = polarity;
-        }
-        const int a = app.axis[0], b = app.axis[1];
-        // the point (i, j) of the grid is the centre of its cell
-        const ImPlotPoint lo(coord(st.g, a, 0) - 0.5 * st.g.h[a], coord(st.g, b, 0) - 0.5 * st.g.h[b]);
-        const ImPlotPoint hi(lo.x + st.g.L[a], lo.y + st.g.L[b]);
+        app.scale = scale_of(app.scale, app.peak, app.fit);
+        image_paint(app, app.image, app.values, app.scale, polarity);
         const float bar = ImGui::GetFontSize() * 6.0f;
-        char xlabel[2] = {axes[a], '\0'}, ylabel[2] = {axes[b], '\0'};
-        if (ImPlot::BeginPlot("##plane", ImVec2(-bar, -strip), ImPlotFlags_Equal | ImPlotFlags_NoLegend)) {
+        char xlabel[2] = {axes[app.axis[0]], '\0'}, ylabel[2] = {axes[app.axis[1]], '\0'};
+        if (ImPlot::BeginPlot("##plane", ImVec2(app.parts ? std::floor(0.5f * room.x) - bar : -bar, tall),
+                              ImPlotFlags_Equal | ImPlotFlags_NoLegend)) {
             ImPlot::SetupAxes(xlabel, ylabel, ImPlotAxisFlags_NoGridLines, ImPlotAxisFlags_NoGridLines);
-            ImPlot::SetupAxesLimits(lo.x, hi.x, lo.y, hi.y, app.fit ? ImPlotCond_Always : ImPlotCond_Once);
-            ImPlot::PlotImage("##field", static_cast<ImTextureID>(app.texture), lo, hi, ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
+            draw_plane(app, st, app.image, app.values, kFields[app.field]);
             draw_detector(st, app.axis, 2);
-            if (ImPlot::IsPlotHovered()) {
-                const ImPlotPoint m = ImPlot::GetPlotMousePos();
-                const int i = static_cast<int>(std::floor((m.x - lo.x) / st.g.h[a]));
-                const int j = static_cast<int>(std::floor((m.y - lo.y) / st.g.h[b]));
-                if (i >= 0 && i < app.nu && j >= 0 && j < app.nv) {
-                    ImGui::SetTooltip("%c = %.4g   %c = %.4g\n%s = %.6g", axes[a], coord(st.g, a, i), axes[b], coord(st.g, b, j),
-                                      kFields[app.field], app.values[i + static_cast<long>(app.nu) * j]);
-                }
-            }
             ImPlot::EndPlot();
         }
         ImGui::SameLine();
-        ImPlot::ColormapScale(kFields[app.field], polarity ? -app.scale : 0.0, app.scale, ImVec2(bar - 8.0f, -strip), "%.3g", 0,
+        ImPlot::ColormapScale(kFields[app.field], polarity ? -app.scale : 0.0, app.scale, ImVec2(bar - 8.0f, tall), "%.3g", 0,
                               polarity ? app.polarity.map : app.magnitude.map);
+        if (app.parts) ImGui::SameLine();
+    }
+    if (app.parts && app.ndim != 0) {
+        draw_parts(app, st, at, overlays, strip);
     }
     film_strip(app, st);
     ImGui::End();
@@ -1330,7 +1436,6 @@ int main(int argc, char** argv) {
     app.cfg = config_default();
     app.fit = true;
     app.sum = true;
-    app.painted = -1;
     app.cut = -1;
     app.frame = kNow;
     app.seconds = 6.0f;
@@ -1489,6 +1594,7 @@ int main(int argc, char** argv) {
     std::free(app.values);
     std::free(app.profile);
     std::free(app.coords);
+    std::free(app.part);
     std::free(app.pixels);
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplSDL2_Shutdown();

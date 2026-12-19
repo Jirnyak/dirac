@@ -173,7 +173,10 @@ command line, and the same config files, loaded and saved. On the right, the
 wave function of the run - any of `rho`, `j`, `s`, the densities `rho1..rho4`
 of the four components, or `V`, on the line of a 1D
 grid, the plane of a 2D grid, or a plane through a 3D grid (cut at a point or
-integrated across) - and two plots of the observables against time. At the
+integrated across) - and two plots of the observables against time. With
+`components` the densities of the four components, which add up to `rho`, are
+drawn beside the picture on the same points (under a line, to the right of a
+plane): each on a scale of its own and named with its weight, `n1..n4`. At the
 start the plots show the conservation laws: the norm and the energy, each as
 its change since `t = 0` (the box `change since t = 0`; `columns` puts any
 other observable there).
