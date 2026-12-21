@@ -11,12 +11,13 @@
 
 namespace dirac {
 
-inline const Law kLaws[] = {
+inline constexpr Law kLaws[] = {
     kLawLine,
     kLawCos,
     kLawPulse,
     kLawRamp,
 };
 constexpr int kNumLaws = static_cast<int>(sizeof(kLaws) / sizeof(kLaws[0]));
+static_assert(forms_ok(kLaws), "a law names as many parameters as it says, and no two laws share a name");
 
 }  // namespace dirac

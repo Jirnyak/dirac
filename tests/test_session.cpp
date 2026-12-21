@@ -66,8 +66,23 @@ Stage stage_of(Session& s) {
     return s.has_next ? Stage::Empty : s.stage;
 }
 
+// A wait ends: a session that does not get where it is expected within kPatience
+// is reported and the program stops, where a loop without a limit would stand
+// for ever on a stage that never comes. The whole program takes about six
+// seconds; the limit is ten times that.
+constexpr double kPatience = 60.0;
+
+void out_of_patience(const char* waited_for) {
+    std::fprintf(stderr, "test_session: no %s within %g seconds\n", waited_for, kPatience);
+    std::exit(1);
+}
+
 void wait_for(Session& s, Stage stage) {
+    const auto begin = std::chrono::steady_clock::now();
     while (stage_of(s) != stage) {
+        if (std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count() > kPatience) {
+            out_of_patience("stage that was waited for");
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
 }
@@ -75,10 +90,14 @@ void wait_for(Session& s, Stage stage) {
 // Asks for a picture and waits until it is the one published.
 void look_and_wait(Session& s, const View& view) {
     session_look(s, view);
+    const auto begin = std::chrono::steady_clock::now();
     for (;;) {
         {
             std::lock_guard<std::mutex> hold(s.lock);
             if (!s.look_changed && view_same(s.view, view)) return;
+        }
+        if (std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count() > kPatience) {
+            out_of_patience("picture that was asked for");
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
@@ -138,7 +157,10 @@ int main() {
     // like Running, may come and go between two looks at the session)
     session_start(s, cfg_bound);
     session_pause(s, true);
-    while (stage_of(s) == Stage::Empty) {
+    for (const auto begin = std::chrono::steady_clock::now(); stage_of(s) == Stage::Empty;) {
+        if (std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count() > kPatience) {
+            out_of_patience("run that was started");
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
     const bool half_way = stage_of(s) != Stage::Finished;

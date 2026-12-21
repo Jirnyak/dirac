@@ -1,0 +1,27 @@
+# Wrong lines for tools/mutate.sh: one line, one mutation of the engine.
+#
+#   name @ what it breaks @ file @ sed -E script that puts the wrong line in
+#
+# A mutation is one line of the source made wrong in a way that still builds.
+# When the line it changes is rewritten, mutate.sh says that the mutation no
+# longer applies, and its script is brought up to date here.
+scalar_sign @ the scalar part acts on the lower components with the sign of V @ src/split.hpp @ s#const double sign = \(p\.equation == kDirac\) \? -1\.0 : 1\.0;#const double sign = 1.0;#
+uneven_halves @ the two halves of the local step are 0.6 and 0.4 of the step @ src/split.hpp @ s#double lost = local_step\(g, p, M, 0\.5 \* dt, psi\);#double lost = local_step(g, p, M, 0.6 * dt, psi);#;s#lost \+= local_step\(g, p, M, 0\.5 \* dt, psi\);#lost += local_step(g, p, M, 0.4 * dt, psi);#
+sigma_y_sign @ sigma_y has the other sign in sigma.q @ src/kinetic.hpp @ s#oa = q\[2\] \* a \+ cplx\{q\[0\], -q\[1\]\} \* b;#oa = q[2] * a + cplx{q[0], q[1]} * b;#;s#ob = cplx\{q\[0\], q\[1\]\} \* a - q\[2\] \* b;#ob = cplx{q[0], -q[1]} * a - q[2] * b;#
+kernel_modulus @ the kernel of T is applied without the correction of its modulus @ src/kinetic.hpp @ s#const double rho = rotation_correction\(cs, sn, q, mc2\);#const double rho = 0.0 * rotation_correction(cs, sn, q, mc2);#
+nyquist @ the Nyquist mode keeps its wavenumber @ src/core.hpp @ s#if \(g\.n\[d\] == 1 \|\| 2 \* j == g\.n\[d\]\) \{#if (g.n[d] == 1) {#
+far_cell @ the mean position counts the far cell of the torus on one side only @ src/observe.hpp @ s#m1\[d\] \+= rho \* wrap_cell\(#m1[d] += rho * wrap(#
+current_hbar @ the Schroedinger current lacks hbar @ src/observe.hpp @ s#out\[i\] = p\.hbar \* s / p\.m;#out[i] = s / p.m;#
+kinetic_rest @ the kinetic energy takes the rest energy off the lower weight once, not twice @ src/observe.hpp @ s#kin \+= 2\.0 \* \(cross - mc2 \* lo\);#kin += 2.0 * cross - mc2 * lo;#
+step_start @ a potential that varies is taken at the start of the step, not its middle @ src/run.hpp @ s#run_potential\(r, \(static_cast<double>\(r\.step\) \+ 0\.5\) \* r\.dt\);#run_potential(r, static_cast<double>(r.step) * r.dt);#
+free_solutions @ the free solutions are taken to components with the other sign @ src/kinetic.hpp @ s#const double t = to_components \? s / \(E \+ mc2\) : -\(s / \(E \+ mc2\)\);#const double t = to_components ? -(s / (E + mc2)) : s / (E + mc2);#
+rate_of_v_plus_s @ the first-order spin-orbit rate takes V + S @ src/observe.hpp @ s#\(S != nullptr\) \? V\[i\] - S\[i\] : V\[i\]#(S != nullptr) ? V[i] + S[i] : V[i]#
+absorbed_count @ what is counted as absorbed is 2 (1 - d) rho @ src/split.hpp @ s#lost \+= rho \* \(1\.0 - damp\) \* \(1\.0 \+ damp\);#lost += rho * (1.0 - damp) * 2.0;#
+fourier_factors @ the factors of the Fourier transform are cos and sin taken directly @ src/fft.hpp @ s#return \(j < quarter\) \? cplx\{c, -s\} : cplx\{0\.0 - s, -c\};#(void)c; (void)s; return expi(-2.0 * kPi * static_cast<double>(j) / static_cast<double>(n));#
+unit_correction @ a factor of modulus one is applied without its correction @ src/core.hpp @ s#const double tr = z\.re \* u\.lo\.re - z\.im \* u\.lo\.im;#const double tr = 0.0 * (z.re * u.lo.re - z.im * u.lo.im);#;s#const double ti = z\.re \* u\.lo\.im \+ z\.im \* u\.lo\.re;#const double ti = 0.0 * (z.re * u.lo.im + z.im * u.lo.re);#
+vary_first_term @ vary acts on the first term, not on the one above it @ src/params.hpp @ s#PotTerm& term = c\.pot\[c\.npot - 1\];#PotTerm\& term = c.pot[0];#
+step_rule_rows @ the rule of the step looks at the output rows only @ src/run.hpp @ s#if \(!r\.varies \|\| r\.steps == looked_at\) \{#if (true) {#
+schroedinger_mass @ the Schroedinger kinetic energy is p^2 / m @ src/kinetic.hpp @ s#const double T = \(q\[0\] \* q\[0\] \+ q\[1\] \* q\[1\] \+ q\[2\] \* q\[2\]\) / \(2\.0 \* mc2\);#const double T = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]) / mc2;#
+detector_cell @ the detector slab holds one cell more @ src/observe.hpp @ s#\(k >= jlo && k < jhi\) : \(k >= jlo \|\| k < jhi\);#(k >= jlo \&\& k <= jhi) : (k >= jlo || k <= jhi);#
+laws_do_not_add @ of two laws on one parameter the last one wins @ src/potential.hpp @ s#p\[t\.vary\[k\]\.par\] \+= t\.vary\[k\]\.law->value\(time, t\.vary\[k\]\.p\);#p[t.vary[k].par] = t.p[t.vary[k].par] + t.vary[k].law->value(time, t.vary[k].p);#
+envelope_norm @ the envelope of a packet is not normalised before it is added @ src/packet.hpp @ s#const double s = 1\.0 / std::sqrt\(sum \* g\.dV\);#const double s = 1.0 + 0.0 * sum;#

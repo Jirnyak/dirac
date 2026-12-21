@@ -1,0 +1,44 @@
+# The runs that tools/same.sh makes: one line, one run.
+#
+#   name | config in configs/, or - for none | options after it
+#
+# Every shipped config is here (same.sh refuses to go on if one is missing),
+# most with a shorter span so that the whole list takes about a minute. After
+# them come runs that no shipped config makes: both equations, every part of
+# the local term, a potential that varies, three dimensions. SNAP stands for
+# the file that takes the fields of the final state.
+free|free|
+moving|moving|
+barrier|barrier|--span 2 --rows 20
+barrier_at_the_step_of_the_rule|barrier|--dt auto --span 0.05 --rows 5
+barrier_schroedinger|barrier|--equation schroedinger --span 2 --rows 20 --probe-axis z --probe-lo 3 --probe-hi 40
+square|square|--span 2 --rows 20
+square_schroedinger|square|--equation schroedinger --span 2 --rows 20
+fast|fast|
+fast_schroedinger|fast|--equation schroedinger
+fast_barrier|fast_barrier|
+klein|klein|--span 0.01 --rows 20
+wall|wall|--span 0.01 --rows 20
+absorber|absorber|--span 12 --rows 24
+absorber_schroedinger|absorber|--equation schroedinger --span 12 --rows 24
+moving_barrier|moving_barrier|--span 12 --rows 60
+moving_barrier_dirac|moving_barrier|--equation dirac --span 1 --rows 10
+two_packets|two_packets|
+zitterbewegung|zitterbewegung|
+well|well|
+well_spin_in_the_plane|well|--spinor 1 1 0 0 --snap SNAP
+flyby|flyby|--span 0.6 --rows 6
+ring_core|ring_core|--span 0.2 --rows 20
+ring_current|ring_current|
+helix_spin|helix_spin|--span 0.4 --rows 4
+ring_in_a_well_filtered|-|--n 32 32 1 --L 16 16 1 --c 5 --pot gauss height=-9 w=1 --packet ring w=0.4 M=1 --filter-tau 0.5 --filter-passes 1 --probe-axis x --probe-lo 2 --probe-hi 6 --span 0.05 --rows 2
+well_schroedinger_2d|-|--equation schroedinger --n 32 32 1 --L 16 16 1 --pot gauss height=-9 w=1 --k0 1 0 0 --spinor 1 i 0 0 --probe-axis x --probe-lo 2 --probe-hi 6 --span 0.05 --rows 2
+four_amplitudes|-|--n 1 1 64 --L 1 1 40 --c 10 --spinor 1 -0.5i 0.25+0.5i 0 --basis components --pot gauss height=1 w=1 --span 0.1 --rows 2
+scalar_that_moves_and_absorber|-|--n 1 1 64 --L 1 1 40 --c 10 --k0 0 0 1 --scalar gauss height=2 w=1 z0=3 --vary z0 line rate=-1 --absorb slab height=1 w=2 s0=20 len=6 --span 0.2 --rows 2
+slab_that_moves_and_rises|-|--n 1 1 64 --L 1 1 40 --c 10 --k0 0 0 1 --pot slab height=1 w=1 len=4 s0=5 --vary s0 line rate=-1 --vary height ramp to=0.5 T=0.1 --span 0.2 --rows 2
+tube_3d_with_a_scalar_hill|-|--n 16 16 32 --L 8 8 16 --c 10 --r0 1 0 0 --k0 0 0.3 1 --spinor 1 1 0 0 --packet gauss wx=0.8 wy=0.8 wz=1 --pot tube height=-3 w=1 x0=1 --scalar gauss height=0.5 w=1 --span 0.5 --rows 5 --probe-axis z --probe-lo 2 --probe-hi 6 --snap SNAP
+pulse_and_breathing_width|-|--n 1 1 256 --L 1 1 40 --c 10 --k0 0 0 1 --pot gauss height=0 w=1 --vary height pulse amp=50 t0=0.05 T=0.02 --vary w cos amp=0.1 omega=30 --span 0.2 --rows 40
+pulse_between_two_rows|-|--n 1 1 256 --L 1 1 40 --c 10 --k0 0 0 1 --pot gauss height=0 w=1 --vary height pulse amp=500 t0=0.05 T=0.005 --span 0.2 --rows 2
+law_on_the_second_term|-|--n 1 1 256 --L 1 1 40 --c 10 --k0 0 0 1 --pot gauss height=0.5 w=1 z0=4 --pot slab height=1 w=1 len=2 s0=-4 --vary s0 line rate=2 --span 0.5 --rows 5
+two_laws_on_one_parameter|-|--n 1 1 256 --L 1 1 40 --c 10 --k0 0 0 1 --pot gauss height=1 w=1 z0=3 --vary z0 line rate=-2 --vary z0 cos amp=0.5 omega=8 --span 0.5 --rows 5
+other_units|-|--equation schroedinger --hbar 0.7 --m 1.3 --n 1 1 256 --L 1 1 40 --k0 0 0 2 --pot gauss height=1 w=1 z0=4 --probe-axis z --probe-lo 5 --probe-hi 15 --span 3 --rows 6

@@ -64,6 +64,8 @@ inline constexpr Part kParts[kNumParts] = {
     {"scalar", "S", "scalar potential S: an energy added to the rest energy, beta (m c^2 + S)"},
     {"absorb", "W", "absorbing potential W >= 0: the density falls at the rate 2 W / hbar"},
 };
+static_assert(same_text(kParts[kPartV].symbol, "V") && same_text(kParts[kPartS].symbol, "S") && same_text(kParts[kPartW].symbol, "W"),
+              "kPartV, kPartS and kPartW are the rows of kParts");
 
 // The local term on the grid: one real field per part, nullptr where the part
 // has no terms (it is zero there). V is always there.

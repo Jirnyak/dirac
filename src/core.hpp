@@ -26,6 +26,16 @@ constexpr double kPi = 3.14159265358979323846;
     std::exit(2);
 }
 
+// Whether two texts are the same. The compiler can evaluate it, so a rule about
+// names can be a static_assert where the names stand.
+constexpr bool same_text(const char* a, const char* b) {
+    while (*a != '\0' && *a == *b) {
+        ++a;
+        ++b;
+    }
+    return *a == *b;
+}
+
 // ---------------------------------------------------------------- complex
 
 struct cplx {

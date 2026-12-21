@@ -189,12 +189,15 @@ Packet packet_make(const char* name) {
     }
     return packet_of(shape);
 }
-void packet_init(const Grid& g, const Params& p, const Fft& fft, const Packet& pk, Field4& psi) {
-    const char* why = packet_fill(g, p, fft, &pk, 1, psi);
+void packets_init(const Grid& g, const Params& p, const Fft& fft, const Packet* pk, int npk, Field4& psi) {
+    const char* why = packet_fill(g, p, fft, pk, npk, psi);
     if (why != nullptr) {
-        std::printf("test: packet '%s': %s\n", pk.shape->form.name, why);
+        std::printf("test: packet '%s': %s\n", pk[0].shape->form.name, why);
         std::exit(1);
     }
+}
+void packet_init(const Grid& g, const Params& p, const Fft& fft, const Packet& pk, Field4& psi) {
+    packets_init(g, p, fft, &pk, 1, psi);
 }
 // Exact evolution over any time t when V = 0: one kinetic step of length t.
 void free_propagate(const Grid& g, const Params& p, const Fft& fft, double t, Field4& psi) {
@@ -207,16 +210,6 @@ double negative_energy_weight(const Grid& g, const Params& p, const Fft& fft, co
     return observe_k(g, p, fft, psi, work).p_minus;
 }
 
-// A configuration as config_write writes it, in a string (empty if it cannot be had).
-void config_text(const Config& c, char* out, std::size_t cap) {
-    out[0] = '\0';
-    std::FILE* f = std::tmpfile();
-    if (f == nullptr) return;
-    config_write(f, c, "");
-    std::rewind(f);
-    out[std::fread(out, 1, cap - 1, f)] = '\0';
-    std::fclose(f);
-}
 PotTerm pot_term(const char* name) {
     const PotShape* shape = module_find(kShapes, name);
     if (shape == nullptr) {
@@ -841,7 +834,7 @@ void test_spin_orbit_2d() {
 // ================================================================ potentials
 
 void test_helix_geometry() {
-    section("9. Potentials: helix geometry and handedness, sum of named terms");
+    section("9. The helix: where the channel runs, and its handedness");
     const int n[3] = {32, 32, 32};
     const double L[3] = {16.0, 16.0, 16.0};
     const Grid g = grid_make(n, L);
@@ -871,50 +864,6 @@ void test_helix_geometry() {
     below("deepest point of every z-slice sits on the helix (grid spacing 0.5)", worst_track, 0.5);
     below("V_right(x, y, z) - V_left(x, -y, z)", worst_mirror, 1e-14);
 
-    // terms add up, and a tube along z is the same at every z
-    double* Vs = static_cast<double*>(std::calloc(static_cast<std::size_t>(g.N), sizeof(double)));
-    double* Vt = static_cast<double*>(std::calloc(static_cast<std::size_t>(g.N), sizeof(double)));
-    const PotTerm well = term("gauss", {{"height", 0.7}, {"w", 1.1}, {"x0", 2.0}, {"z0", -3.0}});
-    const PotTerm tube = term("tube", {{"height", -2.0}, {"w", 1.3}, {"axis", 2.0}, {"x0", 1.0}, {"y0", -1.0}});
-    potential_init(g, pot, Vs);  // the left-handed helix from above
-    potential_init(g, well, Vs);
-    potential_init(g, tube, Vs);
-    potential_init(g, tube, Vt);
-    double worst_sum = 0.0, worst_tube = 0.0;
-    for (int iz = 0; iz < 32; ++iz)
-        for (int iy = 0; iy < 32; ++iy)
-            for (int ix = 0; ix < 32; ++ix) {
-                const long i = ix + 32 * iy + 1024 * iz;
-                const double x[3] = {coord(g, 0, ix), coord(g, 1, iy), coord(g, 2, iz)};
-                const double dx = wrap(g, 0, x[0] - 2.0), dy = wrap(g, 1, x[1]), dz = wrap(g, 2, x[2] + 3.0);
-                const double ref_well = 0.7 * std::exp(-(dx * dx + dy * dy + dz * dz) / (2.0 * 1.1 * 1.1));
-                worst_sum = std::fmax(worst_sum, std::fabs(Vs[i] - (Vl[i] + ref_well + Vt[i])));
-                worst_tube = std::fmax(worst_tube, std::fabs(Vt[i] - Vt[ix + 32 * iy]));
-            }
-    below("three terms add up to helix + explicit Gaussian + tube", worst_sum, 1e-14);
-    below("tube along z does not depend on z", worst_tube, 1e-15);
-
-    // slab across z: flat top V0 tanh(len / 2w) at its centre, nothing far away, same at every (x, y)
-    std::memset(Vt, 0, static_cast<std::size_t>(g.N) * sizeof(double));
-    potential_init(g, term("slab", {{"height", 0.5}, {"w", 0.4}, {"s0", 1.0}, {"len", 6.0}}), Vt);
-    double worst_slab = 0.0;
-    for (long i = 0; i < g.N; ++i) worst_slab = std::fmax(worst_slab, std::fabs(Vt[i] - Vt[(i / 1024) * 1024]));
-    below("slab across z does not depend on x, y", worst_slab, 1e-15);
-    below("slab: value at its centre - V0 tanh(len / 2w)", Vt[1024 * 18] - 0.5 * std::tanh(6.0 / 0.8), 1e-15);
-    below("slab: value at the middle of an edge - V0 / 2", Vt[1024 * 24] - 0.25 * std::tanh(6.0 / 0.4), 1e-15);
-    below("slab: value on the far side of the box", Vt[1024 * 2], 1e-9);
-
-    // soft-core Coulomb: -Z/a at the centre, -Z / sqrt(d^2 + a^2) elsewhere
-    std::memset(Vt, 0, static_cast<std::size_t>(g.N) * sizeof(double));
-    potential_init(g, term("coulomb", {{"Z", 3.0}, {"a", 0.25}, {"x0", 1.0}}), Vt);
-    below("coulomb: value at the centre + Z/a", Vt[18 + 32 * 16 + 1024 * 16] + 3.0 / 0.25, 1e-13);
-    below("coulomb: value at distance 5 along y + Z / sqrt(25 + a^2)",
-          Vt[18 + 32 * 26 + 1024 * 16] + 3.0 / std::sqrt(25.0 + 0.0625), 1e-13);
-    PotTerm probe = pot_term("tube");
-    report(!form_set(probe.shape->form, probe.p, "pitch", 1.0) && form_set(probe.shape->form, probe.p, "w", 2.0) && probe.p[1] == 2.0,
-           "a parameter is set by name; a name the shape lacks is refused", 1.0, "==", 1.0);
-    std::free(Vs);
-    std::free(Vt);
     std::free(Vr);
     std::free(Vl);
 }
@@ -1226,32 +1175,6 @@ double gauss_average(double k0, double sk, Fn fn) {
 
 void test_initial_condition() {
     section("12. The initial condition: four amplitudes, as components and as free solutions");
-    {
-        // how a complex amplitude is written in a config file
-        const struct {
-            const char* text;
-            double re, im;
-        } good[] = {{"1", 1, 0},       {"-0.5", -0.5, 0}, {"i", 0, 1},          {"-i", 0, -1},
-                    {"+i", 0, 1},      {"2i", 0, 2},      {"1+2i", 1, 2},       {"0.5-i", 0.5, -1},
-                    {"1+i", 1, 1},     {"-2.5i", 0, -2.5}, {"-3e-1+2.5e2i", -0.3, 250}, {"1e2-1e-2i", 100, -0.01}};
-        const char* bad[] = {"", "x", "+", "1+", "1+2", "2i3", "1 +i", "i1", "1+2j", "1+2i+3"};
-        double worst = 0.0;
-        for (const auto& e : good) {
-            cplx z{9.0, 9.0};
-            worst = std::fmax(worst, parse_complex(e.text, z) ? std::fabs(z.re - e.re) + std::fabs(z.im - e.im) : 1.0);
-            char text[64];
-            complex_format(cplx{e.re, e.im}, text, sizeof text);  // and back through the writer
-            worst = std::fmax(worst, parse_complex(text, z) ? std::fabs(z.re - e.re) + std::fabs(z.im - e.im) : 1.0);
-        }
-        int accepted = 0;
-        for (const char* text : bad) {
-            cplx z{};
-            accepted += parse_complex(text, z) ? 1 : 0;
-        }
-        below("complex amplitudes 1, -i, 2i, 1+2i, 0.5-i, ...: read value - written value", worst, 1e-15);
-        below("malformed amplitudes accepted (of 10)", accepted, 0.5);
-    }
-
     const Params p = {1.0, 1.0, 5.0};  // strongly relativistic: p ~ m c
     Sim s = sim_make(32, 32, 32, 16.0, 16.0, 16.0, p);
     Packet pk = gauss({0.5, -1.0, 0.25}, {1.0, 0.8, 1.2}, {2.0, -1.0, 1.5}, {0, 0, 1}, false);
@@ -1344,20 +1267,6 @@ void test_initial_condition() {
                     o0.comp[0], o0.comp[1], o0.comp[2], o0.comp[3], o1.comp[0], o1.comp[1], o1.comp[2], o1.comp[3]);
         below("1D, spin up: weight of psi3 at the start - <(E - m c^2) / 2E>", o0.comp[2] - small, 1e-14);
         below("        after the barrier: weight of psi2 and psi4", o1.comp[1] + o1.comp[3], 1e-300);
-        sim_free(m);
-    }
-    {
-        // what cannot be an initial condition is refused with a reason
-        Sim m = sim_make(1, 1, 64, 1, 1, 32.0, Params{1.0, 1.0, 10.0});
-        Packet q = packet_make("gauss");
-        q.spinor[0] = cplx{0.0, 0.0};
-        below("a spinor of four zeros is refused", packet_fill(m.g, m.p, m.fft, &q, 1, m.psi) != nullptr ? 0.0 : 1.0, 0.5);
-        q.spinor[2] = cplx{1.0, 0.0};
-        below("        (0, 0, 1, 0) is accepted by the Dirac equation",
-              packet_fill(m.g, m.p, m.fft, &q, 1, m.psi) == nullptr ? 0.0 : 1.0, 0.5);
-        m.p.equation = kSchroedinger;
-        below("        and refused by the Schroedinger equation, which has two components",
-              packet_fill(m.g, m.p, m.fft, &q, 1, m.psi) != nullptr ? 0.0 : 1.0, 0.5);
         sim_free(m);
     }
     {
@@ -1639,7 +1548,7 @@ void test_sum_of_packets() {
                         gauss({0, 0, z0}, {1, 1, sigma}, {0, 0, -k0}, {0, 0, 1}, true)};
         pk[0].spinor[0] = cplx{a.real(), a.imag()};
         pk[1].spinor[0] = cplx{b.real(), b.imag()};
-        const char* why = packet_fill(s.g, s.p, s.fft, pk, 2, s.psi);
+        packets_init(s.g, s.p, s.fft, pk, 2, s.psi);
         free_propagate(s.g, s.p, s.fft, T, s.psi);
         double norm = 0.0, cross = 0.0, diff = 0.0;
         for (int iz = 0; iz < s.g.n[2]; ++iz) {
@@ -1655,8 +1564,7 @@ void test_sum_of_packets() {
             diff += std::norm(Z(s.psi.c[0][iz]) - ref) * s.g.dV;
         }
         std::printf("       at T = %.0f the interference term carries %.3f of the density\n", T, cross / norm);
-        below("two packets, amplitudes 1 and 0.5i: refused?", why == nullptr ? 0.0 : 1.0, 0.5);
-        below("        |psi - (a psi_a + b psi_b) / N|, L2, against the closed forms", std::sqrt(diff), 1e-12);
+        below("two packets, amplitudes 1 and 0.5i: |psi - (a psi_a + b psi_b) / N|, L2, against the closed forms", std::sqrt(diff), 1e-12);
         between("        the state tested interferes: |2 Re psi_a* psi_b| / |psi|^2", cross / norm, 0.1, 1.0);
         sim_free(s);
     }
@@ -1671,7 +1579,7 @@ void test_sum_of_packets() {
         Packet pk[2] = {gauss({0, 0, -10.0}, {1, 1, sigma}, {0, 0, 1.0}, {0, 0, 1}, true),
                         gauss({0, 0, 10.0}, {1, 1, sigma}, {0, 0, -1.0}, {0, 0, -1}, false)};
         for (int c = 0; c < 4; ++c) pk[1].spinor[c] = std::sqrt(3.0) * pk[1].spinor[c];
-        const char* why = packet_fill(s.g, s.p, s.fft, pk, 2, s.psi);
+        packets_init(s.g, s.p, s.fft, pk, 2, s.psi);
         double left = 0.0;
         for (int iz = 0; iz < s.g.n[2]; ++iz) {
             if (coord(s.g, 2, iz) < 0.0) {
@@ -1682,8 +1590,7 @@ void test_sum_of_packets() {
         auto E = [&](double kz) { return std::sqrt(p.c * p.c * kz * kz + mc2 * mc2); };
         const double pm_b = gauss_average(-1.0, sk, [&](double kz) { return (E(kz) - mc2) / (2.0 * E(kz)); });
         const double t_a = gauss_average(1.0, sk, [&](double kz) { return E(kz) - mc2; });
-        below("weights 1 and 3, energy and components basis: refused?", why == nullptr ? 0.0 : 1.0, 0.5);
-        below("        probability at z < 0 - 1/4", left - 0.25, 1e-10);  // tails across z = 0: ~3e-12
+        below("weights 1 and 3, energy and components basis: probability at z < 0 - 1/4", left - 0.25, 1e-10);  // tails across z = 0: ~3e-12
         below("        mean spin - (1 - 3) / 4", k.mean_spin[2] + 0.5, 1e-14);
         below("        P_minus - (3/4) <(E - m c^2) / 2E> of the second", k.p_minus - 0.75 * pm_b, 1e-12);
         below("        kinetic - (1/4) <E - m c^2> of the first (the second has none)", k.kinetic - 0.25 * t_a, 1e-12);
@@ -1722,53 +1629,6 @@ void test_sum_of_packets() {
         field4_free(one[0]);
         field4_free(one[1]);
         sim_free(s);
-    }
-    {
-        // `plus` in the grammar: each packet keeps its own lines, the lines
-        // that follow describe the last one, and a written config reads back.
-        Config c = config_default();
-        const char* lines[][5] = {{"packet", "gauss", "wz=1", nullptr},  {"r0", "0", "0", "-5", nullptr},
-                                  {"plus", "ring", "w=0.5", nullptr},    {"r0", "1", "2", "3", nullptr},
-                                  {"spinor", "0", "i", "0", "0"},        {"plus", "gauss", nullptr},
-                                  {"basis", "components", nullptr}};
-        int refused = 0;
-        for (const auto& l : lines) {
-            int ntok = 0;
-            while (ntok < 4 && l[1 + ntok] != nullptr) ++ntok;
-            refused += config_set(c, l[0], ntok, l + 1) != nullptr ? 1 : 0;
-        }
-        const bool fields = c.npacket == 3 && c.packet[0].r0[2] == -5.0 && c.packet[0].p[2] == 1.0
-                            && c.packet[1].shape == module_find(kEnvelopes, "ring") && c.packet[1].r0[1] == 2.0
-                            && c.packet[1].spinor[1].im == 1.0 && c.packet[1].spinor[0].re == 0.0
-                            && c.packet[0].basis == kEnergy && c.packet[2].basis == kComponents
-                            && c.packet[2].r0[2] == 0.0;
-        char path[] = "/tmp/dirac_test_XXXXXX";
-        const int fd = mkstemp(path);
-        std::FILE* f = (fd >= 0) ? fdopen(fd, "w") : nullptr;
-        char diff[kTextLen] = "unwritten";
-        if (f != nullptr) {
-            config_write(f, c, "");
-            std::fclose(f);
-            Config back = config_default();
-            char why[kTextLen];
-            if (config_read_file(back, path, why)) {
-                static char wrote[8192], reread[8192];
-                config_text(c, wrote, sizeof wrote);
-                config_text(back, reread, sizeof reread);
-                const bool same = wrote[0] != '\0' && std::strcmp(wrote, reread) == 0;
-                std::snprintf(diff, sizeof diff, "%s", same ? "" : "the configuration read back is written differently");
-            } else {
-                std::snprintf(diff, sizeof diff, "%s", why);
-            }
-            std::remove(path);
-        }
-        const char* none[] = {"none"};
-        refused += config_set(c, "plus", 1, none) != nullptr ? 1 : 0;
-        below("plus: lines refused (of 8)", refused, 0.5);
-        below("        each packet holds what its own lines set", fields ? 0.0 : 1.0, 0.5);
-        if (diff[0] != '\0') std::printf("       differs after reading back: %s\n", diff);
-        below("        three packets written and read back: differences", diff[0] == '\0' ? 0.0 : 1.0, 0.5);
-        below("        plus = none keeps the first packet only", c.npacket == 1 && c.packet[0].r0[2] == -5.0 ? 0.0 : 1.0, 0.5);
     }
 }
 
@@ -2013,11 +1873,13 @@ void test_time_dependent_potential() {
         Config free = config_of({{"n", "1", "1", "256"}, {"L", "1", "1", "40"}, {"c", "10"}, {"k0", "0", "0", "1"},
                                  {"packet", "gauss", "wz=1"}, {"span", "2"}, {"rows", "4"}, {"dt", "0.02"}});
         Config with = free;
-        const double V0 = 0.3, amp = 0.5, omega = 3.0, phase = 0.4;
+        // two laws on the one parameter, which add up: V(t) = V0 + amp cos(omega t + phase) + rate t
+        const double V0 = 0.3, amp = 0.5, omega = 3.0, phase = 0.4, rate = 0.2;
         with.pot[0] = pot_term_of(&kShapeUniform);
         with.pot[0].p[0] = V0;
         with.pot[0].vary[0] = Vary{0, module_find(kLaws, "cos"), {amp, omega, phase}};
-        with.pot[0].nvary = 1;
+        with.pot[0].vary[1] = Vary{0, module_find(kLaws, "line"), {rate}};
+        with.pot[0].nvary = 2;
         with.npot = 1;
         Run a, b;
         run_to_end(a, free);
@@ -2025,7 +1887,8 @@ void test_time_dependent_potential() {
         const double T = b.dt * static_cast<double>(b.steps);
         double theta = 0.0;
         for (long s = 0; s < b.steps; ++s) {
-            theta += (V0 + amp * std::cos(omega * (static_cast<double>(s) + 0.5) * b.dt + phase)) * b.dt;
+            const double t = (static_cast<double>(s) + 0.5) * b.dt;
+            theta += (V0 + amp * std::cos(omega * t + phase) + rate * t) * b.dt;
         }
         zc overlap = 0.0;
         double dist = 0.0;
@@ -2041,8 +1904,9 @@ void test_time_dependent_potential() {
         const double per_step = (8.0 * std::log2(256.0) + 12.0) * kU;
         below("uniform V(t), Dirac: |Psi - Psi_free exp(-i sum V(t_mid) dt)|", std::sqrt(dist), static_cast<double>(b.steps) * per_step);
         // the midpoint rule: sum - integral = -(dt^2/24) [V'(T) - V'(0)], and the next
-        // term of that expansion is smaller by (7/240) (omega dt)^2 = 1.05e-4
-        const double exact = V0 * T + amp / omega * (std::sin(omega * T + phase) - std::sin(phase));
+        // term of that expansion is smaller by (7/240) (omega dt)^2 = 1.05e-4; the term
+        // rate t is integrated without error and is not in the difference of the slopes
+        const double exact = V0 * T + amp / omega * (std::sin(omega * T + phase) - std::sin(phase)) + 0.5 * rate * T * T;
         const double slope = -amp * omega * (std::sin(omega * T + phase) - std::sin(phase));
         const double predicted = -b.dt * b.dt / 24.0 * slope;
         const double next = 7.0 / 240.0 * (omega * b.dt) * (omega * b.dt);
@@ -2057,8 +1921,8 @@ void test_time_dependent_potential() {
         for (int k = 0; k < kNumColumns; ++k) {
             if (std::strcmp(kColumns[k], "potential") == 0) cpot = k;
         }
-        below("        <V> in the last row - V(T), a sum of N equal terms", row[cpot] - (V0 + amp * std::cos(omega * T + phase)),
-              256.0 * kU * (V0 + amp));
+        below("        <V> in the last row - V(T), a sum of N equal terms", row[cpot] - (V0 + amp * std::cos(omega * T + phase) + rate * T),
+              256.0 * kU * (V0 + amp + rate * T));
         run_destroy(a);
         run_destroy(b);
     }
@@ -2118,81 +1982,12 @@ void test_time_dependent_potential() {
         between("        error(dt/2) / error(dt/4)", err[1] / err[2], 3.8, 4.2);
     }
     {
-        // `vary` in the grammar: the laws belong to the term above them, a written
-        // config reads back, and what cannot be meant is refused with the reason.
-        Config c = config_of({{"pot", "slab", "height=0.6", "s0=2"}, {"vary", "s0", "line", "rate=-1"},
-                              {"vary", "height", "cos", "amp=0.1", "omega=2"}, {"pot", "gauss", "height=1"},
-                              {"vary", "w", "ramp", "to=1", "T=3"}});
-        const bool fields = c.npot == 2 && c.pot[0].nvary == 2 && c.pot[1].nvary == 1
-                            && c.pot[0].vary[0].par == 3 && c.pot[0].vary[0].law == module_find(kLaws, "line") && c.pot[0].vary[0].p[0] == -1.0
-                            && c.pot[0].vary[1].par == 0 && c.pot[0].vary[1].p[1] == 2.0 && c.pot[0].vary[1].p[2] == 0.0
-                            && c.pot[1].vary[0].par == 1 && c.pot[1].vary[0].law == module_find(kLaws, "ramp") && c.pot[1].vary[0].p[2] == 3.0;
-        below("vary: each term holds the laws written under it", fields ? 0.0 : 1.0, 0.5);
-        double p[kMaxPar];
-        pot_at(c.pot[0], 1.5, p);
-        below("        the parameters at t = 1.5: s0 - (2 - 1.5), height - (0.6 + 0.1 cos 3)",
-              std::fabs(p[3] - 0.5) + std::fabs(p[0] - (0.6 + 0.1 * std::cos(3.0))), 4.0 * kU);
-        char path[] = "/tmp/dirac_test_XXXXXX";
-        const int fd = mkstemp(path);
-        std::FILE* f = (fd >= 0) ? fdopen(fd, "w") : nullptr;
-        bool same = false;
-        if (f != nullptr) {
-            config_write(f, c, "");
-            std::fclose(f);
-            Config back = config_default();
-            char why[kTextLen];
-            static char wrote[8192], reread[8192];
-            if (config_read_file(back, path, why)) {
-                config_text(c, wrote, sizeof wrote);
-                config_text(back, reread, sizeof reread);
-                same = wrote[0] != '\0' && std::strcmp(wrote, reread) == 0 && back.pot[0].nvary == 2 && back.pot[1].nvary == 1;
-            }
-            std::remove(path);
-        }
-        below("        two terms with three laws written and read back: differences", same ? 0.0 : 1.0, 0.5);
-
-        int refused = 0;
-        Config d = c;
-        const char* no_par[] = {"x0", "line"};
-        const char* no_law[] = {"s0", "wave"};
-        const char* no_key[] = {"w", "line", "speed=1"};
-        const char* one[] = {"w", "line"};
-        refused += config_set(d, "vary", 2, no_par) != nullptr ? 0 : 1;  // the term above is the gauss: x0 exists
-        d = c;
-        d.npot = 1;  // the slab is the last term now, and has no x0
-        refused += config_set(d, "vary", 2, no_par) != nullptr ? 1 : 0;
-        refused += config_set(d, "vary", 2, no_law) != nullptr ? 1 : 0;
-        refused += config_set(d, "vary", 3, no_key) != nullptr ? 1 : 0;
-        refused += (config_set(d, "vary", 2, one) == nullptr && config_set(d, "vary", 2, one) == nullptr
-                    && config_set(d, "vary", 2, one) != nullptr) ? 1 : 0;  // four laws on a term, not five
-        Config none = config_default();
-        refused += config_set(none, "vary", 2, one) != nullptr ? 1 : 0;  // no term above it
-        below("        6 cases right: x0 taken by the gauss; refused: x0 of the slab, an unknown law, its unknown parameter, a fifth law, no term",
-              6.0 - refused, 0.5);
-        const char* forget[] = {"none"};
-        config_set(c, "vary", 1, forget);
-        below("        vary = none forgets the laws of the last term only", c.pot[1].nvary == 0 && c.pot[0].nvary == 2 ? 0.0 : 1.0, 0.5);
-
-        // what a run cannot do with a potential that varies, and a term that stops making sense on the way
-        char why[kTextLen];
-        Config bad = config_of({{"n", "1", "1", "64"}, {"L", "1", "1", "20"}, {"c", "10"}, {"pot", "slab", "height=0.1", "w=0.5"},
-                                {"vary", "s0", "line", "rate=1"}, {"span", "1"}, {"rows", "2"}});
-        Config filtered = bad;
-        filtered.filter_tau = 1.0;
-        Config shrinking = bad;
-        shrinking.pot[0].vary[0] = Vary{1, module_find(kLaws, "line"), {-1.0}};  // w(t) = 0.5 - t reaches zero at t = 0.5
-        Run r;
-        const bool at_time = !run_create(r, shrinking, nullptr, why) && std::strstr(why, "at t = ") != nullptr
-                             && std::strstr(why, "w must be positive") != nullptr;
-        char w1[kTextLen], w2[kTextLen];
-        below("        refused: the energy filter, a width that reaches zero during the run (of 2)",
-              2.0 - (config_check(filtered, w2) ? 0 : 1) - (at_time ? 1 : 0), 0.5);
-        below("        the same configuration without the filter runs", config_check(bad, w1) ? 0.0 : 1.0, 0.5);
-
         // The rule of the step holds at every step, however short the time in which
         // the potential rises. A pulse of V between two output rows, which the rows
         // do not see: at the middle of every step of the run that was made, the
         // potential is put on a grid here and its largest value is taken.
+        Run r;
+        char why[kTextLen];
         const Config pulse = config_of({{"n", "1", "1", "64"}, {"L", "1", "1", "20"}, {"c", "10"}, {"pot", "gauss", "height=0", "w=1"},
                                         {"vary", "height", "pulse", "amp=5000", "t0=0.05", "T=0.005"}, {"span", "0.2"}, {"rows", "2"}});
         double radians = 0.0, top = 0.0;
@@ -2212,31 +2007,6 @@ void test_time_dependent_potential() {
                 1.0 + 1e-12);
         // a middle lies within dt / 2 of the top of the pulse, where it has exp(-(dt / 2T)^2 / 2) of its height
         between("        the largest V that a step takes, over the height of the pulse", top / 5000.0, 1.0 - 1e-5, 1.0 + 1e-12);
-
-        // What is not a number is refused wherever it is written. The letter of an
-        // axis is a value of a parameter called `axis` and of no other; a whole
-        // number has no fraction and fits its field; inf and nan are not numbers.
-        Config numbers = config_default();
-        const char* letter[] = {"y"};
-        const char* fraction[] = {"2.7"};
-        const char* huge[] = {"1e30"};
-        const char* inf3[] = {"1", "1", "inf"};
-        const char* nan1[] = {"nan"};
-        const char* infs[] = {"inf", "0", "0", "0"};
-        const char* height_y[] = {"slab", "height=y"};
-        const char* axis_z[] = {"slab", "height=1", "axis=z"};
-        int wrong = 0;
-        wrong += config_set(numbers, "span", 1, letter) != nullptr ? 0 : 1;
-        wrong += config_set(numbers, "rows", 1, letter) != nullptr ? 0 : 1;
-        wrong += config_set(numbers, "rows", 1, fraction) != nullptr ? 0 : 1;
-        wrong += config_set(numbers, "rows", 1, huge) != nullptr ? 0 : 1;
-        wrong += config_set(numbers, "L", 3, inf3) != nullptr ? 0 : 1;
-        wrong += config_set(numbers, "c", 1, nan1) != nullptr ? 0 : 1;
-        wrong += config_set(numbers, "spinor", 4, infs) != nullptr ? 0 : 1;
-        wrong += config_set(numbers, "pot", 2, height_y) != nullptr ? 0 : 1;
-        wrong += (config_set(numbers, "pot", 3, axis_z) == nullptr && numbers.pot[0].p[2] == 2.0) ? 0 : 1;
-        below("numbers: refused a letter for span, rows and a height, 2.7 and 1e30 rows, inf, nan; axis=z taken (of 9)",
-              wrong, 0.5);
     }
 }
 
@@ -2508,52 +2278,6 @@ void test_local_term() {
               same && ra[column("energy")] == rb[column("energy")] ? 0.0 : 1.0, 0.5);
         run_destroy(a);
         run_destroy(b);
-    }
-    {
-        // The grammar: a term goes to the part its line names, each part has its own
-        // `none`, a written config reads back, and what cannot be done is refused.
-        Config c = config_of({{"pot", "gauss", "height=1"}, {"scalar", "slab", "height=2"}, {"vary", "s0", "line", "rate=1"},
-                              {"absorb", "slab", "height=3", "s0=10"}, {"pot", "tube", "height=-1"}});
-        const bool parts = c.npot == 4 && c.pot[0].part == kPartV && c.pot[1].part == kPartS && c.pot[1].nvary == 1
-                           && c.pot[2].part == kPartW && c.pot[2].nvary == 0 && c.pot[3].part == kPartV;
-        below("pot, scalar, absorb: each term in its part, the law on the term above it", parts ? 0.0 : 1.0, 0.5);
-        char path[] = "/tmp/dirac_test_XXXXXX";
-        const int fd = mkstemp(path);
-        std::FILE* f = (fd >= 0) ? fdopen(fd, "w") : nullptr;
-        bool same = false;
-        if (f != nullptr) {
-            config_write(f, c, "");
-            std::fclose(f);
-            Config back = config_default();
-            char why[kTextLen];
-            static char wrote[8192], reread[8192];
-            if (config_read_file(back, path, why)) {
-                config_text(c, wrote, sizeof wrote);
-                config_text(back, reread, sizeof reread);
-                same = wrote[0] != '\0' && std::strcmp(wrote, reread) == 0 && back.npot == 4 && back.pot[2].part == kPartW;
-            }
-            std::remove(path);
-        }
-        below("        four terms of three kinds written and read back: differences", same ? 0.0 : 1.0, 0.5);
-        const char* none[] = {"none"};
-        config_set(c, "pot", 1, none);
-        below("        pot = none forgets the terms of V and no others",
-              c.npot == 2 && c.pot[0].part == kPartS && c.pot[1].part == kPartW ? 0.0 : 1.0, 0.5);
-
-        char why[kTextLen];
-        Config base = config_of({{"n", "1", "1", "64"}, {"L", "1", "1", "20"}, {"c", "10"}, {"span", "0.1"}, {"rows", "2"}});
-        const char* hill[] = {"gauss", "height=1", "w=1"};
-        const char* pit[] = {"gauss", "height=-1", "w=1"};
-        Config filt = base;
-        config_set(filt, "absorb", 3, hill);
-        filt.filter_tau = 1.0;
-        Config gain = base;
-        config_set(gain, "absorb", 3, pit);
-        Run r;
-        const bool negative = config_check(gain, why) && !run_create(r, gain, nullptr, why) && std::strstr(why, "negative") != nullptr;
-        char w3[kTextLen];
-        below("        refused: the energy filter with an absorber, W < 0 (of 2)",
-              2.0 - (config_check(filt, w3) ? 0 : 1) - (negative ? 1 : 0), 0.5);
     }
 }
 

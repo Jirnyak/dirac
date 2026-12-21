@@ -14,9 +14,31 @@ potential, same initial wave function. What is assumed and what follows is in
 ## Build and check
 
     cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-    cmake --build build
-    ./build/dirac_test        # prints every measured number next to its limit
-    ./build/dirac_norm budget configs/barrier.cfg    # where the norm of a run goes, to the last digit
+    cmake --build build --target check     # builds every program, then runs the tests
+    ./build/dirac_test                    # prints every measured number next to its limit
+
+A change is judged in this order, the strongest first:
+
+1. the compiler: lists that have to agree (the names of the columns and their
+   values, the words of a choice and the numbers they are stored as, the names
+   of the parameters of a module and their count) are held together by
+   `static_assert`, and what breaks them does not build;
+2. `ctest`, one line a case: every shipped config is accepted and is written
+   back as it was read; what the grammar means; what is refused, and why;
+3. the instruments, which give numbers and no verdict:
+
+       sh tools/same.sh          # the runs of the last commit against those of the working tree
+       sh tools/same.sh units    # every run against itself with hbar, m and the energies doubled
+       ./build/dirac_norm budget configs/barrier.cfg    # where the norm of a run goes, to the last digit
+
+   A change of form leaves every number of every run as it was; a change of the
+   physics moves them by an amount that can be named. In other units the runs
+   are the same to the last digit;
+4. the test program: laws of the equation and closed forms, each measured on a
+   run (`docs/theory.pdf`, Step 17).
+
+`sh tools/mutate.sh` puts one wrong line at a time into a copy of the tree and
+says which of these saw it.
 
 The simulator needs nothing but a C++17 compiler. The window is optional:
 
@@ -366,6 +388,8 @@ depths, widths or spins, and prints a table.
 | `tests/test_dirac.cpp` | checks against independent references | - |
 | `tests/test_session.cpp` | the run on a thread against the loop of `dirac_sim` | - |
 | `tools/norm.cpp` | `dirac_norm`: the norm of a run summed without rounding, by factor of the step and over an ensemble, for any local term (what an absorbing part is meant to take is set apart from rounding) | - |
+| `tools/same.sh`, `tools/suite.txt` | a list of runs made twice and compared number by number: another commit against the working tree, or every run against itself in other units | - |
+| `tools/mutate.sh`, `tools/mutations.txt` | a list of wrong lines, each put into a copy of the tree: which check sees it | - |
 
 All memory of a run is allocated before its time loop. The engine never stops
 the program: a run that cannot be made, for lack of memory too, is refused

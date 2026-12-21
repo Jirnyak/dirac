@@ -10,10 +10,11 @@
 
 namespace dirac {
 
-inline const Envelope kEnvelopes[] = {
+inline constexpr Envelope kEnvelopes[] = {
     kEnvGauss,
     kEnvRing,
 };
 constexpr int kNumEnvelopes = static_cast<int>(sizeof(kEnvelopes) / sizeof(kEnvelopes[0]));
+static_assert(forms_ok(kEnvelopes), "an envelope names as many parameters as it says, and no two envelopes share a name");
 
 }  // namespace dirac

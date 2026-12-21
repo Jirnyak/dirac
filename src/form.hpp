@@ -6,7 +6,7 @@
 // read the form alone, so the three kinds are named, set and written by the
 // same functions.
 
-#include <cstring>
+#include "core.hpp"
 
 namespace dirac {
 
@@ -44,6 +44,30 @@ inline bool form_set(const Form& f, double p[kMaxPar], const char* key, double v
         p[i] = value;
     }
     return i >= 0;
+}
+
+// Whether the forms of a list of modules are well made: each has as many names
+// of parameters as it says, and no two modules of the list share a name. For
+// the compiler: every list is checked by a static_assert where it stands.
+template <class Module, int N>
+constexpr bool forms_ok(const Module (&list)[N]) {
+    for (int s = 0; s < N; ++s) {
+        const Form& f = list[s].form;
+        if (f.npar < 0 || f.npar > kMaxPar) {
+            return false;
+        }
+        for (int i = 0; i < kMaxPar; ++i) {
+            if ((f.par[i] != nullptr) != (i < f.npar)) {
+                return false;
+            }
+        }
+        for (int t = 0; t < s; ++t) {
+            if (same_text(list[t].form.name, f.name)) {
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 // The module of that name in the list of the modules of one kind, or nullptr.

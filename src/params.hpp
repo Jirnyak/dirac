@@ -36,6 +36,7 @@
 #include "packets.hpp"
 #include "potentials.hpp"
 
+#include <cfloat>
 #include <climits>
 #include <cstddef>
 
@@ -99,6 +100,42 @@ enum class ParKind {
     Text,     // a file name
 };
 
+// Which of the words of `choices`, separated by '|', `word` is; -1 if none.
+constexpr int choice_index(const char* choices, const char* word) {
+    int index = 0;
+    for (const char* p = choices; *p != '\0'; ++index) {
+        const char* w = word;
+        while (*p != '\0' && *p != '|' && *p == *w) {
+            ++p;
+            ++w;
+        }
+        if ((*p == '\0' || *p == '|') && *w == '\0') {
+            return index;
+        }
+        while (*p != '\0' && *p != '|') {
+            ++p;
+        }
+        if (*p == '|') {
+            ++p;
+        }
+    }
+    return -1;
+}
+
+// The words of the parameters that are a choice. A choice is stored as the
+// place of its word, and the code names those places (kDirac, kEnergy, the
+// axis of the detector plus one): the compiler holds the two together.
+inline constexpr char kEquationWords[] = "dirac|schroedinger";
+inline constexpr char kBasisWords[] = "components|energy";
+inline constexpr char kProbeAxisWords[] = "off|x|y|z";
+static_assert(choice_index(kEquationWords, "dirac") == kDirac && choice_index(kEquationWords, "schroedinger") == kSchroedinger,
+              "the words of `equation` stand in the order of kDirac, kSchroedinger");
+static_assert(choice_index(kBasisWords, "components") == kComponents && choice_index(kBasisWords, "energy") == kEnergy,
+              "the words of `basis` stand in the order of kComponents, kEnergy");
+static_assert(choice_index(kProbeAxisWords, "off") == 0 && choice_index(kProbeAxisWords, "x") == 1
+              && choice_index(kProbeAxisWords, "y") == 2 && choice_index(kProbeAxisWords, "z") == 3,
+              "probe_axis is 0 for no detector and otherwise the axis plus one");
+
 struct ParDesc {
     const char* name;
     const char* group;
@@ -112,7 +149,7 @@ struct ParDesc {
 inline const ParDesc kParams[] = {
     {"n", "grid", ParKind::Int3, DIRAC_AT(n), nullptr, "points per axis: 1 switches the axis off, otherwise a power of two"},
     {"L", "grid", ParKind::Vec3, DIRAC_AT(L), nullptr, "box lengths (periodic)"},
-    {"equation", "physics", ParKind::Choice, DIRAC_AT(par.equation), "dirac|schroedinger",
+    {"equation", "physics", ParKind::Choice, DIRAC_AT(par.equation), kEquationWords,
      "equation of motion: its kinetic operator; grid, potential and initial wave function are shared"},
     {"c", "physics", ParKind::Real, DIRAC_AT(par.c), nullptr, "speed of light"},
     {"m", "physics", ParKind::Real, DIRAC_AT(par.m), nullptr, "mass"},
@@ -127,7 +164,7 @@ inline const ParDesc kParams[] = {
      "0: off; otherwise first keep the part of the packet within hbar/tau of its mean energy"},
     {"filter_passes", "prepare", ParKind::Int, DIRAC_AT(filter_passes), nullptr, "number of filter passes (8 tau each)"},
     {"filter_at", "prepare", ParKind::OptReal, DIRAC_AT(filter_at), nullptr, "centre of the first pass; auto: own mean energy"},
-    {"probe_axis", "detector", ParKind::Choice, DIRAC_AT(probe_axis), "off|x|y|z", "detector slab across this axis"},
+    {"probe_axis", "detector", ParKind::Choice, DIRAC_AT(probe_axis), kProbeAxisWords, "detector slab across this axis"},
     {"probe_lo", "detector", ParKind::Real, DIRAC_AT(probe_lo), nullptr, "the slab is probe_lo <= coordinate < probe_hi"},
     {"probe_hi", "detector", ParKind::Real, DIRAC_AT(probe_hi), nullptr, ""},
     {"origin", "observe", ParKind::Vec3, DIRAC_AT(origin), nullptr, "point about which the orbital momentum is taken"},
@@ -149,7 +186,7 @@ inline const ParDesc kPacketParams[] = {
     {"spinor", "packet", ParKind::Spinor, DIRAC_PK(spinor), nullptr,
      "the four amplitudes w1 w2 w3 w4 of the packet f(r) w, complex (1, -0.5, i, 1+2i). Psi is normalised: "
      "a factor common to all packets does not matter; between packets |w|^2 is the weight, the phase of w the phase"},
-    {"basis", "packet", ParKind::Choice, DIRAC_PK(basis), "components|energy",
+    {"basis", "packet", ParKind::Choice, DIRAC_PK(basis), kBasisWords,
      "what they are amplitudes of. components: psi1..psi4 themselves; "
      "energy: the free solutions, E>0 spin up, down, then E<0 up, down"},
 };
@@ -216,20 +253,6 @@ inline bool parse_complex(const char* s, cplx& out) {
     }
     out = cplx{first, second};
     return end[0] == 'i' && end[1] == '\0' && std::isfinite(first) && std::isfinite(second);
-}
-
-inline int choice_index(const char* choices, const char* word) {
-    int index = 0;
-    const std::size_t len = std::strlen(word);
-    for (const char* p = choices; *p != '\0'; ++index) {
-        const char* bar = std::strchr(p, '|');
-        const std::size_t n = (bar != nullptr) ? static_cast<std::size_t>(bar - p) : std::strlen(p);
-        if (n == len && std::strncmp(p, word, n) == 0) {
-            return index;
-        }
-        p += n + (bar != nullptr ? 1 : 0);
-    }
-    return -1;
 }
 
 inline void choice_word(const char* choices, int index, char* out, std::size_t cap) {
@@ -526,11 +549,35 @@ inline bool config_read_file(Config& c, const char* path, char why[kTextLen]) {
 
 // ------------------------------------------------------------------ writing
 
-// A complex number as parse_complex reads it.
+// A number as a configuration is written: the shortest text that reads back as
+// the same number, so that a written configuration is the run that was made.
+inline int number_format(double v, char* out, std::size_t cap) {
+    char best[32] = "";
+    int best_len = 0;
+    for (int digits = 1; digits <= DBL_DECIMAL_DIG; ++digits) {
+        char text[32];
+        const int n = std::snprintf(text, sizeof text, "%.*g", digits, v);
+        const bool exact = std::strtod(text, nullptr) == v || digits == DBL_DECIMAL_DIG;
+        if (exact && (best_len == 0 || n < best_len)) {
+            std::memcpy(best, text, sizeof best);
+            best_len = n;
+        }
+    }
+    return std::snprintf(out, cap, "%s", best);
+}
+
+// A complex number as parse_complex reads it: a, bi or a+bi.
 inline int complex_format(cplx z, char* out, std::size_t cap) {
-    if (z.im == 0.0) return std::snprintf(out, cap, "%.12g", z.re);
-    if (z.re == 0.0) return std::snprintf(out, cap, "%.12gi", z.im);
-    return std::snprintf(out, cap, "%.12g%+.12gi", z.re, z.im);
+    int n = 0;
+    if (z.re != 0.0 || z.im == 0.0) {
+        n = number_format(z.re, out, cap);
+    }
+    if (z.im != 0.0) {
+        n += std::snprintf(out + n, cap - static_cast<std::size_t>(n), "%s", (n > 0 && z.im > 0.0) ? "+" : "");
+        n += number_format(z.im, out + n, cap - static_cast<std::size_t>(n));
+        n += std::snprintf(out + n, cap - static_cast<std::size_t>(n), "i");
+    }
+    return n;
 }
 
 // The value of the field that d describes, in the record at `base`, as it is
@@ -546,18 +593,24 @@ inline void par_format(const void* base, const ParDesc& d, char* out, std::size_
             }
             break;
         }
-        case ParKind::Real: std::snprintf(out, cap, "%.12g", *par_ptr<double>(base, d)); break;
+        case ParKind::Real: number_format(*par_ptr<double>(base, d), out, cap); break;
         case ParKind::OptReal: {
             const double v = *par_ptr<double>(base, d);
             if (std::isnan(v)) std::snprintf(out, cap, "auto");
-            else std::snprintf(out, cap, "%.12g", v);
+            else number_format(v, out, cap);
             break;
         }
         case ParKind::Int: std::snprintf(out, cap, "%d", *par_ptr<int>(base, d)); break;
         case ParKind::Long: std::snprintf(out, cap, "%ld", *par_ptr<long>(base, d)); break;
-        case ParKind::Vec3:
-            std::snprintf(out, cap, "%.12g %.12g %.12g", par_ptr<double>(base, d)[0], par_ptr<double>(base, d)[1], par_ptr<double>(base, d)[2]);
+        case ParKind::Vec3: {
+            std::size_t len = 0;
+            for (int k = 0; k < 3 && len + 1 < cap; ++k) {
+                if (k > 0) out[len++] = ' ';
+                const int n = number_format(par_ptr<double>(base, d)[k], out + len, cap - len);
+                len += static_cast<std::size_t>(n > 0 ? n : 0);
+            }
             break;
+        }
         case ParKind::Int3:
             std::snprintf(out, cap, "%d %d %d", par_ptr<int>(base, d)[0], par_ptr<int>(base, d)[1], par_ptr<int>(base, d)[2]);
             break;
@@ -572,7 +625,7 @@ inline void module_par_format(const char* name, double value, char* out, std::si
     if (std::strcmp(name, "axis") == 0 && (value == 0.0 || value == 1.0 || value == 2.0)) {
         std::snprintf(out, cap, "%c", "xyz"[static_cast<int>(value)]);
     } else {
-        std::snprintf(out, cap, "%.12g", value);
+        number_format(value, out, cap);
     }
 }
 

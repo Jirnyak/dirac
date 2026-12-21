@@ -13,7 +13,7 @@
 
 namespace dirac {
 
-inline const PotShape kShapes[] = {
+inline constexpr PotShape kShapes[] = {
     kShapeGauss,
     kShapeTube,
     kShapeHelix,
@@ -22,5 +22,6 @@ inline const PotShape kShapes[] = {
     kShapeUniform,
 };
 constexpr int kNumShapes = static_cast<int>(sizeof(kShapes) / sizeof(kShapes[0]));
+static_assert(forms_ok(kShapes), "a shape names as many parameters as it says, and no two shapes share a name");
 
 }  // namespace dirac
