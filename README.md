@@ -2,7 +2,7 @@
 
 One electron obeying the time-dependent Dirac equation
 
-    i hbar dPsi/dt = [ c alpha.p + beta m c^2 + V(r) ] Psi
+    i hbar dPsi/dt = [ c alpha.p + beta m c^2 + V(r, t) ] Psi
 
 in a periodic Cartesian box, in one, two or three dimensions (an axis with a
 single grid point is switched off). Four components, no second quantisation,
@@ -40,8 +40,8 @@ which override the file:
     r0 = -6 0 0                     # where the packet is (x y z)
     k0 = 2 0 0                      # its mean wavevector (x y z)
     spinor = 1 0 0 0                # the four amplitudes of the wave function
-    packet = gauss sx=1.5 sy=1.5    # the envelope of the initial packet
-    pot = gauss V0=-0.1 w=1.5       # a term of the potential; repeat to add terms
+    packet = gauss wx=1.5 wy=1.5    # the envelope of the initial packet
+    pot = gauss height=-0.1 w=1.5   # a term of the potential; repeat to add terms
     span = 6                        # total time
     rows = 60                       # output rows
     probe_axis = y                  # a detector slab, 3 <= y < 8
@@ -135,11 +135,11 @@ state really has.
 The equation is linear, so a sum of packets is a wave function too. `plus`
 adds a packet; the lines that follow it describe the new one:
 
-    packet = gauss sz=1.5           # packet 1
+    packet = gauss wz=1.5           # packet 1
     r0 = 0 0 -10
     k0 = 0 0 2
     spinor = 1 0 0 0
-    plus = gauss sz=1.5             # packet 2: Psi = (packet 1 + packet 2) / N
+    plus = gauss wz=1.5             # packet 2: Psi = (packet 1 + packet 2) / N
     r0 = 0 0 10
     k0 = 0 0 -2
     spinor = 1 0 0 0
@@ -166,11 +166,10 @@ In the window: run, switch `equation`, run again with `keep earlier runs`.
 The two components do not mix, so the spin does not move; whatever the spin
 does in the Dirac run is absent here. The columns keep their meaning:
 `kinetic` is `<p^2 / 2m>`, `vx vy vz` is `<p> / m`, the current density is
-`(hbar / m) Im psi^+ grad psi`; `lower`, `p_minus`, `n3`, `n4` are zero and
+`(hbar / m) Im psi^+ grad psi`; `p_minus`, `n3`, `n4` are zero and
 `soc_factor` is one. The Dirac current also contains the current that
 circulates about the spin, which the Schroedinger current lacks: pictures of
-`jx jy jz` differ by it, the flux through the detector does not. `stepper =
-rk4` integrates the Dirac equation only.
+`jx jy jz` differ by it, the flux through the detector does not.
 
 ## The local term: three kinds of potential
 
@@ -191,9 +190,9 @@ matrix on the four components that is local in `r`,
 A term of the sum goes to the part its line names, and `vary` acts on a term
 of any part:
 
-    pot    = gauss V0=-0.1 w=1.5        # V
-    scalar = slab V0=60000 w=0.002 ...  # S
-    absorb = slab V0=3 w=3 s0=40 len=20 # W: a layer where the box closes
+    pot    = gauss height=-0.1 w=1.5        # V
+    scalar = slab height=60000 w=0.002 ...  # S
+    absorb = slab height=3 w=3 s0=40 len=20 # W: a layer where the box closes
 
 A part without terms is zero and costs nothing: a run whose terms are all
 `pot` is made exactly as before. Each key has its own `none`.
@@ -206,15 +205,16 @@ with it the norm falls, by design, and the column `absorbed` counts what
 each step takes.
 
 The Schroedinger equation has one local energy, `V + S`, and `W`.
-`stepper = rk4` takes `pot` only, and the energy filter no absorber. The
-columns `rate_*`, `first_*` (the first-order spin precession) know the field
-of `V` alone.
+The energy filter takes no absorber. The columns `rate_*`, `first_*` (the
+first-order spin precession) are those of `V - S`: the lower components see
+the local term as `V - S`, so a scalar potential turns the spin the opposite
+way to an electrostatic one of the same shape, and `V = S` not at all.
 
 `configs/wall.cfg` is the step of `klein.cfg` as a scalar term: nothing
 enters (`8e-14` against `0.469`). `configs/absorber.cfg` puts an absorbing
 layer where the periodic box closes on itself: the packet leaves instead of
 coming back in at the other side, `norm = 9e-8` at the end with
-`norm + absorbed = 1` to `1e-12`.
+`norm + absorbed = 1` to `4e-14`.
 
 ## A potential that depends on time
 
@@ -222,9 +222,9 @@ A term of the potential depends on time through its parameters. `vary` makes
 a parameter of the term above it follow a law of time: its value at time `t`
 is the number given in the term plus the law.
 
-    pot = slab V0=0.6 w=0.15 s0=0 len=3
-    vary = s0 line rate=-1          # s0(t) = 0 - 1 t: the slab moves
-    vary = V0 cos amp=0.1 omega=2   # V0(t) = 0.6 + 0.1 cos(2 t): and its height oscillates
+    pot = slab height=0.6 w=0.15 s0=0 len=3
+    vary = s0 line rate=-1              # s0(t) = 0 - 1 t: the slab moves
+    vary = height cos amp=0.1 omega=2   # height(t) = 0.6 + 0.1 cos(2 t): and its height oscillates
 
 The laws are `line` (`rate t`), `cos` (`amp cos(omega t + phase)`), `pulse`
 (a Gaussian pulse `amp exp(-(t - t0)^2 / 2T^2)`) and `ramp` (a smooth switch
@@ -239,8 +239,10 @@ The split-operator step takes `V` at the middle of the step, so it stays
 unitary and of second order in `dt`; a row of observables takes `V` at its
 own moment. The energy is then not conserved: `d<H>/dt = <dV/dt>`, the work
 done on the electron. With `dt = auto` the step is set by the largest `|V|`
-at the moments of the output rows. `stepper = rk4` and the energy filter take
-a potential that does not change in time. In the window, `vary a parameter in
+at the moments the run takes it, the middle of every step and the output
+rows: the rule of the step holds however short the time in which a potential
+rises. The energy filter takes a potential that does not change in time. In
+the window, `vary a parameter in
 time` under a term of the potential adds a law, and the film shows the
 potential of the moment shown.
 
@@ -306,11 +308,11 @@ Every output row carries (columns are named in the first line of the CSV):
 | `sx sy sz` | `<Sigma>`; its direction also moves with the momentum distribution |
 | `mx my mz` | mean spin (rest-frame spin of every momentum component): use this to follow a spin rotation |
 | `lx ly lz` | orbital angular momentum about `origin`; `L + Sigma/2` is what the equation conserves |
-| `rate_x rate_y rate_z` | spin precession rate that first-order (Pauli) theory predicts for this wave function |
+| `rate_x rate_y rate_z` | spin precession rate that first-order (Pauli) theory predicts for this wave function, `<grad (V - S) x p> / 2 m^2 c^2` |
 | `turn_*`, `first_*` | angle by which the mean spin has turned so far, and the time integral of `rate_*`; their ratio compares the full equation with first order |
 | `soc_factor` | relativistic reduction of the spin-orbit coefficient for the momenta present |
-| `n1 n2 n3 n4` | weight of each of the four components; they add up to 1 |
-| `lower`, `p_minus` | weight of the lower components, `n3 + n4`; weight of negative-energy solutions - the one-electron reading holds while the latter is small |
+| `n1 n2 n3 n4` | weight of each of the four components; they add up to 1, and `n3 + n4` is the weight of the lower ones |
+| `p_minus` | weight of negative-energy solutions: the one-electron reading holds while it is small |
 | `probe_norm`, `probe_s*`, `flux_lo`, `flux_hi` | the detector slab: probability inside, spin inside, current through its two faces |
 
 `filter_tau` first turns the packet into a stationary state of the potential
@@ -346,15 +348,14 @@ depths, widths or spins, and prints a table.
 |---|---|---|
 | `src/core.hpp` | complex number, numbers of modulus one (`Unit`), parameters, grid, four-component field | data layout |
 | `src/kinetic.hpp` | the kinetic operator `T` of each equation in Fourier space and its exponential | pointwise kernel |
+| `src/form.hpp` | the form of a module: its name and its named parameters with their defaults, the same for shapes, envelopes and laws | host |
 | `src/potential.hpp` | the local term: its parts `V`, `S`, `W`, each a sum of terms; the form of a shape module, the laws of time on its parameters, and filling a part on the grid at a given time | host |
 | `src/potentials/*.hpp`, `src/potentials.hpp` | one shape per file (`gauss`, `tube`, `helix`, `coulomb`, `slab`, `uniform`), and their list | host |
 | `src/law.hpp`, `src/laws/*.hpp`, `src/laws.hpp` | a law of time for a parameter of a term: its form, one law per file (`line`, `cos`, `pulse`, `ramp`), and their list | host |
 | `src/packet.hpp` | the initial condition: the form of an envelope module, and filling `Psi` = a sum of envelopes times spinors | host |
 | `src/packets/*.hpp`, `src/packets.hpp` | one envelope per file (`gauss`, `ring`), and their list | host |
-| `src/split.hpp` | split-operator step (main integrator), and the exponential of the local term at a point | two pointwise kernels + FFT |
+| `src/split.hpp` | split-operator step (the time integrator), and the exponential of the local term at a point | pointwise kernel + FFT |
 | `src/fft.hpp` | Fourier transform over the active axes, its factors held as `Unit` | this one, or cuFFT with a norm that drifts: open |
-| `src/rhs.hpp` | finite-difference right-hand side | stencil kernel |
-| `src/rk4.hpp` | Runge-Kutta 4 (cross-check of the main integrator) | pointwise kernels |
 | `src/observe.hpp` | densities, current, expectation values, mean spin, angular momentum, Pauli rate, detector | reductions (+ FFT) |
 | `src/filter.hpp` | energy filter: stationary states from the time evolution | pointwise kernel |
 | `src/params.hpp` | every parameter, described once: the table behind the command line, the config files, the help and the window | host |
@@ -364,26 +365,23 @@ depths, widths or spins, and prints a table.
 | `gui/main.cpp` | `dirac_gui`: the window | host |
 | `tests/test_dirac.cpp` | checks against independent references | - |
 | `tests/test_session.cpp` | the run on a thread against the loop of `dirac_sim` | - |
-| `tools/norm.cpp` | `dirac_norm`: the norm of a run summed without rounding, by factor of the step and over an ensemble | - |
+| `tools/norm.cpp` | `dirac_norm`: the norm of a run summed without rounding, by factor of the step and over an ensemble, for any local term (what an absorbing part is meant to take is set apart from rounding) | - |
 
 All memory of a run is allocated before its time loop. The engine never stops
-the program on bad input: a run that cannot be made is refused with the reason
-in words, which `dirac_sim` prints and the window shows.
+the program: a run that cannot be made, for lack of memory too, is refused
+with the reason in words, which `dirac_sim` prints and the window shows.
 
 ## Time
 
 A run lasts `span` and writes `rows` rows, equally spaced. One number sets
-the step: the phase by which the fastest oscillation that the integrator
-treats approximately advances per step, `phase` (0.2 unless given), so
-`dt <= phase * hbar / (2 m c^2 + max|V|)` for the split-operator. The step is
+the step: the phase by which the fastest oscillation that the step treats
+approximately advances per step, `phase` (0.2 unless given), so
+`dt <= phase * hbar / (2 m c^2 + max|V|)`. The step is
 then shortened so that a whole number of steps fits between two rows. `dt`
 may be given instead; it is shortened in the same way.
 
-- Split-operator, `V = 0`: exact for any step, so one step per row is taken.
-- Split-operator, `V != 0`: the error scales as `phase^2`; halving the step
-  divides it by four.
-- RK4: damps the negative-energy components by `x^6/72` per step,
-  `x = 2 m c^2 dt / hbar`; the program prints the expected loss.
+- `V = 0`: the step is exact whatever its length, so one step per row is taken.
+- `V != 0`: the error scales as `phase^2`; halving the step divides it by four.
 
 At the physical `c = 137.036` this means `dt ~ 5e-6` atomic units. Lowering
 `c` enlarges all relativistic effects and is the natural scan parameter.

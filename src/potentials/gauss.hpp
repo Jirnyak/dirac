@@ -1,6 +1,7 @@
 #pragma once
 // Potential module `gauss`: a well or a barrier around the point (x0, y0, z0),
-//   V = V0 exp(-d^2 / (2 w^2)),   d = distance to that point;   V0 < 0 attracts.
+//   height exp(-d^2 / (2 w^2)),   d = distance to that point;   as a term of V a
+//   negative height attracts.
 
 #include "potential.hpp"
 
@@ -18,8 +19,7 @@ inline const char* check_gauss(const Grid&, const double* p) {
     return (p[1] > 0.0) ? nullptr : "w must be positive";
 }
 
-inline constexpr PotShape kShapeGauss = {
-    "gauss", "well or barrier around a point", 5,
-    {"V0", "w", "x0", "y0", "z0"}, {0.0, 1.0, 0.0, 0.0, 0.0}, shape_gauss, check_gauss};
+inline constexpr PotShape kShapeGauss = {{"gauss", "well or barrier around a point", 5,
+    {"height", "w", "x0", "y0", "z0"}, {0.0, 1.0, 0.0, 0.0, 0.0}}, shape_gauss, check_gauss};
 
 }  // namespace dirac

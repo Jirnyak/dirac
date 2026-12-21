@@ -33,7 +33,7 @@ mkdir -p "$OUT"
 LIST="0.001:16384 0.002:8192 0.004:8192 0.008:8192 0.016:8192"
 for f in $LIST; do
     w=${f%%:*}; n=${f##*:}
-    "$SIM" "$CFG" --n 1 1 "$n" --pot none --pot slab V0=60000 w="$w" axis=z s0=1.75 len=3.5 \
+    "$SIM" "$CFG" --n 1 1 "$n" --pot none --pot slab height=60000 w="$w" axis=z s0=1.75 len=3.5 \
         --series "$OUT/klein_w$w.csv" 2> "$OUT/klein_w$w.log" &
 done
 "$SIM" "$CFG" --equation schroedinger --series "$OUT/klein_schroedinger.csv" 2> "$OUT/klein_schroedinger.log" &

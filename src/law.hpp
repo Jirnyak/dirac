@@ -3,16 +3,12 @@
 // file in laws/, listed in laws.hpp. A parameter of a potential term may follow
 // one (potential.hpp): its value at time t is the number given plus f(t).
 
+#include "form.hpp"
+
 namespace dirac {
 
-constexpr int kLawMaxPar = 4;
-
 struct Law {
-    const char* name;
-    const char* what;
-    int npar;
-    const char* par[kLawMaxPar];  // parameter names
-    double def[kLawMaxPar];       // default values
+    Form form;
     double (*value)(double t, const double* p);
     // nullptr if the parameters make sense, otherwise the reason
     const char* (*check)(const double* p);

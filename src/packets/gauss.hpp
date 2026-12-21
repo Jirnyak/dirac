@@ -1,5 +1,5 @@
 #pragma once
-// Packet module `gauss`: a Gaussian with rms widths sx, sy, sz of |Psi|^2 along
+// Packet module `gauss`: a Gaussian with rms widths wx, wy, wz of |Psi|^2 along
 // the box axes.
 
 #include "packet.hpp"
@@ -22,8 +22,7 @@ inline const char* check_gauss_env(const Grid& g, const double* p) {
     return nullptr;
 }
 
-inline constexpr Envelope kEnvGauss = {
-    "gauss", "Gaussian with rms widths along the box axes", 3,
-    {"sx", "sy", "sz"}, {1.5, 1.5, 1.5}, env_gauss, check_gauss_env};
+inline constexpr Envelope kEnvGauss = {{"gauss", "Gaussian with rms widths along the box axes", 3,
+    {"wx", "wy", "wz"}, {1.5, 1.5, 1.5}}, env_gauss, check_gauss_env};
 
 }  // namespace dirac

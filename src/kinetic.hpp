@@ -35,12 +35,10 @@ DIRAC_HD inline void sigma_dot(const double q[3], cplx a, cplx b, cplx& oa, cplx
     ob = cplx{q[0], q[1]} * a - q[2] * b;
 }
 
-// q = c hbar k at Fourier index j: the derivative taken exactly. The Nyquist
-// mode of an axis has no partner of opposite sign, and its k is set to zero.
+// q = c hbar k at Fourier index j: the derivative taken exactly (wavenumber, core.hpp).
 DIRAC_HD inline void kinetic_vector(const Grid& g, const Params& p, const int j[3], double q[3]) {
     for (int d = 0; d < 3; ++d) {
-        const bool unpaired = g.n[d] > 1 && 2 * j[d] == g.n[d];
-        q[d] = unpaired ? 0.0 : p.c * p.hbar * wavenumber(g, d, j[d]);
+        q[d] = p.c * p.hbar * wavenumber(g, d, j[d]);
     }
 }
 

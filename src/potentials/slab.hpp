@@ -1,9 +1,10 @@
 #pragma once
-// Potential module `slab`: a plateau of height V0 and thickness len across
+// Potential module `slab`: a plateau of that height and of thickness len across
 // `axis`, centred at s0, with smooth edges of width w:
-//   V = V0/2 [tanh((u + len/2)/w) - tanh((u - len/2)/w)],  u = distance to s0.
-// Each edge is a layer of electric field ~ V0/w along the axis; the two edges
-// have opposite fields, so the slab is a dipole layer pair and V stays periodic.
+//   height/2 [tanh((u + len/2)/w) - tanh((u - len/2)/w)],  u = distance to s0.
+// As a term of V each edge is a layer of electric field ~ height/w along the
+// axis; the two edges have opposite fields, so the slab is a dipole layer pair
+// and V stays periodic.
 
 #include "potential.hpp"
 
@@ -24,8 +25,7 @@ inline const char* check_slab(const Grid& g, const double* p) {
     return nullptr;
 }
 
-inline constexpr PotShape kShapeSlab = {
-    "slab", "plateau across an axis; its edges are layers of axial field", 5,
-    {"V0", "w", "axis", "s0", "len"}, {0.0, 1.0, 2.0, 0.0, 1.0}, shape_slab, check_slab};
+inline constexpr PotShape kShapeSlab = {{"slab", "plateau across an axis; its edges are layers of axial field", 5,
+    {"height", "w", "axis", "s0", "len"}, {0.0, 1.0, 2.0, 0.0, 1.0}}, shape_slab, check_slab};
 
 }  // namespace dirac

@@ -22,7 +22,7 @@ inline const char* check_ramp(const double* p) {
 }
 
 inline constexpr Law kLawRamp = {
-    "ramp", "smooth switch from 0 to `to`, from t0 on, in the time T", 3, {"to", "t0", "T"}, {0.0, 0.0, 1.0}, law_ramp,
-    check_ramp};
+    {"ramp", "smooth switch from 0 to `to`, from t0 on, in the time T", 3, {"to", "t0", "T"}, {0.0, 0.0, 1.0}},
+    law_ramp, check_ramp};
 
 }  // namespace dirac

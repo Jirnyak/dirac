@@ -1,5 +1,5 @@
 #pragma once
-// Split-operator step: the main time integrator.
+// Split-operator step: the time integrator.
 //
 //   H = T + M,   T   the kinetic operator of the equation   kinetic.hpp, diagonal in k
 //                M   the local term                         potential.hpp, a matrix at every r
@@ -31,46 +31,34 @@
 
 namespace dirac {
 
-// KERNEL (pointwise in r): Psi *= exp(-i V t / hbar)
-inline void potential_phase(long N, const Params& p, const double* V, double t, Field4& f) {
-    for (long i = 0; i < N; ++i) {
-        const Unit w = unit(expi(-V[i] * t / p.hbar));
-        for (int a = 0; a < 4; ++a) {
-            f.c[a][i] = turn(f.c[a][i], w);
-        }
-    }
-}
-
 // KERNEL (pointwise in r): Psi = e^{-i M t/hbar} Psi for the local term
 // M = V + beta S - i W. The matrix is diagonal: the upper components have the
 // energy V + S, the lower ones V - S, and all four the factor e^{-W t/hbar}.
 // The Schroedinger equation has the one local energy V + S.
 // Returned is the part of the norm that the absorbing factor took away (zero
-// without W). With V alone this is potential_phase.
+// without W). With V alone it is one phase for the four components.
 inline double local_step(const Grid& g, const Params& p, const LocalTerm& M, double t, Field4& f) {
     const double* V = M.part[kPartV];
     const double* S = M.part[kPartS];
     const double* W = M.part[kPartW];
-    if (S == nullptr && W == nullptr) {
-        potential_phase(g.N, p, V, t, f);
-        return 0.0;
-    }
     const double sign = (p.equation == kDirac) ? -1.0 : 1.0;  // of S in the energy of the lower components
     double lost = 0.0;
     for (long i = 0; i < g.N; ++i) {
         cplx z[4] = {f.c[0][i], f.c[1][i], f.c[2][i], f.c[3][i]};
         const double s = (S != nullptr) ? S[i] : 0.0;
         const Unit upper = unit(expi(-(V[i] + s) * t / p.hbar));
-        const Unit lower = unit(expi(-(V[i] + sign * s) * t / p.hbar));
+        const Unit lower = (S != nullptr) ? unit(expi(-(V[i] + sign * s) * t / p.hbar)) : upper;
         z[0] = turn(z[0], upper);
         z[1] = turn(z[1], upper);
         z[2] = turn(z[2], lower);
         z[3] = turn(z[3], lower);
         if (W != nullptr) {
-            // |Psi|^2 is multiplied by e^{-2 W t/hbar}: what is taken is -expm1 of that exponent times |Psi|^2
+            // |Psi|^2 is multiplied by damp^2, with damp as it is stored: what is taken is (1 - damp^2) |Psi|^2.
+            // Counted from e^{-2 W t/hbar} itself, it would differ from what the stored factor takes by the
+            // rounding of damp, the same at every step: a drift of the norm plus what was counted.
             const double rho = norm2(z[0]) + norm2(z[1]) + norm2(z[2]) + norm2(z[3]);
-            lost -= rho * std::expm1(-2.0 * W[i] * t / p.hbar);
             const double damp = std::exp(-W[i] * t / p.hbar);
+            lost += rho * (1.0 - damp) * (1.0 + damp);
             for (int a = 0; a < 4; ++a) {
                 z[a] = damp * z[a];
             }

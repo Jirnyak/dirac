@@ -41,42 +41,45 @@ target_link_libraries(dirac_norm PRIVATE dirac_flags)
 add_test(NAME dirac_sim_free
     COMMAND dirac_sim --n 1 1 64 --L 1 1 40 --span 0.2 --rows 2)
 add_test(NAME dirac_sim_potential
-    COMMAND dirac_sim --n 32 32 1 --L 16 16 1 --c 5 --pot gauss V0=-9 w=1
-            --packet ring s=0.4 M=1 --filter-tau 0.5 --filter-passes 1
+    COMMAND dirac_sim --n 32 32 1 --L 16 16 1 --c 5 --pot gauss height=-9 w=1
+            --packet ring w=0.4 M=1 --filter-tau 0.5 --filter-passes 1
             --probe-axis x --probe-lo 2 --probe-hi 6 --span 0.05 --rows 2)
 # The same system by the Schroedinger equation, and a spinor with all four
 # amplitudes given, the lower components of Psi among them.
 add_test(NAME dirac_sim_schroedinger
-    COMMAND dirac_sim --equation schroedinger --n 32 32 1 --L 16 16 1 --pot gauss V0=-9 w=1
+    COMMAND dirac_sim --equation schroedinger --n 32 32 1 --L 16 16 1 --pot gauss height=-9 w=1
             --k0 1 0 0 --spinor 1 i 0 0 --probe-axis x --probe-lo 2 --probe-hi 6 --span 0.05 --rows 2)
 add_test(NAME dirac_sim_spinor
     COMMAND dirac_sim --n 1 1 64 --L 1 1 40 --c 10 --spinor 1 -0.5i 0.25+0.5i 0 --basis components
-            --pot gauss V0=1 w=1 --span 0.1 --rows 2)
+            --pot gauss height=1 w=1 --span 0.1 --rows 2)
 # The other parts of the local term: a scalar hill that moves and an absorbing layer.
 add_test(NAME dirac_sim_local_term
-    COMMAND dirac_sim --n 1 1 64 --L 1 1 40 --c 10 --k0 0 0 1 --scalar gauss V0=2 w=1 z0=3
-            --vary z0 line rate=-1 --absorb slab V0=1 w=2 s0=20 len=6 --span 0.2 --rows 2)
+    COMMAND dirac_sim --n 1 1 64 --L 1 1 40 --c 10 --k0 0 0 1 --scalar gauss height=2 w=1 z0=3
+            --vary z0 line rate=-1 --absorb slab height=1 w=2 s0=20 len=6 --span 0.2 --rows 2)
 # A potential that depends on time: a slab that moves while its height is switched on.
 add_test(NAME dirac_sim_varying_potential
-    COMMAND dirac_sim --n 1 1 64 --L 1 1 40 --c 10 --k0 0 0 1 --pot slab V0=1 w=1 len=4 s0=5
-            --vary s0 line rate=-1 --vary V0 ramp to=0.5 T=0.1 --span 0.2 --rows 2)
+    COMMAND dirac_sim --n 1 1 64 --L 1 1 40 --c 10 --k0 0 0 1 --pot slab height=1 w=1 len=4 s0=5
+            --vary s0 line rate=-1 --vary height ramp to=0.5 T=0.1 --span 0.2 --rows 2)
 add_test(NAME dirac_norm_budget
-    COMMAND dirac_norm budget --n 1 1 64 --L 1 1 40 --c 10 --k0 0 0 1 --pot slab V0=1 w=1 len=4 --span 0.2 --rows 2)
+    COMMAND dirac_norm budget --n 1 1 64 --L 1 1 40 --c 10 --k0 0 0 1 --pot slab height=1 w=1 len=4 --span 0.2 --rows 2)
 add_test(NAME dirac_norm_ensemble
-    COMMAND dirac_norm ensemble --n 1 1 64 --L 1 1 40 --c 10 --k0 0 0 1 --pot slab V0=1 w=1 len=4 --span 0.2 --rows 2)
+    COMMAND dirac_norm ensemble --n 1 1 64 --L 1 1 40 --c 10 --k0 0 0 1 --pot slab height=1 w=1 len=4 --span 0.2 --rows 2)
+# The same for a local term with every part, one of them moving.
+add_test(NAME dirac_norm_budget_local_term
+    COMMAND dirac_norm budget --n 1 1 64 --L 1 1 40 --c 10 --k0 0 0 1 --pot slab height=1 w=1 len=4
+            --scalar gauss height=2 w=1 z0=3 --vary z0 line rate=-1 --absorb slab height=1 w=2 s0=20 len=6 --span 0.2 --rows 2)
+add_test(NAME dirac_norm_ensemble_local_term
+    COMMAND dirac_norm ensemble --n 1 1 64 --L 1 1 40 --c 10 --k0 0 0 1 --pot slab height=1 w=1 len=4
+            --scalar gauss height=2 w=1 z0=3 --vary z0 line rate=-1 --absorb slab height=1 w=2 s0=20 len=6 --span 0.2 --rows 2)
 set_tests_properties(dirac_sim_free dirac_sim_potential dirac_sim_schroedinger dirac_sim_spinor
     dirac_sim_varying_potential dirac_sim_local_term dirac_norm_budget dirac_norm_ensemble
+    dirac_norm_budget_local_term dirac_norm_ensemble_local_term
     PROPERTIES FAIL_REGULAR_EXPRESSION "nan;inf")
 add_test(NAME dirac_sim_refuses_ring_current_in_1d COMMAND dirac_sim --packet ring --span 1)
 add_test(NAME dirac_sim_refuses_four_components_for_schroedinger
     COMMAND dirac_sim --equation schroedinger --spinor 1 0 1 0 --span 1)
-add_test(NAME dirac_sim_refuses_rk4_for_schroedinger
-    COMMAND dirac_sim --equation schroedinger --stepper rk4 --span 1)
-add_test(NAME dirac_sim_refuses_rk4_for_a_varying_potential
-    COMMAND dirac_sim --n 1 1 64 --L 1 1 40 --c 10 --pot slab V0=1 w=1 len=4 --vary s0 line rate=1
-            --stepper rk4 --span 0.1)
 set_tests_properties(dirac_sim_refuses_ring_current_in_1d dirac_sim_refuses_four_components_for_schroedinger
-    dirac_sim_refuses_rk4_for_schroedinger dirac_sim_refuses_rk4_for_a_varying_potential PROPERTIES WILL_FAIL TRUE)
+    PROPERTIES WILL_FAIL TRUE)
 
 # The window (gui/): off unless asked for, so that the simulator itself needs
 # nothing but a C++ compiler.   cmake -S . -B build -DDIRAC_GUI=ON

@@ -52,18 +52,13 @@
 
 #include "core.hpp"
 #include "fft.hpp"
+#include "form.hpp"
 #include "kinetic.hpp"
 
 namespace dirac {
 
-constexpr int kEnvMaxPar = 8;
-
 struct Envelope {
-    const char* name;
-    const char* what;
-    int npar;
-    const char* par[kEnvMaxPar];  // parameter names
-    double def[kEnvMaxPar];       // default values
+    Form form;
     // amplitude at displacement d from the centre (d = 0 on a switched-off axis)
     cplx (*value)(const Grid& g, const double d[3], const double* p);
     // nullptr if the parameters make sense on this grid, otherwise the reason
@@ -77,7 +72,7 @@ constexpr int kEnergy = 1;
 
 struct Packet {
     const Envelope* shape;
-    double p[kEnvMaxPar];
+    double p[kMaxPar];
     double r0[3];
     double k0[3];
     cplx spinor[4];
@@ -89,23 +84,10 @@ struct Packet {
 inline Packet packet_of(const Envelope* shape) {
     Packet pk{};
     pk.shape = shape;
-    for (int i = 0; i < shape->npar; ++i) {
-        pk.p[i] = shape->def[i];
-    }
+    form_defaults(shape->form, pk.p);
     pk.spinor[0] = cplx{1.0, 0.0};
     pk.basis = kEnergy;
     return pk;
-}
-
-// Sets one shape parameter by name; false if the shape has no such parameter.
-inline bool packet_set(Packet& pk, const char* key, double value) {
-    for (int i = 0; i < pk.shape->npar; ++i) {
-        if (std::strcmp(key, pk.shape->par[i]) == 0) {
-            pk.p[i] = value;
-            return true;
-        }
-    }
-    return false;
 }
 
 // nullptr if the packet can be put on this grid as an initial condition of the

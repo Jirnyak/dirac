@@ -1,6 +1,6 @@
 #pragma once
 // Potential module `helix`: a helical channel,
-//   V = V0 exp(-d^2 / (2 w^2)),   V0 < 0 attracts,
+//   height exp(-d^2 / (2 w^2)),   as a term of V a negative height attracts,
 // where d is the distance to the curve that winds around the line through
 // (x0, y0, z0) along `axis` with radius R, one turn per |pitch|; the sign of
 // pitch is the handedness. The distance is taken across the channel: of a
@@ -43,9 +43,8 @@ inline const char* check_helix(const Grid& g, const double* p) {
     return nullptr;
 }
 
-inline constexpr PotShape kShapeHelix = {
-    "helix", "helical channel winding around an axis", 8,
-    {"V0", "w", "axis", "R", "pitch", "x0", "y0", "z0"}, {0.0, 1.0, 2.0, 1.0, 1.0, 0.0, 0.0, 0.0},
+inline constexpr PotShape kShapeHelix = {{"helix", "helical channel winding around an axis", 8,
+    {"height", "w", "axis", "R", "pitch", "x0", "y0", "z0"}, {0.0, 1.0, 2.0, 1.0, 1.0, 0.0, 0.0, 0.0}},
     shape_helix, check_helix};
 
 }  // namespace dirac

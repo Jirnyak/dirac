@@ -23,14 +23,4 @@ inline const PotShape kShapes[] = {
 };
 constexpr int kNumShapes = static_cast<int>(sizeof(kShapes) / sizeof(kShapes[0]));
 
-// The shape of that name, or nullptr.
-inline const PotShape* shape_find(const char* name) {
-    for (int s = 0; s < kNumShapes; ++s) {
-        if (std::strcmp(name, kShapes[s].name) == 0) {
-            return &kShapes[s];
-        }
-    }
-    return nullptr;
-}
-
 }  // namespace dirac

@@ -16,6 +16,6 @@ inline const char* check_cos(const double*) {
 }
 
 inline constexpr Law kLawCos = {
-    "cos", "oscillation, amp cos(omega t + phase)", 3, {"amp", "omega", "phase"}, {0.0, 1.0, 0.0}, law_cos, check_cos};
+    {"cos", "oscillation, amp cos(omega t + phase)", 3, {"amp", "omega", "phase"}, {0.0, 1.0, 0.0}}, law_cos, check_cos};
 
 }  // namespace dirac

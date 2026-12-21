@@ -35,9 +35,9 @@ guide() {
         N = sqrt(1 + R * R * q * q)
         printf "%.10g %.10g", R * q / N, 1 / N }')
     if [ "$shape" = helix ]; then
-        pot="--pot helix V0=$V0 w=$w R=$R pitch=$pitch"
+        pot="--pot helix height=$V0 w=$w R=$R pitch=$pitch"
     else
-        pot="--pot tube V0=$V0 w=$w x0=$R"
+        pot="--pot tube height=$V0 w=$w x0=$R"
     fi
     "$SIM" "$CFG" --c "$c" --pot none $pot --k0 0 "$1" "$2" --spinor "$w1" "$w2" 0 0 --span "$T" \
         --series "$OUT/$name.csv" 2> "$OUT/$name.log" &

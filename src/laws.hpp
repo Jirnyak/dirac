@@ -9,8 +9,6 @@
 #include "laws/pulse.hpp"
 #include "laws/ramp.hpp"
 
-#include <cstring>
-
 namespace dirac {
 
 inline const Law kLaws[] = {
@@ -20,15 +18,5 @@ inline const Law kLaws[] = {
     kLawRamp,
 };
 constexpr int kNumLaws = static_cast<int>(sizeof(kLaws) / sizeof(kLaws[0]));
-
-// The law of that name, or nullptr.
-inline const Law* law_find(const char* name) {
-    for (int s = 0; s < kNumLaws; ++s) {
-        if (std::strcmp(name, kLaws[s].name) == 0) {
-            return &kLaws[s];
-        }
-    }
-    return nullptr;
-}
 
 }  // namespace dirac

@@ -16,14 +16,4 @@ inline const Envelope kEnvelopes[] = {
 };
 constexpr int kNumEnvelopes = static_cast<int>(sizeof(kEnvelopes) / sizeof(kEnvelopes[0]));
 
-// The envelope of that name, or nullptr.
-inline const Envelope* envelope_find(const char* name) {
-    for (int s = 0; s < kNumEnvelopes; ++s) {
-        if (std::strcmp(name, kEnvelopes[s].name) == 0) {
-            return &kEnvelopes[s];
-        }
-    }
-    return nullptr;
-}
-
 }  // namespace dirac

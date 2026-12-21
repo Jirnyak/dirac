@@ -95,13 +95,13 @@ bool same_rows(Session& s, const double* rows, long n) {
 int main() {
     // a ring current in a well, made stationary by the filter, with a detector
     const char* const bound[] = {
-        "n 32 32 1", "L 16 16 1", "c 5", "pot gauss V0=-9 w=1", "packet ring s=0.4 M=1",
+        "n 32 32 1", "L 16 16 1", "c 5", "pot gauss height=-9 w=1", "packet ring w=0.4 M=1",
         "filter_tau 0.5", "probe_axis x", "probe_lo 2", "probe_hi 6", "span 0.4", "rows 16",
     };
-    // a packet moving through a 3D box with a slab of potential, RK4
+    // a packet moving through a 3D box with a slab of potential
     const char* const moving[] = {
-        "n 16 16 16", "L 12 12 12", "c 10", "k0 1 0 0", "packet gauss sx=1 sy=1 sz=1",
-        "pot slab V0=0.3 w=0.6 axis=x s0=2 len=3", "stepper rk4", "span 0.3", "rows 12",
+        "n 16 16 16", "L 12 12 12", "c 10", "k0 1 0 0", "packet gauss wx=1 wy=1 wz=1",
+        "pot slab height=0.3 w=0.6 axis=x s0=2 len=3", "span 0.3", "rows 12",
     };
     const Config cfg_bound = make(bound, static_cast<int>(sizeof bound / sizeof bound[0]));
     const Config cfg_moving = make(moving, static_cast<int>(sizeof moving / sizeof moving[0]));
@@ -146,7 +146,7 @@ int main() {
     session_look(s, View{0, {kKeep, kSum, 4}, kNow, false});
     session_start(s, cfg_moving);
     wait_for(s, Stage::Finished);
-    check(half_way && n == 13 && same_rows(s, rows, n), "3D, RK4, started over a run in progress: all rows identical");
+    check(half_way && n == 13 && same_rows(s, rows, n), "3D, started over a run in progress: all rows identical");
 
     std::printf("\nThe picture is the field of the final state\n");
     {
@@ -299,12 +299,15 @@ int main() {
         check(std::strstr(s.why, "rows") != nullptr, "more rows than the window keeps");
     }
     bad = cfg_moving;
-    bad.dt = 1.0;
+    {
+        const char* shrink[] = {"w", "line", "rate=-10"};  // the edges of the slab: w(t) = 0.6 - 10 t is zero at t = 0.06
+        config_set(bad, "vary", 3, shrink);
+    }
     session_start(s, bad);
     wait_for(s, Stage::Refused);
     {
         std::lock_guard<std::mutex> hold(s.lock);
-        check(std::strstr(s.why, "stability") != nullptr, "an RK4 step beyond the stability limit");
+        check(std::strstr(s.why, "at t = ") != nullptr, "a potential that stops making sense during the run, with the moment");
     }
     session_start(s, cfg_bound);
     wait_for(s, Stage::Finished);
@@ -322,8 +325,8 @@ int main() {
     std::printf("\nA run on a line keeps its film as fields, for when it is an earlier run\n");
     {
         const char* const line[] = {
-            "n 1 1 256", "L 1 1 40", "c 10", "r0 0 0 -5", "k0 0 0 2", "packet gauss sz=1",
-            "pot gauss V0=1 w=1", "span 2", "rows 10",
+            "n 1 1 256", "L 1 1 40", "c 10", "r0 0 0 -5", "k0 0 0 2", "packet gauss wz=1",
+            "pot gauss height=1 w=1", "span 2", "rows 10",
         };
         const Config cfg_line = make(line, static_cast<int>(sizeof line / sizeof line[0]));
         session_start(s, cfg_line);
@@ -367,8 +370,8 @@ int main() {
     std::printf("\nA potential that varies in time: a picture shows the potential of its own moment\n");
     {
         const char* const sliding[] = {
-            "n 1 1 64", "L 1 1 20", "c 10", "k0 0 0 1", "packet gauss sz=1",
-            "pot slab V0=1 w=0.5 len=2", "vary s0 line rate=2", "span 1", "rows 4",
+            "n 1 1 64", "L 1 1 20", "c 10", "k0 0 0 1", "packet gauss wz=1",
+            "pot slab height=1 w=0.5 len=2", "vary s0 line rate=2", "span 1", "rows 4",
         };
         const Config cfg = make(sliding, static_cast<int>(sizeof sliding / sizeof sliding[0]));
         session_start(s, cfg);

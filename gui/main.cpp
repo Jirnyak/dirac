@@ -316,7 +316,7 @@ void save_config(App& app, const char* path) {
     app.note_bad = (f == nullptr);
 }
 
-// In words, what `now` sets differently from `before`: "c = 5, pot1.V0 = -18".
+// In words, what `now` sets differently from `before`: "c = 5, pot1.height = -18".
 // File names of the output are left out. Empty if nothing differs.
 void config_diff(const Config& before, const Config& now, char* out, std::size_t cap) {
     std::size_t len = 0;
@@ -359,13 +359,13 @@ void config_diff(const Config& before, const Config& now, char* out, std::size_t
             }
         }
         if (p0.shape != p1.shape) {
-            add(pre, "", p1.shape->name);
+            add(pre, "", p1.shape->form.name);
             continue;
         }
-        for (int k = 0; k < p1.shape->npar; ++k) {
+        for (int k = 0; k < p1.shape->form.npar; ++k) {
             if (p0.p[k] != p1.p[k]) {
-                module_par_format(p1.shape->par[k], p1.p[k], b, sizeof b);
-                add(pre, p1.shape->par[k], b);
+                module_par_format(p1.shape->form.par[k], p1.p[k], b, sizeof b);
+                add(pre, p1.shape->form.par[k], b);
             }
         }
     }
@@ -376,13 +376,13 @@ void config_diff(const Config& before, const Config& now, char* out, std::size_t
     for (int t = 0; t < now.npot && t < before.npot; ++t) {
         std::snprintf(a, sizeof a, "pot%d", t + 1);
         if (before.pot[t].shape != now.pot[t].shape) {
-            add(a, "", now.pot[t].shape->name);
+            add(a, "", now.pot[t].shape->form.name);
             continue;
         }
-        for (int k = 0; k < now.pot[t].shape->npar; ++k) {
+        for (int k = 0; k < now.pot[t].shape->form.npar; ++k) {
             if (before.pot[t].p[k] != now.pot[t].p[k]) {
-                module_par_format(now.pot[t].shape->par[k], now.pot[t].p[k], b, sizeof b);
-                add(a, now.pot[t].shape->par[k], b);
+                module_par_format(now.pot[t].shape->form.par[k], now.pot[t].p[k], b, sizeof b);
+                add(a, now.pot[t].shape->form.par[k], b);
             }
         }
         // the part of the local term it adds to, and its laws of time: a law is
@@ -400,13 +400,13 @@ void config_diff(const Config& before, const Config& now, char* out, std::size_t
             const Vary& v0 = p0.vary[k];
             const Vary& v1 = p1.vary[k];
             if (v0.par != v1.par || v0.law != v1.law) {
-                add(a, p1.shape->par[v1.par], v1.law->name);
+                add(a, p1.shape->form.par[v1.par], v1.law->form.name);
                 continue;
             }
-            for (int i = 0; i < v1.law->npar; ++i) {
+            for (int i = 0; i < v1.law->form.npar; ++i) {
                 if (v0.p[i] != v1.p[i]) {
                     char sub[64];
-                    std::snprintf(sub, sizeof sub, "%s.%s", p1.shape->par[v1.par], v1.law->par[i]);
+                    std::snprintf(sub, sizeof sub, "%s.%s", p1.shape->form.par[v1.par], v1.law->form.par[i]);
                     std::snprintf(b, sizeof b, "%.12g", v1.p[i]);
                     add(a, sub, b);
                 }
@@ -572,20 +572,20 @@ void edit_packet(const Params& par, Packet& pk) {
     }
     row_begin("envelope", "the envelope of the packet");
     int shape = static_cast<int>(pk.shape - kEnvelopes);
-    if (ImGui::BeginCombo("##shape", pk.shape->name)) {
+    if (ImGui::BeginCombo("##shape", pk.shape->form.name)) {
         for (int s = 0; s < kNumEnvelopes; ++s) {
-            if (ImGui::Selectable(kEnvelopes[s].name, s == shape) && s != shape) {
+            if (ImGui::Selectable(kEnvelopes[s].form.name, s == shape) && s != shape) {
                 const Packet fresh = packet_of(&kEnvelopes[s]);  // where it is, how it moves and its spinor stay
                 pk.shape = fresh.shape;
                 std::memcpy(pk.p, fresh.p, sizeof fresh.p);
             }
-            help_tip(kEnvelopes[s].what);
+            help_tip(kEnvelopes[s].form.what);
         }
         ImGui::EndCombo();
     }
-    help_tip(pk.shape->what);
-    for (int k = 0; k < pk.shape->npar; ++k) {
-        edit_module_par(pk.shape->par[k], pk.p[k]);
+    help_tip(pk.shape->form.what);
+    for (int k = 0; k < pk.shape->form.npar; ++k) {
+        edit_module_par(pk.shape->form.par[k], pk.p[k]);
     }
     ImGui::EndTable();
 }
@@ -598,7 +598,7 @@ void edit_packets(Config& c) {
         ImGui::PushID(n);
         if (c.npacket > 1) {
             ImGui::AlignTextToFramePadding();
-            ImGui::TextColored(rgb(kInkSoft), "%d  %s", n + 1, c.packet[n].shape->name);
+            ImGui::TextColored(rgb(kInkSoft), "%d  %s", n + 1, c.packet[n].shape->form.name);
             ImGui::SameLine();  // at the right edge, and not beyond it
             ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize("remove").x
                                  - 2.0f * ImGui::GetStyle().FramePadding.x);
@@ -616,7 +616,7 @@ void edit_packets(Config& c) {
     if (ImGui::BeginCombo("##add", "add a packet")) {
         for (int s = 0; s < kNumEnvelopes; ++s) {
             char line[160];
-            std::snprintf(line, sizeof line, "%s - %s", kEnvelopes[s].name, kEnvelopes[s].what);
+            std::snprintf(line, sizeof line, "%s - %s", kEnvelopes[s].form.name, kEnvelopes[s].form.what);
             if (ImGui::Selectable(line)) c.packet[c.npacket++] = packet_of(&kEnvelopes[s]);
         }
         ImGui::EndCombo();
@@ -633,29 +633,27 @@ void edit_laws(PotTerm& term) {
         Vary& v = term.vary[k];
         ImGui::PushID(1000 + k);
         ImGui::AlignTextToFramePadding();
-        ImGui::TextColored(rgb(kInkSoft), "%s(t) = %s +", term.shape->par[v.par], term.shape->par[v.par]);
+        ImGui::TextColored(rgb(kInkSoft), "%s(t) = %s +", term.shape->form.par[v.par], term.shape->form.par[v.par]);
         ImGui::SameLine();
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
-        if (ImGui::BeginCombo("##law", v.law->name)) {
+        if (ImGui::BeginCombo("##law", v.law->form.name)) {
             for (int s = 0; s < kNumLaws; ++s) {
-                if (ImGui::Selectable(kLaws[s].name, &kLaws[s] == v.law) && &kLaws[s] != v.law) {
+                if (ImGui::Selectable(kLaws[s].form.name, &kLaws[s] == v.law) && &kLaws[s] != v.law) {
                     v.law = &kLaws[s];
-                    for (int i = 0; i < kLawMaxPar; ++i) {
-                        v.p[i] = (i < v.law->npar) ? v.law->def[i] : 0.0;
-                    }
+                    form_defaults(v.law->form, v.p);
                 }
-                help_tip(kLaws[s].what);
+                help_tip(kLaws[s].form.what);
             }
             ImGui::EndCombo();
         }
-        help_tip(v.law->what);
+        help_tip(v.law->form.what);
         ImGui::SameLine();  // at the right edge, and not beyond it
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize("remove").x
                              - 2.0f * ImGui::GetStyle().FramePadding.x);
         if (ImGui::SmallButton("remove")) remove = k;
         if (table_begin("law")) {
-            for (int i = 0; i < v.law->npar; ++i) {
-                edit_module_par(v.law->par[i], v.p[i]);
+            for (int i = 0; i < v.law->form.npar; ++i) {
+                edit_module_par(v.law->form.par[i], v.p[i]);
             }
             ImGui::EndTable();
         }
@@ -668,14 +666,12 @@ void edit_laws(PotTerm& term) {
     ImGui::BeginDisabled(term.nvary == kMaxVary);
     ImGui::SetNextItemWidth(-FLT_MIN);
     if (ImGui::BeginCombo("##vary", "vary a parameter in time")) {
-        for (int k = 0; k < term.shape->npar; ++k) {
-            if (ImGui::Selectable(term.shape->par[k])) {
+        for (int k = 0; k < term.shape->form.npar; ++k) {
+            if (ImGui::Selectable(term.shape->form.par[k])) {
                 Vary v{};
                 v.par = k;
                 v.law = &kLaws[0];
-                for (int i = 0; i < v.law->npar; ++i) {
-                    v.p[i] = v.law->def[i];
-                }
+                form_defaults(v.law->form, v.p);
                 term.vary[term.nvary++] = v;
             }
         }
@@ -690,8 +686,8 @@ void edit_potential(Config& c) {
     for (int t = 0; t < c.npot; ++t) {
         ImGui::PushID(t);
         ImGui::AlignTextToFramePadding();
-        ImGui::TextColored(rgb(kInkSoft), "%d  %s", t + 1, c.pot[t].shape->name);
-        help_tip(c.pot[t].shape->what);
+        ImGui::TextColored(rgb(kInkSoft), "%d  %s", t + 1, c.pot[t].shape->form.name);
+        help_tip(c.pot[t].shape->form.what);
         ImGui::SameLine();
         ImGui::TextDisabled("in");
         ImGui::SameLine();
@@ -709,8 +705,8 @@ void edit_potential(Config& c) {
                              - 2.0f * ImGui::GetStyle().FramePadding.x);
         if (ImGui::SmallButton("remove")) remove = t;
         if (table_begin("term")) {
-            for (int k = 0; k < c.pot[t].shape->npar; ++k) {
-                edit_module_par(c.pot[t].shape->par[k], c.pot[t].p[k]);
+            for (int k = 0; k < c.pot[t].shape->form.npar; ++k) {
+                edit_module_par(c.pot[t].shape->form.par[k], c.pot[t].p[k]);
             }
             ImGui::EndTable();
         }
@@ -729,7 +725,7 @@ void edit_potential(Config& c) {
     if (ImGui::BeginCombo("##add", "add a term")) {
         for (int s = 0; s < kNumShapes; ++s) {
             char line[160];
-            std::snprintf(line, sizeof line, "%s - %s", kShapes[s].name, kShapes[s].what);
+            std::snprintf(line, sizeof line, "%s - %s", kShapes[s].form.name, kShapes[s].form.what);
             if (ImGui::Selectable(line)) c.pot[c.npot++] = pot_term_of(&kShapes[s]);
         }
         ImGui::EndCombo();
@@ -1284,7 +1280,7 @@ void panel_picture(App& app, const Status& st, const ImVec2& pos, const ImVec2& 
         bool has[kNumParts];
         int nparts = 0, only = kPartV;
         for (int k = 0; k < kNumParts; ++k) {
-            has[k] = config_has_part(st.cfg, k, k);
+            has[k] = config_has_part(st.cfg, k);
             if (has[k]) {
                 ++nparts;
                 only = k;

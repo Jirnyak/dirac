@@ -33,8 +33,8 @@ mkdir -p "$OUT"
 ring() {
     name=$1; c=$2; w=$3; w1=$4; w2=$5
     set -- $(awk -v w="$w" 'BEGIN { printf "%.10g %.10g %.10g %.10g", -9 / (w * w), w / sqrt(6), 16 * w, 1.5 * w * w }')
-    "$SIM" "$CFG" --L "$3" "$3" 1 --c "$c" --pot none --pot gauss V0="$1" w="$w" \
-        --packet ring s="$2" M=1 --spinor "$w1" "$w2" 0 0 --filter-tau "$4" --span 0 \
+    "$SIM" "$CFG" --L "$3" "$3" 1 --c "$c" --pot none --pot gauss height="$1" w="$w" \
+        --packet ring w="$2" M=1 --spinor "$w1" "$w2" 0 0 --filter-tau "$4" --span 0 \
         --series "$OUT/$name.csv" 2> "$OUT/$name.log" &
 }
 

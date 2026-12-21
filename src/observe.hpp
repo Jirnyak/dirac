@@ -40,43 +40,29 @@ DIRAC_HD inline Local local_densities(cplx p0, cplx p1, cplx p2, cplx p3) {
 // Expectation values over the whole box (all except norm are divided by norm).
 struct Obs {
     double norm;
-    double potential; // <V>
+    double potential; // <V + beta S>, the mean of the local term without its absorbing part
     double pos[3];    // mean position
     double width[3];  // rms width about the mean
     double spin[3];   // <Sigma>
     double comp[4];   // weight of each of the four components; they add up to 1
-    double lower;     // weight of the two lower components, comp[2] + comp[3]
 };
 
 // Everything here is a sum over grid points; no derivative is involved.
 //
-// The mean of the scalar part of the local term, < beta S >, divided by the
-// norm: with <V> it is the mean of the local term without its absorbing part,
-// the potential energy of the state. Psi^+ beta Psi is the density of the upper
-// components minus that of the lower ones; the Schroedinger wave function has
-// no lower ones, and its mean is < S >. Zero without a scalar part.
-inline double local_energy(const Grid& g, const LocalTerm& M, const Field4& psi) {
-    const double* S = M.part[kPartS];
-    if (S == nullptr) {
-        return 0.0;
-    }
-    double norm = 0.0, sum = 0.0;
-    for (long i = 0; i < g.N; ++i) {
-        const double upper = norm2(psi.c[0][i]) + norm2(psi.c[1][i]);
-        const double lower = norm2(psi.c[2][i]) + norm2(psi.c[3][i]);
-        norm += upper + lower;
-        sum += (upper - lower) * S[i];
-    }
-    return sum / norm;
-}
-
+// The potential energy is the mean of the local term without its absorbing
+// part, < V + beta S >. Psi^+ beta Psi is the density of the upper components
+// minus that of the lower ones; the Schroedinger wave function has no lower
+// ones, and its potential energy is < V + S >.
+//
 // The box is a torus, so "the position" needs a state that stays on one side of
 // it. The centre is taken from the first Fourier moment of the density, and
 // position and width are the mean and the spread of the shortest displacement
 // from that centre. That displacement jumps by L at the point opposite to the
 // centre; the grid cell holding that point is counted by wrap_cell.
-inline Obs observe(const Grid& g, const double* V, const Field4& psi) {
-    double norm = 0.0, pot = 0.0;
+inline Obs observe(const Grid& g, const LocalTerm& M, const Field4& psi) {
+    const double* V = M.part[kPartV];
+    const double* S = M.part[kPartS];
+    double norm = 0.0, pot = 0.0, scalar = 0.0;
     double comp[4] = {}, spin[3] = {}, cs[3] = {}, sn[3] = {};
     for (int iz = 0; iz < g.n[2]; ++iz) {
         for (int iy = 0; iy < g.n[1]; ++iy) {
@@ -89,6 +75,9 @@ inline Obs observe(const Grid& g, const double* V, const Field4& psi) {
                     comp[a] += norm2(psi.c[a][i]);
                 }
                 pot += q.rho * V[i];
+                if (S != nullptr) {  // Psi^+ beta Psi: the density less twice that of the lower components
+                    scalar += (q.rho - 2.0 * (norm2(psi.c[2][i]) + norm2(psi.c[3][i]))) * S[i];
+                }
                 for (int d = 0; d < 3; ++d) {
                     spin[d] += q.s[d];
                     if (g.n[d] > 1) {
@@ -106,8 +95,7 @@ inline Obs observe(const Grid& g, const double* V, const Field4& psi) {
     for (int a = 0; a < 4; ++a) {
         o.comp[a] = comp[a] / norm;
     }
-    o.lower = (comp[2] + comp[3]) / norm;
-    o.potential = pot / norm;
+    o.potential = (pot + scalar) / norm;
     double centre[3] = {};
     for (int d = 0; d < 3; ++d) {
         o.spin[d] = spin[d] / norm;
@@ -292,10 +280,10 @@ inline KObs observe_k(const Grid& g, const Params& p, const Fft& fft, const Fiel
 //       symmetric about the z axis through it. Any spin gained in such a
 //       potential is orbital angular momentum lost.
 //
-//   w = grad V  (gradient_field)
+//   w = grad (V - S)  (gradient_field; grad V without a scalar part)
 //       the first-order (Pauli) spin-orbit term is
-//       (hbar / 4 m^2 c^2) sigma.(grad V x p) = (hbar/2) sigma.Omega, so
-//       Omega = <grad V x p> / (2 m^2 c^2) is the rate at which Pauli theory
+//       (hbar / 4 m^2 c^2) sigma.(grad (V - S) x p) = (hbar/2) sigma.Omega, so
+//       Omega = <grad (V - S) x p> / (2 m^2 c^2) is the rate at which Pauli theory
 //       says the spin turns. Comparing it with the turn actually found shows
 //       how far the full equation departs from that first order.
 inline void cross_momentum(const Grid& g, const Params& p, const Fft& fft, const Field4& psi,
@@ -310,7 +298,7 @@ inline void cross_momentum(const Grid& g, const Params& p, const Fft& fft, const
                 for (int ix = 0; ix < g.n[0]; ++ix) {
                     const long i = ix + g.stride[1] * iy + g.stride[2] * iz;
                     const int j[3] = {ix, iy, iz};
-                    const double k = (2 * j[c] == g.n[c]) ? 0.0 : wavenumber(g, c, j[c]);
+                    const double k = wavenumber(g, c, j[c]);
                     for (int a = 0; a < 4; ++a) {
                         df.c[a][i] = cplx{-k * fk.c[a][i].im, k * fk.c[a][i].re};  // i k F
                     }
@@ -357,11 +345,19 @@ inline void position_field(const Grid& g, const double origin[3], double* const 
     }
 }
 
-// w = grad V, by Fourier transform; scratch holds one complex field.
-inline void gradient_field(const Grid& g, const Fft& fft, const double* V, cplx* scratch, double* const w[3]) {
+// w = grad (V - S), by Fourier transform; scratch holds one complex field.
+// V - S is the potential of the first-order spin-orbit term. That term comes
+// from the lower components, which have the rest energy -(m c^2 + S) and so
+// see the local term as V - S: eliminated to first order in 1/c^2 they leave
+// (hbar / 4 m^2 c^2) sigma.(grad (V - S) x p). An electrostatic potential and
+// a scalar one of the same shape turn the spin opposite ways, and V = S not at
+// all. Without a scalar part this is grad V.
+inline void gradient_field(const Grid& g, const Fft& fft, const LocalTerm& M, cplx* scratch, double* const w[3]) {
+    const double* V = M.part[kPartV];
+    const double* S = M.part[kPartS];
     for (int c = 0; c < 3; ++c) {
         for (long i = 0; i < g.N; ++i) {
-            scratch[i] = cplx{V[i], 0.0};
+            scratch[i] = cplx{(S != nullptr) ? V[i] - S[i] : V[i], 0.0};
         }
         fft_field(g, fft, scratch, false);
         for (int iz = 0; iz < g.n[2]; ++iz) {
@@ -369,7 +365,7 @@ inline void gradient_field(const Grid& g, const Fft& fft, const double* V, cplx*
                 for (int ix = 0; ix < g.n[0]; ++ix) {
                     const long i = ix + g.stride[1] * iy + g.stride[2] * iz;
                     const int j[3] = {ix, iy, iz};
-                    const double k = (g.n[c] == 1 || 2 * j[c] == g.n[c]) ? 0.0 : wavenumber(g, c, j[c]);
+                    const double k = wavenumber(g, c, j[c]);
                     scratch[i] = cplx{-k * scratch[i].im, k * scratch[i].re};
                 }
             }
@@ -445,9 +441,7 @@ inline void current_density(const Grid& g, const Params& p, const Fft& fft, cons
             for (int ix = 0; ix < g.n[0]; ++ix) {
                 const long i = ix + g.stride[1] * iy + g.stride[2] * iz;
                 const int j[3] = {ix, iy, iz};
-                double q[3];
-                kinetic_vector(g, p, j, q);
-                const double k = q[d] / (p.c * p.hbar);
+                const double k = wavenumber(g, d, j[d]);
                 for (int a = 0; a < 4; ++a) {
                     work.c[a][i] = cplx{-k * work.c[a][i].im, k * work.c[a][i].re};  // i k F
                 }
@@ -480,11 +474,9 @@ struct ProbeObs {
 };
 
 // jn: the current density of psi along the axis of the slab (current_density).
+// The axis is an active one.
 inline ProbeObs observe_probe(const Grid& g, const Probe& pr, const Field4& psi, const double* jn) {
     const int ax = pr.axis;
-    if (g.n[ax] == 1) {
-        fail("probe: axis is switched off");
-    }
     const int n = g.n[ax];
     auto index_of = [&](double x) {
         const int k = static_cast<int>(std::lround((x + 0.5 * g.L[ax]) / g.h[ax]));

@@ -67,7 +67,7 @@ done
 C=137.035999177
 scan() {
     name=$1; k=$(awk -v b="$2" -v c="$C" 'BEGIN { printf "%.12g", b * c }')
-    both "$name" fast --n 1 1 4096 --L 1 1 16 --r0 0 0 0 --k0 0 0 "$k" --packet gauss sz=0.5 --rows 1
+    both "$name" fast --n 1 1 4096 --L 1 1 16 --r0 0 0 0 --k0 0 0 "$k" --packet gauss wz=0.5 --rows 1
 }
 
 LIST="0.01 0.03 0.1 0.2 0.3 0.5 1 2 3"

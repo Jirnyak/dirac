@@ -21,8 +21,7 @@ inline const char* check_coulomb(const Grid&, const double* p) {
     return (p[1] > 0.0) ? nullptr : "a must be positive";
 }
 
-inline constexpr PotShape kShapeCoulomb = {
-    "coulomb", "point charge with a softened core, -Z / sqrt(d^2 + a^2)", 5,
-    {"Z", "a", "x0", "y0", "z0"}, {1.0, 0.1, 0.0, 0.0, 0.0}, shape_coulomb, check_coulomb};
+inline constexpr PotShape kShapeCoulomb = {{"coulomb", "point charge with a softened core, -Z / sqrt(d^2 + a^2)", 5,
+    {"Z", "a", "x0", "y0", "z0"}, {1.0, 0.1, 0.0, 0.0, 0.0}}, shape_coulomb, check_coulomb};
 
 }  // namespace dirac

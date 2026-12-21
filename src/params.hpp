@@ -12,11 +12,11 @@
 //   config file    c = 10                      command line   --c 10
 //                  n = 64 32 1                                --n 64 32 1
 //                  spinor = 1 i 0 0                           --spinor 1 i 0 0
-//                  packet = ring s=0.4 M=1                    --packet ring s=0.4 M=1
-//                  plus = gauss sz=1                          --plus gauss sz=1
-//                  pot = gauss V0=-9 w=1                      --pot gauss V0=-9 w=1
+//                  packet = ring w=0.4 M=1                    --packet ring w=0.4 M=1
+//                  plus = gauss wz=1                          --plus gauss wz=1
+//                  pot = gauss height=-9 w=1                  --pot gauss height=-9 w=1
 //                  vary = s0 line rate=-1                     --vary s0 line rate=-1
-//                  absorb = slab V0=3 s0=30 len=8             --absorb slab V0=3 s0=30 len=8
+//                  absorb = slab height=3 s0=30 len=8         --absorb slab height=3 s0=30 len=8
 // `pot` may be repeated; the terms add up, and `pot = none` forgets those given
 // so far. `pot` adds a term to the electrostatic potential V; `scalar` and
 // `absorb` add one to the other parts of the local term (the list kParts,
@@ -36,13 +36,10 @@
 #include "packets.hpp"
 #include "potentials.hpp"
 
+#include <climits>
 #include <cstddef>
 
 namespace dirac {
-
-// The time integrators, as `stepper` holds them (the order of its words in kParams).
-constexpr int kSplit = 0;  // split operator (split.hpp): the main one
-constexpr int kRk4 = 1;    // Runge-Kutta on finite differences (rk4.hpp): the Dirac equation only
 
 constexpr int kMaxTerms = 16;
 constexpr int kMaxPackets = 8;
@@ -56,8 +53,6 @@ struct Config {
     int npacket;                 // at least one; the lines of a packet describe the last
     PotTerm pot[kMaxTerms];
     int npot;
-    int stepper;       // kSplit or kRk4
-    int fd;            // finite-difference order of the rk4 path
     double span;       // total time of the run
     long rows;         // output rows after the first one
     double dt;         // NaN: from `phase`
@@ -80,8 +75,6 @@ inline Config config_default() {
     c.par = Params{1.0, 1.0, kSpeedOfLightAu};
     c.packet[0] = packet_of(&kEnvelopes[0]);
     c.npacket = 1;
-    c.stepper = kSplit;
-    c.fd = 6;
     c.span = 20.0;
     c.rows = 100;
     c.dt = std::nan("");
@@ -124,8 +117,6 @@ inline const ParDesc kParams[] = {
     {"c", "physics", ParKind::Real, DIRAC_AT(par.c), nullptr, "speed of light"},
     {"m", "physics", ParKind::Real, DIRAC_AT(par.m), nullptr, "mass"},
     {"hbar", "physics", ParKind::Real, DIRAC_AT(par.hbar), nullptr, "Planck constant"},
-    {"stepper", "time", ParKind::Choice, DIRAC_AT(stepper), "split|rk4", "time integrator"},
-    {"fd", "time", ParKind::Int, DIRAC_AT(fd), nullptr, "finite-difference order 2, 4 or 6 (rk4 only)"},
     {"span", "time", ParKind::Real, DIRAC_AT(span), nullptr, "total time of the run (0: prepare the state, write one row)"},
     {"rows", "time", ParKind::Long, DIRAC_AT(rows), nullptr, "output rows after the first, equally spaced in time"},
     {"dt", "time", ParKind::OptReal, DIRAC_AT(dt), nullptr,
@@ -141,7 +132,8 @@ inline const ParDesc kParams[] = {
     {"probe_hi", "detector", ParKind::Real, DIRAC_AT(probe_hi), nullptr, ""},
     {"origin", "observe", ParKind::Vec3, DIRAC_AT(origin), nullptr, "point about which the orbital momentum is taken"},
     {"series", "output", ParKind::Text, DIRAC_AT(series), nullptr, "time series as CSV (empty: standard output)"},
-    {"snap", "output", ParKind::Text, DIRAC_AT(snap), nullptr, "final density, current, spin density and V on the grid (CSV)"},
+    {"snap", "output", ParKind::Text, DIRAC_AT(snap), nullptr,
+     "every field of the final state on the grid: densities, current, spin density, the local term (CSV)"},
 };
 #undef DIRAC_AT
 constexpr int kNumParams = static_cast<int>(sizeof(kParams) / sizeof(kParams[0]));
@@ -177,15 +169,22 @@ inline const T* par_ptr(const void* base, const ParDesc& d) {
 
 // ------------------------------------------------------------------ reading
 
-// A number, or one of the letters x, y, z standing for 0, 1, 2.
+// A number: finite, so the words inf and nan are not numbers here.
 inline bool parse_number(const char* s, double& out) {
-    if ((s[0] == 'x' || s[0] == 'y' || s[0] == 'z') && s[1] == '\0') {
+    char* end = nullptr;
+    out = std::strtod(s, &end);
+    return end != s && *end == '\0' && std::isfinite(out);
+}
+
+// The value of the parameter `name` of a module line. A parameter called `axis`
+// is an axis of the box and may be written as its letter, x, y or z, standing
+// for 0, 1, 2 (module_par_format writes it so); every other value is a number.
+inline bool parse_module_par(const char* name, const char* s, double& out) {
+    if (std::strcmp(name, "axis") == 0 && (s[0] == 'x' || s[0] == 'y' || s[0] == 'z') && s[1] == '\0') {
         out = static_cast<double>(s[0] - 'x');
         return true;
     }
-    char* end = nullptr;
-    out = std::strtod(s, &end);
-    return end != s && *end == '\0';
+    return parse_number(s, out);
 }
 
 // A complex number: a, bi or a+bi, where a and b are numbers and a bare i
@@ -200,11 +199,11 @@ inline bool parse_complex(const char* s, cplx& out) {
     }
     if (*end == '\0') {
         out = cplx{first, 0.0};
-        return true;
+        return std::isfinite(first);
     }
     if (end[0] == 'i' && end[1] == '\0') {
         out = cplx{0.0, first};
-        return true;
+        return std::isfinite(first);
     }
     if (*end != '+' && *end != '-') {
         return false;
@@ -216,7 +215,7 @@ inline bool parse_complex(const char* s, cplx& out) {
         end = const_cast<char*>(rest) + 1;
     }
     out = cplx{first, second};
-    return end[0] == 'i' && end[1] == '\0';
+    return end[0] == 'i' && end[1] == '\0' && std::isfinite(first) && std::isfinite(second);
 }
 
 inline int choice_index(const char* choices, const char* word) {
@@ -245,20 +244,22 @@ inline void choice_word(const char* choices, int index, char* out, std::size_t c
     out[n] = '\0';
 }
 
-// name=value pairs of a module line; `set` stores one pair or refuses it.
-template <class Setter>
-inline const char* set_pairs(int ntok, const char* const* tok, Setter set) {
+// The name=value pairs of a module line, stored among the values p of a
+// module of that form.
+inline const char* set_pairs(int ntok, const char* const* tok, const Form& form, double* p) {
     for (int i = 0; i < ntok; ++i) {
         const char* eq = std::strchr(tok[i], '=');
         char key[32];
         double v = 0.0;
-        if (eq == nullptr || eq == tok[i] || static_cast<std::size_t>(eq - tok[i]) >= sizeof key
-            || !parse_number(eq + 1, v)) {
+        if (eq == nullptr || eq == tok[i] || static_cast<std::size_t>(eq - tok[i]) >= sizeof key) {
             return "module parameters are written name=number";
         }
         std::memcpy(key, tok[i], static_cast<std::size_t>(eq - tok[i]));
         key[eq - tok[i]] = '\0';
-        if (!set(key, v)) {
+        if (!parse_module_par(key, eq + 1, v)) {
+            return "module parameters are written name=number";
+        }
+        if (!form_set(form, p, key, v)) {
             return "there is no parameter of that name";
         }
     }
@@ -301,8 +302,12 @@ inline const char* par_set(void* base, const ParDesc& d, int ntok, const char* c
         default:
             break;
     }
+    // a whole number is one a field of its kind holds: an int, or a long up to 2^53
+    const bool whole = d.kind == ParKind::Int || d.kind == ParKind::Long || d.kind == ParKind::Int3;
+    const double most = (d.kind == ParKind::Long) ? 9007199254740992.0 : static_cast<double>(INT_MAX);
     for (int k = 0; k < want; ++k) {
         if (!parse_number(tok[k], v[k])) return "not a number";
+        if (whole && !(v[k] == std::floor(v[k]) && std::fabs(v[k]) <= most)) return "a whole number is expected";
     }
     switch (d.kind) {
         case ParKind::Real:
@@ -324,17 +329,15 @@ inline const char* config_set(Config& c, const char* name, int ntok, const char*
     }
     Packet& last = c.packet[c.npacket - 1];  // the packet the packet lines describe
     if (std::strcmp(name, "packet") == 0) {
-        const Envelope* shape = envelope_find(tok[0]);
+        const Envelope* shape = module_find(kEnvelopes, tok[0]);
         if (shape == nullptr) {
             return "no packet shape of that name";
         }
         // the shape changes; where the packet is, how it moves and its spinor stay
         Packet pk = last;
         pk.shape = shape;
-        for (int i = 0; i < kEnvMaxPar; ++i) {
-            pk.p[i] = (i < shape->npar) ? shape->def[i] : 0.0;
-        }
-        const char* why = set_pairs(ntok - 1, tok + 1, [&](const char* k, double v) { return packet_set(pk, k, v); });
+        form_defaults(shape->form, pk.p);
+        const char* why = set_pairs(ntok - 1, tok + 1, shape->form, pk.p);
         if (why == nullptr) {
             last = pk;
         }
@@ -348,12 +351,12 @@ inline const char* config_set(Config& c, const char* name, int ntok, const char*
         if (c.npacket == kMaxPackets) {
             return "too many packets";
         }
-        const Envelope* shape = envelope_find(tok[0]);
+        const Envelope* shape = module_find(kEnvelopes, tok[0]);
         if (shape == nullptr) {
             return "no packet shape of that name";
         }
         Packet pk = packet_of(shape);  // at the origin, at rest, positive energy, spin up
-        const char* why = set_pairs(ntok - 1, tok + 1, [&](const char* k, double v) { return packet_set(pk, k, v); });
+        const char* why = set_pairs(ntok - 1, tok + 1, shape->form, pk.p);
         if (why == nullptr) {
             c.packet[c.npacket++] = pk;
         }
@@ -375,13 +378,13 @@ inline const char* config_set(Config& c, const char* name, int ntok, const char*
         if (c.npot == kMaxTerms) {
             return "too many potential terms";
         }
-        const PotShape* shape = shape_find(tok[0]);
+        const PotShape* shape = module_find(kShapes, tok[0]);
         if (shape == nullptr) {
             return "no potential shape of that name";
         }
         PotTerm t = pot_term_of(shape);
         t.part = part;
-        const char* why = set_pairs(ntok - 1, tok + 1, [&](const char* k, double v) { return pot_set(t, k, v); });
+        const char* why = set_pairs(ntok - 1, tok + 1, shape->form, t.p);
         if (why == nullptr) {
             c.pot[c.npot++] = t;
         }
@@ -403,29 +406,16 @@ inline const char* config_set(Config& c, const char* name, int ntok, const char*
             return "too many laws on one term";
         }
         Vary v{};
-        v.par = -1;
-        for (int k = 0; k < term.shape->npar; ++k) {
-            if (std::strcmp(tok[0], term.shape->par[k]) == 0) v.par = k;
-        }
+        v.par = form_par(term.shape->form, tok[0]);
         if (v.par < 0) {
             return "the term above has no parameter of that name";
         }
-        v.law = law_find(tok[1]);
+        v.law = module_find(kLaws, tok[1]);
         if (v.law == nullptr) {
             return "no law of that name";
         }
-        for (int i = 0; i < v.law->npar; ++i) {
-            v.p[i] = v.law->def[i];
-        }
-        const char* why = set_pairs(ntok - 2, tok + 2, [&](const char* k, double value) {
-            for (int i = 0; i < v.law->npar; ++i) {
-                if (std::strcmp(k, v.law->par[i]) == 0) {
-                    v.p[i] = value;
-                    return true;
-                }
-            }
-            return false;
-        });
+        form_defaults(v.law->form, v.p);
+        const char* why = set_pairs(ntok - 2, tok + 2, v.law->form, v.p);
         if (why == nullptr) {
             term.vary[term.nvary++] = v;
         }
@@ -452,10 +442,10 @@ inline bool config_varies(const Config& c) {
     return false;
 }
 
-// Whether the local term has a term of one of the parts first .. last.
-inline bool config_has_part(const Config& c, int first, int last) {
+// Whether the local term has a term of that part.
+inline bool config_has_part(const Config& c, int part) {
     for (int t = 0; t < c.npot; ++t) {
-        if (c.pot[t].part >= first && c.pot[t].part <= last) return true;
+        if (c.pot[t].part == part) return true;
     }
     return false;
 }
@@ -468,13 +458,9 @@ inline bool config_check(const Config& c, char why[kTextLen]) {
     else if (!(c.span >= 0.0) || c.rows < 1) w = "span must not be negative and rows must be at least 1";
     else if (!(c.phase > 0.0)) w = "phase must be positive";
     else if (c.dt <= 0.0) w = "dt must be positive (or auto)";
-    else if (c.fd != 2 && c.fd != 4 && c.fd != 6) w = "fd must be 2, 4 or 6";
-    else if (c.stepper == kRk4 && c.par.equation != kDirac) w = "stepper rk4 integrates the Dirac equation only";
-    else if (c.stepper == kRk4 && config_varies(c)) w = "stepper rk4 takes a potential that does not change in time";
-    else if (c.stepper == kRk4 && config_has_part(c, kPartS, kPartW)) w = "stepper rk4 takes the electrostatic potential (pot) only";
     else if (!(c.filter_tau >= 0.0) || c.filter_passes < 1) w = "filter_tau must not be negative and filter_passes at least 1";
     else if (c.filter_tau > 0.0 && config_varies(c)) w = "the energy filter takes a potential that does not change in time";
-    else if (c.filter_tau > 0.0 && config_has_part(c, kPartW, kPartW)) w = "the energy filter takes a potential that absorbs nothing";
+    else if (c.filter_tau > 0.0 && config_has_part(c, kPartW)) w = "the energy filter takes a potential that absorbs nothing";
     else if (c.probe_axis != 0 && !(c.probe_lo < c.probe_hi)) w = "the detector needs probe_lo < probe_hi";
     else if (c.probe_axis != 0 && c.n[c.probe_axis - 1] == 1) w = "the detector axis is switched off";
     else w = grid_check(c.n, c.L);
@@ -486,14 +472,14 @@ inline bool config_check(const Config& c, char why[kTextLen]) {
     for (int n = 0; n < c.npacket; ++n) {
         w = packet_check(g, c.par, c.packet[n]);
         if (w != nullptr) {
-            std::snprintf(why, kTextLen, "packet %d '%s': %s", n + 1, c.packet[n].shape->name, w);
+            std::snprintf(why, kTextLen, "packet %d '%s': %s", n + 1, c.packet[n].shape->form.name, w);
             return false;
         }
     }
     for (int t = 0; t < c.npot; ++t) {
         w = pot_check(g, c.pot[t], 0.0);
         if (w != nullptr) {
-            std::snprintf(why, kTextLen, "potential term %d '%s': %s", t + 1, c.pot[t].shape->name, w);
+            std::snprintf(why, kTextLen, "potential term %d '%s': %s", t + 1, c.pot[t].shape->form.name, w);
             return false;
         }
     }
@@ -590,13 +576,14 @@ inline void module_par_format(const char* name, double value, char* out, std::si
     }
 }
 
-// A module line after the `=`: the shape and its parameters.
-inline void module_write(std::FILE* f, const char* shape, int npar, const char* const* names, const double* p) {
-    std::fprintf(f, "%s", shape);
-    for (int k = 0; k < npar; ++k) {
+// A module line after the `=`: the name (the module's own, or none) and the
+// parameters of the form with the values p.
+inline void module_write(std::FILE* f, const char* name, const Form& form, const double* p) {
+    std::fprintf(f, "%s", name);
+    for (int k = 0; k < form.npar; ++k) {
         char value[32];
-        module_par_format(names[k], p[k], value, sizeof value);
-        std::fprintf(f, " %s=%s", names[k], value);
+        module_par_format(form.par[k], p[k], value, sizeof value);
+        std::fprintf(f, " %s=%s", form.par[k], value);
     }
     std::fprintf(f, "\n");
 }
@@ -615,7 +602,7 @@ inline void config_write(std::FILE* f, const Config& c, const char* prefix) {
                 for (int n = 0; n < c.npacket; ++n) {
                     const Packet& pk = c.packet[n];
                     std::fprintf(f, "%s%s = ", prefix, n == 0 ? "packet" : "plus");
-                    module_write(f, pk.shape->name, pk.shape->npar, pk.shape->par, pk.p);
+                    module_write(f, pk.shape->form.name, pk.shape->form, pk.p);
                     for (int k = 0; k < kNumPacketParams; ++k) {
                         char value[kTextLen];
                         par_format(&pk, kPacketParams[k], value, sizeof value);
@@ -625,11 +612,11 @@ inline void config_write(std::FILE* f, const Config& c, const char* prefix) {
                 for (int t = 0; t < c.npot; ++t) {
                     const PotTerm& term = c.pot[t];
                     std::fprintf(f, "%s%s = ", prefix, kParts[term.part].key);
-                    module_write(f, term.shape->name, term.shape->npar, term.shape->par, term.p);
+                    module_write(f, term.shape->form.name, term.shape->form, term.p);
                     for (int k = 0; k < term.nvary; ++k) {
                         const Vary& v = term.vary[k];
-                        std::fprintf(f, "%svary = %s ", prefix, term.shape->par[v.par]);
-                        module_write(f, v.law->name, v.law->npar, v.law->par, v.p);
+                        std::fprintf(f, "%svary = %s ", prefix, term.shape->form.par[v.par]);
+                        module_write(f, v.law->form.name, v.law->form, v.p);
                     }
                 }
             }
@@ -643,7 +630,16 @@ inline void config_write(std::FILE* f, const Config& c, const char* prefix) {
     }
 }
 
-// Help text: the table with its defaults, then the two module tables.
+// The modules of one kind in the help text: name, what it is, its parameters with their defaults.
+template <class Module, int N>
+inline void help_modules(std::FILE* f, const Module (&list)[N]) {
+    for (int s = 0; s < N; ++s) {
+        std::fprintf(f, "  %-8s %s\n           ", list[s].form.name, list[s].form.what);
+        module_write(f, "", list[s].form, list[s].form.def);
+    }
+}
+
+// Help text: the table with its defaults, then the modules of each kind.
 inline void config_help(std::FILE* f) {
     std::fprintf(f, "Parameters (group, name, default):\n");
     const Config c = config_default();
@@ -665,10 +661,7 @@ inline void config_help(std::FILE* f) {
                     "plus = SHAPE [name=number ...]       adds a packet: the initial wave function is the sum of the\n"
                     "                                     packets, normalised; the packet lines that follow describe\n"
                     "                                     the new one. `plus = none` keeps the first packet only\n");
-    for (int s = 0; s < kNumEnvelopes; ++s) {
-        std::fprintf(f, "  %-8s %s\n           ", kEnvelopes[s].name, kEnvelopes[s].what);
-        module_write(f, "", kEnvelopes[s].npar, kEnvelopes[s].par, kEnvelopes[s].def);
-    }
+    help_modules(f, kEnvelopes);
     std::fprintf(f, "\npot = SHAPE [name=number ...]        a term of the potential; repeat to add terms,\n"
                     "                                     `pot = none` forgets the terms given so far\n");
     std::fprintf(f, "The local term is V + beta S - i W; a term goes to the part its line names\n"
@@ -677,17 +670,11 @@ inline void config_help(std::FILE* f) {
         std::fprintf(f, "  %-8s %-3s %s\n", kParts[k].key, kParts[k].symbol, kParts[k].what);
     }
     std::fprintf(f, "The shapes:\n");
-    for (int s = 0; s < kNumShapes; ++s) {
-        std::fprintf(f, "  %-8s %s\n           ", kShapes[s].name, kShapes[s].what);
-        module_write(f, "", kShapes[s].npar, kShapes[s].par, kShapes[s].def);
-    }
+    help_modules(f, kShapes);
     std::fprintf(f, "\nvary = PARAMETER LAW [name=number ...]  the parameter of the term above follows a law of time:\n"
                     "                                     its value at time t is the number given plus the law;\n"
                     "                                     repeat to add laws, `vary = none` forgets those of the term\n");
-    for (int s = 0; s < kNumLaws; ++s) {
-        std::fprintf(f, "  %-8s %s\n           ", kLaws[s].name, kLaws[s].what);
-        module_write(f, "", kLaws[s].npar, kLaws[s].par, kLaws[s].def);
-    }
+    help_modules(f, kLaws);
 }
 
 }  // namespace dirac

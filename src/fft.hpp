@@ -38,6 +38,8 @@ inline cplx root_of_unity(int j, int n) {
     return (j < quarter) ? cplx{c, -s} : cplx{0.0 - s, -c};
 }
 
+// The factors of every active axis; tw[d] of such an axis is nullptr if the
+// memory could not be had.
 inline Fft fft_alloc(const Grid& g) {
     Fft f{};
     for (int d = 0; d < 3; ++d) {
@@ -46,10 +48,7 @@ inline Fft fft_alloc(const Grid& g) {
             continue;
         }
         f.tw[d] = static_cast<Unit*>(std::calloc(static_cast<std::size_t>(half), sizeof(Unit)));
-        if (f.tw[d] == nullptr) {
-            fail("out of memory");
-        }
-        for (int j = 0; j < half; ++j) {
+        for (int j = 0; f.tw[d] != nullptr && j < half; ++j) {
             f.tw[d][j] = unit(root_of_unity(j, g.n[d]));
         }
     }

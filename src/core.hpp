@@ -18,6 +18,9 @@ namespace dirac {
 
 constexpr double kPi = 3.14159265358979323846;
 
+// How a program stops: the reason to standard error, exit code 2. Nothing in the
+// engine calls it: an engine function that cannot do what it is asked says so in
+// what it returns, and the program decides (run.hpp).
 [[noreturn]] inline void fail(const char* msg) {
     std::fprintf(stderr, "dirac: %s\n", msg);
     std::exit(2);
@@ -165,11 +168,8 @@ inline const char* grid_check(const int n[3], const double L[3]) {
     return nullptr;
 }
 
+// The grid of numbers that grid_check has passed.
 inline Grid grid_make(const int n[3], const double L[3]) {
-    const char* why = grid_check(n, L);
-    if (why != nullptr) {
-        fail(why);
-    }
     Grid g{};
     g.N = 1;
     g.dV = 1.0;
@@ -212,12 +212,15 @@ DIRAC_HD inline double wrap_cell(const Grid& g, int d, double x) {
     return beyond > 0.0 ? s - std::copysign(g.L[d] * beyond, s) : s;
 }
 
-// Wavenumber of Fourier index j on axis d (standard FFT ordering).
+// Wavenumber of Fourier index j on axis d (standard FFT ordering): a derivative
+// along the axis multiplies that Fourier component by i times it. The Nyquist
+// mode of an axis, j = n / 2, has no partner of opposite sign, and its
+// wavenumber is zero; so is that of a switched-off axis.
 DIRAC_HD inline double wavenumber(const Grid& g, int d, int j) {
-    if (g.n[d] == 1) {
+    if (g.n[d] == 1 || 2 * j == g.n[d]) {
         return 0.0;
     }
-    const int mode = (j <= g.n[d] / 2) ? j : j - g.n[d];
+    const int mode = (j < g.n[d] / 2) ? j : j - g.n[d];
     return 2.0 * kPi * static_cast<double>(mode) / g.L[d];
 }
 
@@ -230,13 +233,11 @@ struct Field4 {
     cplx* c[4];
 };
 
+// Zeroed; the four pointers are nullptr if the memory could not be had.
 inline Field4 field4_alloc(long N) {
     cplx* base = static_cast<cplx*>(std::calloc(static_cast<std::size_t>(4 * N), sizeof(cplx)));
-    if (base == nullptr) {
-        fail("out of memory");
-    }
     Field4 f{};
-    for (int a = 0; a < 4; ++a) {
+    for (int a = 0; base != nullptr && a < 4; ++a) {
         f.c[a] = base + a * N;
     }
     return f;

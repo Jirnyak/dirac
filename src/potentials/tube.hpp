@@ -1,7 +1,7 @@
 #pragma once
 // Potential module `tube`: a narrow straight channel,
-//   V = V0 exp(-d^2 / (2 w^2)),   d = distance to the straight line through
-//   (x0, y0, z0) along `axis`;   V0 < 0 attracts.
+//   height exp(-d^2 / (2 w^2)),   d = distance to the straight line through
+//   (x0, y0, z0) along `axis`;   as a term of V a negative height attracts.
 
 #include "potential.hpp"
 
@@ -24,8 +24,7 @@ inline const char* check_tube(const Grid&, const double* p) {
     return nullptr;
 }
 
-inline constexpr PotShape kShapeTube = {
-    "tube", "straight channel along an axis", 6,
-    {"V0", "w", "axis", "x0", "y0", "z0"}, {0.0, 1.0, 2.0, 0.0, 0.0, 0.0}, shape_tube, check_tube};
+inline constexpr PotShape kShapeTube = {{"tube", "straight channel along an axis", 6,
+    {"height", "w", "axis", "x0", "y0", "z0"}, {0.0, 1.0, 2.0, 0.0, 0.0, 0.0}}, shape_tube, check_tube};
 
 }  // namespace dirac

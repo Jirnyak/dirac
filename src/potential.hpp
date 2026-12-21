@@ -1,9 +1,9 @@
 #pragma once
-// External potential V(r, t) as a sum of terms. Each term is a named shape with
+// The local term M(r, t) as a sum of terms. Each term is a named shape with
 // named parameters: one module per file in potentials/, listed in
-// potentials.hpp. The integrators only ever see the filled array V, so a new
-// shape is one file plus one line of that list - nothing else in the program
-// changes, including the command line and its help.
+// potentials.hpp. The step only ever sees the parts of M filled on the grid, so
+// a new shape is one file plus one line of that list - nothing else in the
+// program changes, including the command line and its help.
 //
 // A term belongs to one part of the local term (the electrostatic potential V,
 // the scalar one, the absorbing one: see the parts below); V is the part of
@@ -16,18 +16,13 @@
 // without laws is a potential that does not change: the case p(t) = p.
 
 #include "core.hpp"
+#include "form.hpp"
 #include "law.hpp"
 
 namespace dirac {
 
-constexpr int kPotMaxPar = 8;
-
 struct PotShape {
-    const char* name;
-    const char* what;
-    int npar;
-    const char* par[kPotMaxPar];  // parameter names
-    double def[kPotMaxPar];       // default values
+    Form form;
     // value at the point x (coordinates on the grid) for parameters p
     double (*value)(const Grid& g, const double x[3], const double* p);
     // nullptr if the parameters make sense on this grid, otherwise the reason
@@ -76,13 +71,6 @@ struct LocalTerm {
     double* part[kNumParts];
 };
 
-// The local term that is the electrostatic potential V alone.
-inline LocalTerm local_of(double* V) {
-    LocalTerm M{};
-    M.part[kPartV] = V;
-    return M;
-}
-
 // ------------------------------------------------------------------- terms
 
 constexpr int kMaxVary = 4;  // laws of time on one term
@@ -90,12 +78,12 @@ constexpr int kMaxVary = 4;  // laws of time on one term
 struct Vary {  // one parameter of a term following a law
     int par;   // which parameter of the shape
     const Law* law;
-    double p[kLawMaxPar];
+    double p[kMaxPar];
 };
 
 struct PotTerm {
     const PotShape* shape;
-    double p[kPotMaxPar];
+    double p[kMaxPar];
     Vary vary[kMaxVary];
     int nvary;
     int part;  // which part of the local term it adds to: kPartV .. kPartW
@@ -105,26 +93,13 @@ struct PotTerm {
 inline PotTerm pot_term_of(const PotShape* shape) {
     PotTerm t{};
     t.shape = shape;
-    for (int i = 0; i < shape->npar; ++i) {
-        t.p[i] = shape->def[i];
-    }
+    form_defaults(shape->form, t.p);
     return t;
 }
 
-// Sets one parameter by name; false if the shape has no such parameter.
-inline bool pot_set(PotTerm& t, const char* key, double value) {
-    for (int i = 0; i < t.shape->npar; ++i) {
-        if (std::strcmp(key, t.shape->par[i]) == 0) {
-            t.p[i] = value;
-            return true;
-        }
-    }
-    return false;
-}
-
 // The parameters of the term at the time `time`.
-inline void pot_at(const PotTerm& t, double time, double p[kPotMaxPar]) {
-    for (int i = 0; i < kPotMaxPar; ++i) {
+inline void pot_at(const PotTerm& t, double time, double p[kMaxPar]) {
+    for (int i = 0; i < kMaxPar; ++i) {
         p[i] = t.p[i];
     }
     for (int k = 0; k < t.nvary; ++k) {
@@ -140,7 +115,7 @@ inline const char* pot_check(const Grid& g, const PotTerm& t, double time) {
             return why;
         }
     }
-    double p[kPotMaxPar];
+    double p[kMaxPar];
     pot_at(t, time, p);
     return t.shape->check(g, p);
 }
@@ -152,7 +127,7 @@ inline const char* potential_add(const Grid& g, const PotTerm& t, double time, d
     if (why != nullptr) {
         return why;
     }
-    double p[kPotMaxPar];
+    double p[kMaxPar];
     pot_at(t, time, p);
     for (int iz = 0; iz < g.n[2]; ++iz) {
         for (int iy = 0; iy < g.n[1]; ++iy) {

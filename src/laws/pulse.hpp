@@ -18,6 +18,6 @@ inline const char* check_pulse(const double* p) {
 }
 
 inline constexpr Law kLawPulse = {
-    "pulse", "Gaussian pulse around t0 of duration T", 3, {"amp", "t0", "T"}, {0.0, 0.0, 1.0}, law_pulse, check_pulse};
+    {"pulse", "Gaussian pulse around t0 of duration T", 3, {"amp", "t0", "T"}, {0.0, 0.0, 1.0}}, law_pulse, check_pulse};
 
 }  // namespace dirac

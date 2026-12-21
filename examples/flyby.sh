@@ -33,7 +33,7 @@ mkdir -p "$OUT"
 
 # fly NAME C V0 W1 W2     (W1 W2: the spin, the first two amplitudes of the spinor)
 fly() {
-    "$SIM" "$CFG" --c "$2" --pot none --pot gauss V0="$3" w=0.5 --spinor "$4" "$5" 0 0 \
+    "$SIM" "$CFG" --c "$2" --pot none --pot gauss height="$3" w=0.5 --spinor "$4" "$5" 0 0 \
         --series "$OUT/$1.csv" 2> "$OUT/$1.log" &
 }
 

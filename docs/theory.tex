@@ -30,7 +30,9 @@ Numbers quoted for the numerical experiments are in toy units $\hbar=m=1$ with a
 $i\hbar\,\partial_t\Psi = H\Psi$ with a Hermitian $H$; the probability density is $\Psi^\dagger\Psi$.
 \item \textbf{Special relativity.} A free particle of mass $m$ has $E^2 = c^2\vect p^2 + m^2c^4$.
 \item \textbf{Dirac's requirement.} $H$ is linear in the momentum $\vect p=-i\hbar\nabla$.
-\item \textbf{External field.} A static potential energy $V(\vect r)$ is added (no vector potential).
+\item \textbf{External field.} A potential energy $V(\vect r,t)$ is added (no vector potential). A potential that
+does not depend on time, $V(\vect r)$, is its special case and is treated in no other way. The scalar and the
+absorbing potential of Step~\ref{st:integration} are models added beside it, not fields.
 \item \textbf{One-particle reading.} $\Psi$ describes a single electron, which is legitimate while the
 negative-energy solutions stay unpopulated. No second quantisation.
 \end{enumerate}
@@ -134,7 +136,7 @@ A state $(g\chi,0)$ with \emph{empty} lower components has
 $P_-=\langle(E-\mc)/2E\rangle\simeq\langle p^2\rangle/4m^2c^2$. For a Gaussian at rest of width $\sigma$ in one
 dimension this is $(\lambda_C/4\sigma)^2$, with $\lambda_C=\hbar/mc$; in $d$ dimensions it is $d$ times that, and a mean
 momentum $p_0$ adds $p_0^2/4m^2c^2$. While $P_-$ is negligible the one-particle reading is safe;
-the code prints it in every run. \emph{Check:} Test 5.
+the code prints it in every run. \emph{Check:} Test 4.
 
 \step{3}{A free packet spreads and moves like a relativistic particle}
 For a packet made of positive-energy components ($\langle\cdot\rangle$ is the average over its momentum distribution):
@@ -143,7 +145,7 @@ For a packet made of positive-energy components ($\langle\cdot\rangle$ is the av
 \text{width}^2(t)=\text{width}^2(0)+t^2\langle v_g^2\rangle\quad\text{(packet at rest)} .
 \end{equation}
 With the physical $c$ and $\sigma=1.5\,a_0$ the width differs from the Schr\"odinger formula by $6\times10^{-6}$.
-In one dimension, spin up and spin down are two identical copies of this motion. \emph{Check:} Tests 4 and 8.
+In one dimension, spin up and spin down are two identical copies of this motion. \emph{Check:} Tests 3 and 7.
 
 \step{4}{Zitterbewegung exists only with negative energies}
 Where it comes from is seen in one dimension. For motion along $z$ with spin up only $\psi_1$ and $\psi_3$ take
@@ -197,7 +199,7 @@ W_{\rm low}(t) &= \Bigl\langle \frac{c^2p^2}{E^2}\sin^2\frac{Et}{\hbar}\Bigr\ran
  +\sin\frac{2Et}{\hbar}\,\frac{c\,\vect p\times\vect s}{E}\Bigr\rangle .
 \end{align}
 The frequency is $2\mc/\hbar$, the amplitude $\lambda_C/2\approx0.002$ \AA, and the weight $P_-\sim10^{-6}$ at atomic
-sizes. A packet built from \eqref{eq:u} shows none of it. \emph{Check:} Test 5, agreement $10^{-15}$.
+sizes. A packet built from \eqref{eq:u} shows none of it. \emph{Check:} Test 4, agreement $10^{-15}$.
 
 \step{5}{What is called ``the spin''}
 The operator $\vect\Sigma$ is not the spin in the electron's rest frame. For a positive-energy state with rest-frame
@@ -222,12 +224,12 @@ structure: a moving spinning packet sits off its own axis,
 \kappa(p)=\frac{c^2\hbar}{2E(E+\mc)}\;\longrightarrow\;\frac{\hbar}{4m^2c^2}.
 \label{eq:shift}
 \end{equation}
-\emph{Check:} Tests 4 and 10 ($10^{-15}$).
+\emph{Check:} Tests 3 and 8 ($10^{-15}$).
 
 \step{6}{Only the total angular momentum is conserved}
 $[H_0,\vect L]\neq0$ and $[H_0,\vect\Sigma]\neq0$, but $\vect J=\vect L+\tfrac{\hbar}{2}\vect\Sigma$ commutes with $H_0$ and
 with any $V$ that is symmetric about the corresponding axis. Spin is therefore not put into the theory; and any spin
-gained in a round potential is orbital angular momentum lost. \emph{Check:} Test 12. For a packet passing a round
+gained in a round potential is orbital angular momentum lost. \emph{Check:} Test 10. For a packet passing a round
 well off-centre, $L_z$ and $\Sigma_z/2$ change by $\pm1.7\times10^{-3}$ while $J_z$ holds to $10^{-14}$.
 
 \step{7}{A potential: where spin--orbit coupling comes from}\label{st:soc}
@@ -268,7 +270,7 @@ Step~\ref{st:well} measures by how much it actually does.
 
 \noindent\textbf{2D.} A packet flying past a round well is deflected to opposite sides for spin up and down.
 The transverse velocity found agrees with the first-order prediction built from \eqref{eq:shift} within $2\%$ at
-$c=10$ and $c=20$, and falls as $1/c^2$; spin up and down are exact mirror images. \emph{Check:} Test 10.
+$c=10$ and $c=20$, and falls as $1/c^2$; spin up and down are exact mirror images. \emph{Check:} Test 8.
 
 \noindent\textbf{3D} is needed for a helix.
 
@@ -356,7 +358,8 @@ Compton length cannot be reached with an electrostatic potential within the one-
 \end{enumerate}
 
 \emph{The width of the channel: not answered.} The same helix was made narrower on a finer grid, $w=1.5$ to $0.5$
-with depth $9/w^2$, and a straight cigar-shaped packet of length $1.5$ whose width across fits the channel. This
+with depth $9/w^2$, and a straight elongated packet of length $1.5$ whose width across fits the channel (an
+envelope the code no longer has). This
 does not measure what it was meant to. Over its half-length a straight packet departs from the curved centre line
 by $\kappa_cs^2/2\approx0.2$, which is the width of the narrowest channel: it starts with its ends on the walls and
 swings across. The first-order rate then swings between $\pm3.8/c^2$ for $w=0.5$, against $+0.04$ to $+0.06$ for
@@ -381,7 +384,7 @@ $\Psi(t)=\sum_j c_j\varphi_j e^{-iE_jt/\hbar}$, so
 contains each $\varphi_j$ with the factor $e^{-(E-E_j)^2\tau^2/2\hbar^2}$: what survives is the part of $\Psi$ with
 energy within about $\hbar/\tau$ of $E$. The centre $E$ is the mean energy of the state itself, and the pass is
 repeated. No new assumption enters. (The imaginary-time method common for the Schr\"odinger equation is not used:
-the Dirac energy is not bounded below.) \emph{Check:} Test 13. For a stationary state
+the Dirac energy is not bounded below.) \emph{Check:} Test 11. For a stationary state
 $|\langle\Psi(0)|\Psi(t)\rangle|=1$ at all times; the packet misses this by $6\%$, its filtered part by $10^{-15}$,
 and the energy is settled after one pass.
 
@@ -649,7 +652,7 @@ the opposite case). A stationary state of $H$ itself is made by the energy filte
 The code also reports the weight $n_a=\int|\psi_a|^2$ of each component and its density. For an electron with
 spin up in one dimension $n_2=n_4=0$ at all times, by \eqref{eq:rows}, and $n_3=\langle(E-\mc)/2E\rangle$ for the
 free packet ($1.0\%$ at $c=10$, $k_0=2$; $1.5\times10^{-5}$ at the physical $c$ and $k_0=1$).
-\emph{Check:} Test 14: the three relations above for random complex $w$ ($10^{-15}$), the two pure cases, $n_3$
+\emph{Check:} Test 12: the three relations above for random complex $w$ ($10^{-15}$), the two pure cases, $n_3$
 ($10^{-17}$), $n_2+n_4=0$ exactly after scattering by a barrier, and the width \eqref{eq:width} against a
 quadrature over the momentum distribution ($10^{-15}$).
 
@@ -669,7 +672,7 @@ momenta $\pm\hbar k_0$ give fringes of spacing $\pi/k_0$, and none if their spin
 \texttt{configs/two\_packets.cfg} (physical $c$, $k_0=2$, the same spin) the density at the meeting falls to zero
 between seven maxima within $|z|<5$, and the cross term carries $0.63$ of it; with the second spin reversed it is a
 single smooth hump. One packet is the case of a single term.
-\emph{Check:} Test 16: two Schr\"odinger packets running into each other against the sum of the two closed forms, at
+\emph{Check:} Test 14: two Schr\"odinger packets running into each other against the sum of the two closed forms, at
 a moment when the cross term carries half of the density ($3\times10^{-15}$); weights $1:3$ of a free solution and of
 components with opposite spins: probability, mean spin, $P_-$ and kinetic energy against quadratures over the momentum
 distributions (to $4\times10^{-12}$, the tails of the packets, or better); the run of a sum against the sum of the
@@ -699,13 +702,13 @@ $\nabla\times(\hbar/2m)\,\Psi^\dagger\vect\sigma\Psi$ to lowest order~\cite{Ohan
 and no flux through a whole plane of the box. For a packet at rest with spin up the Schr\"odinger current
 vanishes and the Dirac current is that circulation, to $8\times10^{-4}$ at $c=20$ and $2\times10^{-4}$ at $c=40$.
 
-\emph{What the comparison shows.} For the packet and barrier of Test 6 the difference Dirac minus Schr\"odinger
+\emph{What the comparison shows.} For the packet and barrier of Test 5 the difference Dirac minus Schr\"odinger
 in the mean position after the collision is $-0.1888$, $-0.0489$, $-0.0123$ at $c=10,20,40$: times $c^2$ it is
 $-18.88$, $-19.55$, $-19.73$, tending to $-19.79$: the two equations differ at order $1/c^2$ and not
 before; the probability beyond the barrier behaves the same way ($-0.48/c^2$). At the physical $c$
 (\texttt{configs/barrier.cfg}) the transmitted probabilities are $0.407749$ and $0.407758$ (beyond $z=3$), and the kinetic
 energies differ by $1.134\times10^{-5}$, which is $\langle p^4\rangle/8m^3c^2$, the mass--velocity term of
-\eqref{eq:pauli}. The spin is a spectator: in the well of Test 10 the difference of the sideways velocity between
+\eqref{eq:pauli}. The spin is a spectator: in the well of Test 8 the difference of the sideways velocity between
 spin up and spin down is $2.3\times10^{-4}$ for the Dirac equation and $3\times10^{-17}$ here.
 
 \emph{What the difference measures.} The Schr\"odinger run is the limit $c\to\infty$ with no correction kept, so its
@@ -781,7 +784,7 @@ entered, Dirac & $0.555051$ & $0.469411$ & $0.280749$ & $0.083232$ & $0.006942$\
 Compton length; a smoother one reflects nearly everything, as the Schr\"odinger equation does. Here the
 one-electron reading of Step 0 ends: $P_-$ is of order one. The code solves the equation; what the part behind
 the step means physically is not decided by it.
-\emph{Check:} Test 15: free packet against the closed form with $\hbar,m\neq1$ ($2\times10^{-15}$), order of the
+\emph{Check:} Test 13: free packet against the closed form with $\hbar,m\neq1$ ($2\times10^{-15}$), order of the
 splitting, continuity with $\vect j$, $\int\vect j=\langle\vect v\rangle$ for both equations ($10^{-14}$), and the
 ratios $D(c)/D(2c)=3.86$ and $3.96$ against $4\,(1\pm6/c^2)$.
 
@@ -862,11 +865,21 @@ $\exp[-(2/\hbar)\!\int W\,dt]$ to $2\times10^{-16}$ and the norm plus \texttt{ab
 decaying tail, and at the end $8\times10^{-14}$, with $P_-=10^{-14}$, where the electrostatic step lets in
 $0.469$. \texttt{configs/absorber.cfg} puts an absorbing layer where the periodic box closes on itself, of
 height $3$ for a kinetic energy of $4.5$ and with edges $3$ wide: the norm falls to $9\times10^{-8}$ instead of
-the packet coming back in at the other side, and the norm plus \texttt{absorbed} stays one to $10^{-12}$ through
-$3\times10^5$ steps. A layer absorbs when its height is about the kinetic energy and its edge several
-wavelengths wide; much lower it is passed, much sharper it reflects. RK4 takes the electrostatic part only, the
-energy filter no absorber, and the first-order spin precession \eqref{eq:omega} (columns \texttt{rate},
-\texttt{first}) knows the field of $V$ alone.
+the packet coming back in at the other side, and the norm plus \texttt{absorbed} stays one to $4\times10^{-14}$
+through $3\times10^5$ steps. What a step counts as absorbed is $(1-d^2)\,\Psi^\dagger\Psi$ with the factor
+$d=e^{-W\Delta t/2\hbar}$ as the machine holds it, which is what the factor takes. Counted from the exponential
+$e^{-W\Delta t/\hbar}$ itself, it differed from that by the rounding of $d$, the same at every step, and the sum
+drifted: to $-8\times10^{-13}$ in the first $1.2\times10^5$ of these steps. A layer absorbs when its height is
+about the kinetic energy and its edge several
+wavelengths wide; much lower it is passed, much sharper it reflects. The energy filter takes no absorber.
+
+The first-order spin precession \eqref{eq:omega} (columns \texttt{rate}, \texttt{first}) is taken with $V-S$ in
+place of $V$. The spin--orbit term of \eqref{eq:pauli} comes from the lower components, which have the rest
+energy $-(\mc+S)$ and therefore see the local term as $V-S$: eliminated to first order in $1/c^2$ they leave
+$(\hbar/4m^2c^2)\,\vect\sigma\!\cdot\!(\nabla(V-S)\times\vect p)$. Without relativity $V$ and $S$ are one and the
+same local energy; their spin--orbit terms are opposite, and $V=S$ has none. \emph{Check:} Test 10: a ring
+current in a shallow round well, and the same well given as $S$: there the spin turns by $-1.010$ of the angle
+in the electrostatic well, and by $1.010$ of the first-order angle.
 
 \noindent\textbf{A potential that depends on time.}\label{par:varies} A term of a part is a shape with parameters
 (a height, a width, a position), and it depends on time through them: a parameter $p$ may follow a law of time $f$,
@@ -906,11 +919,16 @@ The energy is no longer conserved, $d\langle H\rangle/dt=\langle\partial V/\part
 changes does work on the electron. In that run it rises from $0.0556$ to $1.158012$, which is the energy of the
 first observer's run seen in motion, $E-\vect v\!\cdot\!\langle\vect p\rangle+\tfrac12mv^2=0.555556+0.102456+0.5$.
 For the Dirac equation a moving $V$ alone is a model and not the same experiment seen in motion: a moving charge
-also makes a vector potential, and the equation here has none. The step is set by the largest $|V|$ at the
-moments of the output rows, and a term is checked at the middle of every step before the run begins, so that a
-parameter that stops making sense on the way (a width that reaches zero) is refused with the moment it happens.
-RK4 and the energy filter (Step~\ref{st:filter}) take a potential that does not change: the first would need
-$V$ at three moments of a step, and a stationary state exists only where $H$ does not depend on time.
+also makes a vector potential, and the equation here has none. The step is set by the largest energy
+of the local term at the moments the run takes it: the middle of every step, and the output rows. The steps follow
+from that energy, so before the run the local term is put on the grid at the middle of every step, and again with
+the new steps if their number changed, until it does not. The rule of the step then holds at every step, however
+short the time in which a potential rises: for a pulse of height $5000$ and duration $0.005$ between two rows
+$0.1$ apart ($c=10$) the step is $3.8\times10^{-5}$, where the rows alone gave $10^{-3}$, $5.2$ radians a step.
+Every moment is checked on the way, so that a parameter that stops making sense (a width that reaches zero) or
+an absorbing part that turns negative is refused with the moment it happens. The energy filter
+(Step~\ref{st:filter}) takes a potential that does not change: a stationary state exists only where $H$ does not
+depend on time.
 
 \noindent\textbf{What is conserved.} Every factor of the step is unitary, so the method conserves the norm exactly;
 what double precision leaves of that is the subject of the paragraphs after the table. The energy is conserved by
@@ -1091,7 +1109,7 @@ potential and stays.
 
 After the correction the norm of \texttt{barrier.cfg} stays within $6\times10^{-14}$ of $1$ over the $2\times10^5$
 steps, the part beyond $1.5\times10^{-14}$ being (ii). The changes of the norm from step to step have an rms of
-$0.5u$ and a mean within two of its standard errors of zero (Test 17: free packet, barrier by both equations,
+$0.5u$ and a mean within two of its standard errors of zero (Test 15: free packet, barrier by both equations,
 slab in two dimensions). In eight runs of \texttt{barrier.cfg} whose initial states differ by $10^{-9}$ the mean
 of $N-1$ ends at $-6\times10^{-15}$ and the spread grows as $0.4\,u\sqrt n$, to $2\times10^{-14}$. That the rounding
 which is left adds up as a random walk is what these runs show; it is not a theorem, and it does not hold
@@ -1107,7 +1125,10 @@ alone, and it stays in the tail of the barrier for $19$ times as many steps. A s
 (\texttt{barrier.cfg} $2.1$,
 \texttt{well.cfg} $2.0$ times the run time). The program \texttt{dirac\_norm} (\texttt{tools/norm.cpp}) repeats
 all of this for any run: the change of the norm by factor of the step, its mean against its rms, the drift
-the stored factors would give without their corrections, and the ensemble.
+the stored factors would give without their corrections, and the ensemble. It takes the local term as the run
+does, at the middle of every step, whether it changes in time or not. With an absorbing part it sets what that
+factor is meant to take, the sum with its products taken without rounding, apart from the rounding of those
+products, and follows the norm plus what was taken in place of the norm.
 
 The norm is an observable of the run and is never rescaled. Every expectation value is a ratio to the norm and
 the equation is linear, so rescaling would change none of them: it would only replace the plot of the norm by a
@@ -1117,6 +1138,48 @@ the fall of the norm is the quantity measured, it would be wrong.
 The Fourier transform of the code is the reference for all of this. A library transform keeps its factors to
 itself, so they cannot be held as a value and a correction; their share of the drift was $0.02u$ to $0.5u$ per
 step, the largest share in two and three dimensions. Which transform a GPU version uses is open.
+
+\noindent\textbf{What double precision still leaves in the norm.}\label{par:register} After the corrections above
+four things are left. Two of them are of the kind (ii): a factor so close to one that the term it adds lies below
+the spacing of floating-point numbers. For the absorbing factor the case is plain. Where $W\Delta t/2\hbar$ is
+between $u/2$ and $3u/2$ the factor is the number next below one, $1-u$, and the product of a value $x$ by it lies
+between $x$ and its neighbour below, nearer to the neighbour: a whole unit of the last digit is taken where a part
+of one was meant, at every step and with the same sign. Rounding to the nearest number cannot do otherwise, with
+whatever care the factor is formed.
+\begin{center}
+\begin{tabular}{p{0.27\textwidth}p{0.37\textwidth}p{0.26\textwidth}}
+\toprule
+what is left & its size, and the run that shows it & what would remove it\\
+\midrule
+a phase of $V$ or of $S$ closer to one than about $10^{-11}$ where the packet is: the far tail of a smooth
+potential
+& up to $0.13u$ per step, the norm to $+1.0\times10^{-12}$ in $1.3\times10^5$ steps: \texttt{barrier.cfg} at the step
+of the rule, and the same with its barrier given as $S$ ($+9.8\times10^{-13}$). At $\Delta t=10^{-4}$:
+$5\times10^{-14}$
+& a potential that is exactly zero there; rounding at random; more digits in $\Psi$\\[4pt]
+an absorbing factor equal to $1-u$ where the packet is: the far tail of $W$
+& $-0.24u$ per step, the norm plus what was taken to $-5.1\times10^{-12}$ in $1.9\times10^5$ steps: the barrier of
+\texttt{barrier.cfg} given as $W$, at the step of the rule. \texttt{absorber.cfg} as shipped: within
+$4\times10^{-14}$
+& the same three\\[4pt]
+the rounding of every operation, of either sign
+& $0.5u\sqrt n$ after $n$ steps: $10^{-13}$ after $3.8\times10^6$
+& nothing: it is the arithmetic\\[4pt]
+a Fourier transform taken from a library, whose factors cannot be held to modulus one
+& $0.02u$ to $0.5u$ per step, a drift: the share of the transforms of this code before the correction. Not in the
+code; it comes with a GPU version
+& the transform of this code on the device\\
+\bottomrule
+\end{tabular}
+\end{center}
+Of the three remedies none is in the code. A shape that is exactly zero outside a finite region makes the factor
+one there and nothing is added; the shapes of the program (\texttt{gauss}, \texttt{slab}, \texttt{tube},
+\texttt{helix}, \texttt{coulomb}) all have tails. Rounding at random, to the neighbour on either side with the
+probability that makes the mean exact, was tried outside the code on the phase of $V$: in eight runs of
+\texttt{barrier.cfg} at the step of the rule the norm stayed between $-2.5\times10^{-14}$ and $+5.1\times10^{-14}$
+where it goes to $+1.0\times10^{-12}$, at $20$ to $30\%$ more time for a step, and a run is then no longer the same
+run twice. A wave function held in more digits costs twice the memory and several times the time. Each line of the
+table is measured by \texttt{dirac\_norm budget}.
 
 \noindent\textbf{The energy in double precision.} $\langle T\rangle=\langle K\rangle-\mc$, taken as the difference of
 two sums, loses every digit below the rounding of $\mc$, which is $4\times10^{-12}$ in atomic units: $E(t)$ of
@@ -1129,21 +1192,20 @@ With $\psi_{\rm u}$ and $\psi_{\rm l}$ the upper and the lower pair of component
 in which no term is large. The jumps are $7\times10^{-13}$, and what the table above shows is the error of the
 splitting.
 
-\noindent\textbf{Runge--Kutta 4 with finite differences (cross-check).} RK4 multiplies a mode of frequency $\omega$
-per step by a factor of squared modulus $1-x^6/72+x^8/576$, $x=\omega\Delta t$. The fastest modes are the
-negative-energy ones, so near its stability limit RK4 silently removes the Zitterbewegung sector; with
-$x\approx0.1$ it agrees with the split-operator. Central differences also carry spurious modes at the edge of the
-Brillouin zone~\cite{FillionGourdeau2012}.
-
-\noindent\textbf{Why the split-operator is the main one.} RK4 is of fourth order in $\Delta t$ and the split-operator
-of second, yet the order does not decide here. (i) The split-operator takes the derivative exactly, in Fourier
-space; RK4 takes it by finite differences, whose dispersion is wrong at large $k$. (ii) It is unitary; RK4 damps,
-the negative energies first. (iii) It is stable for any $\Delta t$; RK4 only for $E_{\rm bound}\Delta t/\hbar<2\sqrt2$,
-where $E_{\rm bound}$ contains $c\hbar\pi/h$, the largest momentum of the grid. (iv) For $V=0$ it is exact. In both
-the step is set by the fastest phase, of order $2\mc\,\Delta t/\hbar$, so the higher order of RK4 does not buy a
-longer step. RK4 is kept as an independent
-method: with the finite-difference derivative put into the split step, the two solve the same discrete equations
-and agree to $10^{-6}$, the difference falling as $\Delta t^2$ (Tests 3, 6 and 9).
+\noindent\textbf{Why not a Runge--Kutta method.} The classical fourth-order Runge--Kutta method on finite
+differences is the first integrator one would write for the four equations \eqref{eq:rows}, and the code has
+none. (i) The split operator takes the derivative exactly, in Fourier space; central differences have the wrong
+dispersion at
+large $k$ and carry spurious modes at the edge of the Brillouin zone~\cite{FillionGourdeau2012}. (ii) It is
+unitary; RK4 multiplies a mode of frequency $\omega$ per step by a factor of squared modulus
+$1-x^6/72+x^8/576$, $x=\omega\Delta t$, and the fastest modes are the negative-energy ones, so it damps the
+Zitterbewegung sector first and the norm with it. (iii) It is stable for any $\Delta t$; RK4 only for
+$E_{\rm bound}\Delta t/\hbar<2\sqrt2$, where $E_{\rm bound}$ contains $c\hbar\pi/h$, the largest momentum of the
+grid. (iv) For $V=0$ it is exact. RK4 is of fourth order in $\Delta t$ and the split operator of second, yet in
+both the step is set by the fastest phase, of order $2\mc\,\Delta t/\hbar$, so the higher order does not buy a
+longer step. The split operator is checked without a second integrator: each of its factors against explicit
+$4\times4$ matrices (Tests 1 and 17), the order of the splitting on a barrier (Test 5), and whole runs against
+closed forms (the free packets, Klein's step, the Galilean transformation of a moving barrier).
 
 \noindent\textbf{Box.} The grid is periodic. The state must stay well inside: an initial Gaussian cut by the box
 edge produces errors of order $\exp(-L^2/8\sigma^2)$, and the orbital angular momentum weighs far tails with their
@@ -1152,7 +1214,7 @@ state, so the coordinate jumps by $L$ at the point opposite to that centre. A pl
 $\mp L\rho_{\rm far}h/2$ to the mean position ($\rho_{\rm far}$ the density per unit length at that point), with
 the sign of the offset of the centre from a grid point, that is, of the spin: in a box five packet widths across
 this was larger than the spin--orbit shift~\eqref{eq:shift} itself. The grid cell that holds the far point is
-therefore shared between the two sides of the jump (Test 10). What cannot be cured is the meaning of a position
+therefore shared between the two sides of the jump (Test 8). What cannot be cured is the meaning of a position
 once the state has spread round the box: moving the cut by $d$ moves the mean position by $L\rho_{\rm far}d$.
 
 \step{17}{How it is checked}
@@ -1162,17 +1224,16 @@ once the state has spread round the box: moving the cut by $d$ moves the mean po
 check & agreement\\
 \midrule
 kernels, densities, free propagator vs explicit matrices and a Taylor series & $10^{-14}$\\
-RK4 error vs its predicted value in 1D, 2D, 3D & within 3\%\\
 free packet: velocity, displacement, width law, transverse spin & $10^{-12}$ or better\\
 Zitterbewegung formulas, three periods & $10^{-15}$ of the amplitude\\
-RK4 damping of $P_-$ vs the formula & $2\times10^{-5}$\\
-split-operator vs RK4 on the same discrete equations (1D, 2D, 3D helix) & $<10^{-6}$, falling as $\Delta t^2$\\
+split operator on a barrier at $c=10$: error on halving $\Delta t$ & falls by $4.07$\\
 current through a detector plane vs probability arrived & $10^{-5}$, falling as $h^2$\\
 sideways shift \eqref{eq:shift}; mean spin of a free packet & $10^{-15}$\\
 the same shift with the tail of the packet at the far side of the box & $0.4\%$ of the jump term\\
 $J=L+\Sigma/2$ in free flight and in a round well & $10^{-13}$\\
 Pauli rate \eqref{eq:omega} of a ring current vs closed form & $10^{-15}$\\
 spin turn of a ring current in a shallow well vs \eqref{eq:omega} & $0.4\%$\\
+the same in the well given as a scalar potential: vs \eqref{eq:omega} with $-S$; vs the electrostatic turn & $1.0\%$; $-1.010$\\
 spin turn in a helical channel vs \eqref{eq:omega}, five variants (example script) & within 3\%\\
 turn meter on a prescribed precession through nine turns & $10^{-11}$\\
 exact energy: kinetic and potential parts vs closed forms & $10^{-12}$\\
@@ -1196,7 +1257,7 @@ sum of packets: run of the sum vs sum of the runs (2D, a well, both readings) & 
 \bottomrule
 \end{tabular}
 \end{center}
-Rounding (Test 17, Step~\ref{st:integration}):
+Rounding (Test 15, Step~\ref{st:integration}):
 \begin{center}
 \begin{tabular}{p{0.62\textwidth}p{0.28\textwidth}}
 \toprule
@@ -1210,7 +1271,7 @@ kinetic energy at the physical $c$ vs $\langle q^2/(E+\mc)\rangle$ & to the last
 \bottomrule
 \end{tabular}
 \end{center}
-The local term and its dependence on time (Tests 18 and 19, Step~\ref{st:integration}):
+The local term and its dependence on time (Tests 16 and 17, Step~\ref{st:integration}):
 \begin{center}
 \begin{tabular}{p{0.62\textwidth}p{0.28\textwidth}}
 \toprule
