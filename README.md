@@ -9,7 +9,8 @@ single grid point is switched off). Four components, no second quantisation,
 no spin-orbit term put in by hand. The same run can be made by the
 Schroedinger equation instead (`equation = schroedinger`): same grid, same
 potential, same initial wave function. What is assumed and what follows is in
-`docs/theory.pdf`.
+`docs/theory.pdf`. Where the core is going, and what a module may be, is in
+`docs/KERNEL.md` (a draft).
 
 ## Build and check
 
