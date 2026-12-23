@@ -257,12 +257,12 @@ parameter too (the laws add up), and `vary = none` forgets the laws of the
 term. A term without laws does not change: every run without `vary` is made
 exactly as before.
 
-The split-operator step takes `V` at the middle of the step, so it stays
-unitary and of second order in `dt`; a row of observables takes `V` at its
-own moment. The energy is then not conserved: `d<H>/dt = <dV/dt>`, the work
-done on the electron. With `dt = auto` the step is set by the largest `|V|`
-at the moments the run takes it, the middle of every step and the output
-rows: the rule of the step holds however short the time in which a potential
+Each of the two half-steps of `V` in a step takes it at its own moment, the
+start and the end of the step, and so does a row of observables: the step
+stays unitary and of second order in `dt`. The energy is then not conserved:
+`d<H>/dt = <dV/dt>`, the work done on the electron. With `dt = auto` the step
+is set by the largest `|V|` at the moments the run takes it, the ends of the
+steps: the rule of the step holds however short the time in which a potential
 rises. The energy filter takes a potential that does not change in time. In
 the window, `vary a parameter in
 time` under a term of the potential adds a law, and the film shows the

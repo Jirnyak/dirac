@@ -80,13 +80,14 @@ struct Run {
     Field4 psi;
     Field4 work;
     Field4 work2;
-    LocalTerm M;       // the local term at the time it was last asked for (run_potential)
+    LocalTerm M;       // the local term as it is at the time M_time (run_potential)
+    double M_time;     // NaN: not on the grid yet
     bool varies;       // it depends on time: a parameter of a term follows a law
     double absorbed;   // the part of the norm its absorbing part has taken so far
     double* field[6];  // position about `origin` (0..2) and grad (V - S) (3..5), for cross_momentum
     double* cur[3];    // scratch: the current density of the state last asked about (run_current)
     double max_abs_V;  // the largest energy of the local term at a point, |V| + |S| + W;
-                       // of one that varies, the largest at the output rows and the middles of the steps
+                       // of one that varies, the largest at the ends of the steps
     double dt;         // the time step in use
     long every;        // steps between output rows
     long steps;        // steps of the whole run
@@ -105,9 +106,14 @@ struct Run {
 constexpr long kNoLimit = LONG_MAX;
 
 // The local term at the time t, into r.M: every term is added to its part.
-// The terms of a potential that varies were checked at every time it is asked
-// for when the run was made.
+// Nothing is done if it is there already: at that time, or at any time if it
+// does not change. The terms of a potential that varies were checked at every
+// time a step asks for when the run was made.
 inline void run_potential(Run& r, double t) {
+    if (t == r.M_time || (!r.varies && !std::isnan(r.M_time))) {
+        return;
+    }
+    r.M_time = t;
     for (int k = 0; k < kNumParts; ++k) {
         if (r.M.part[k] != nullptr) {
             std::memset(r.M.part[k], 0, static_cast<std::size_t>(r.g.N) * sizeof(double));
@@ -130,15 +136,17 @@ inline double run_local_bound(const Run& r) {
     return bound;
 }
 
-// One time step from the time step * dt. A potential that varies is taken at
-// the middle of the step: both half-steps of the local term in split_step then
-// use M(t + dt/2), the step stays unitary (but for the absorbing part) and its
-// error stays of second order in dt. What the absorbing part takes is counted.
+// One time step (split.hpp) from the time step * dt. Each half-step of the local
+// term takes it at its own moment, the start and the end of the step; the end of
+// one step is the start of the next, so one that varies is put on the grid once
+// a step. What the absorbing part takes is counted.
 inline void run_step(Run& r) {
-    if (r.varies) {
-        run_potential(r, (static_cast<double>(r.step) + 0.5) * r.dt);
-    }
-    r.absorbed += split_step(r.g, r.cfg.par, r.fft, r.M, r.psi, r.dt);
+    run_potential(r, static_cast<double>(r.step) * r.dt);
+    double lost = local_step(r.g, r.cfg.par, r.M, 0.5 * r.dt, r.psi);
+    free_step(r.g, r.cfg.par, r.fft, r.psi, r.dt);
+    run_potential(r, static_cast<double>(r.step + 1) * r.dt);
+    lost += local_step(r.g, r.cfg.par, r.M, 0.5 * r.dt, r.psi);
+    r.absorbed += lost;
 }
 
 inline double run_energy(Run& r) {
@@ -308,13 +316,14 @@ inline bool run_create(Run& r, const Config& cfg, std::FILE* log, char why[kText
     // needs the largest energy the local term has at a point, at every moment
     // the run takes it. A local term that does not change is put on the grid
     // once. One that varies is put there at the moment of every output row and
-    // then at the middle of every step, which is where the step takes it
-    // (run_step). The steps follow from the largest energy found, so the middles
+    // then at the end of every step, which is where the steps take it
+    // (run_step). The steps follow from the largest energy found, so the ends
     // are gone through again with the new steps until the steps no longer
     // change: the rule then holds at every step the run makes, however short the
     // time in which the potential rises. Every moment is checked on the way.
     // The local term is left as it is at t = 0.
     r.varies = config_varies(cfg);
+    r.M_time = std::nan("");
     for (long row = (r.varies && cfg.span > 0.0) ? cfg.rows : 0; row >= 0; --row) {
         if (!run_potential_checked(r, cfg.span * static_cast<double>(row) / static_cast<double>(cfg.rows), why)) {
             run_destroy(r);
@@ -322,7 +331,7 @@ inline bool run_create(Run& r, const Config& cfg, std::FILE* log, char why[kText
         }
         r.max_abs_V = std::fmax(r.max_abs_V, run_local_bound(r));
     }
-    for (long looked_at = -1;;) {  // the number of steps whose middles were gone through
+    for (long looked_at = -1;;) {  // the number of steps whose ends were gone through
         if (!run_time_step(r, why)) {
             run_destroy(r);
             return false;
@@ -331,7 +340,7 @@ inline bool run_create(Run& r, const Config& cfg, std::FILE* log, char why[kText
             break;
         }
         for (long s = 0; s < r.steps; ++s) {
-            if (!run_potential_checked(r, (static_cast<double>(s) + 0.5) * r.dt, why)) {
+            if (!run_potential_checked(r, static_cast<double>(s + 1) * r.dt, why)) {
                 run_destroy(r);
                 return false;
             }
@@ -339,9 +348,7 @@ inline bool run_create(Run& r, const Config& cfg, std::FILE* log, char why[kText
         }
         looked_at = r.steps;
     }
-    if (r.varies) {
-        run_potential(r, 0.0);
-    }
+    run_potential(r, 0.0);
 
     const char* refusal = packet_fill(r.g, par, r.fft, cfg.packet, cfg.npacket, r.psi);
     if (refusal != nullptr) {
@@ -377,8 +384,8 @@ inline bool run_create(Run& r, const Config& cfg, std::FILE* log, char why[kText
                          (2.0 * mc2 + r.max_abs_V) * r.dt / par.hbar);
         }
         if (r.varies) {
-            std::fprintf(log, "# the potential varies: it is taken at the middle of every step; max|V| = %.6g is the largest"
-                              " at those moments and at the output rows\n", r.max_abs_V);
+            std::fprintf(log, "# the potential varies: it is taken at both ends of every step; max|V| = %.6g is the largest"
+                              " at those moments\n", r.max_abs_V);
         }
     }
 

@@ -9,7 +9,7 @@
 // one that is not is the absorbing factor of the local term V + beta S - i W,
 // which takes the norm away by design where W is positive. This program is the
 // instrument by which the first was found, and it follows any run: the local
-// term at the middle of every step, as the run takes it, whether it changes in
+// term at both ends of every step, as the run takes it, whether it changes in
 // time or not. The norm is summed without rounding, so that what is printed
 // belongs to the wave function and not to the sum that measures it.
 //
@@ -304,9 +304,7 @@ void budget(Run& r) {
     std::printf("change of the norm, by the factor of the step that made it; W: beyond what it is meant to take\n");
     std::printf("%10s %12s %12s %12s %12s %12s %16s\n", "step", "t", "V, S", "transforms", "T", "W", "norm + taken - 1");
     for (; r.step < r.steps; ++r.step) {
-        if (r.varies) {
-            run_potential(r, (static_cast<double>(r.step) + 0.5) * r.dt);  // as run_step takes it
-        }
+        run_potential(r, static_cast<double>(r.step) * r.dt);  // as run_step takes it
         made[0] = made[1] = made[2] = made[3] = 0.0;
         local_half();
 
@@ -327,6 +325,7 @@ void budget(Run& r) {
         a = norm_exact(g, r.psi);
         made[kFourier] += ratio_minus_one(a, e, 1.0 / N);
 
+        run_potential(r, static_cast<double>(r.step + 1) * r.dt);
         local_half();
 
         const double all = made[0] + made[1] + made[2] + made[3];
@@ -379,10 +378,9 @@ void ensemble(Run& r) {
         r.step = 0;
         for (int row = 0; row < kRows; ++row) {
             for (long s = 0; s < tenth; ++s, ++r.step) {
-                if (r.varies) {
-                    run_potential(r, (static_cast<double>(r.step) + 0.5) * r.dt);  // as run_step takes it
-                }
-                counted = plus(counted, Two{split_step(g, r.cfg.par, r.fft, r.M, r.psi, r.dt) / g.dV, 0.0});
+                r.absorbed = 0.0;
+                run_step(r);
+                counted = plus(counted, Two{r.absorbed / g.dV, 0.0});
             }
             change[m][row] = ratio_minus_one(plus(norm_exact(g, r.psi), counted), start, 1.0);
         }

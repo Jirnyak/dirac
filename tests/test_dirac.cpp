@@ -167,6 +167,13 @@ LocalTerm local_of(double* V) {
     M.part[kPartV] = V;
     return M;
 }
+// The step of a run (run_step, run.hpp) for a local term that does not change.
+double split_step(const Grid& g, const Params& p, const Fft& fft, const LocalTerm& M, Field4& psi, double dt) {
+    double lost = local_step(g, p, M, 0.5 * dt, psi);
+    free_step(g, p, fft, psi, dt);
+    lost += local_step(g, p, M, 0.5 * dt, psi);
+    return lost;
+}
 void sim_free(Sim& s) {
     std::free(s.V);
     field4_free(s.work);
@@ -1868,8 +1875,8 @@ void test_time_dependent_potential() {
     {
         // A uniform potential V(t) commutes with everything, so the state is the free
         // one times exp(-i theta), theta = (1/hbar) * integral of V dt. The step takes V
-        // at its middle, so theta is that integral by the midpoint rule: a sum the test
-        // makes itself. Dirac equation, c = 10; 100 steps of 0.02.
+        // at its two ends, so theta is that integral by the trapezoidal rule: a sum the
+        // test makes itself. Dirac equation, c = 10; 100 steps of 0.02.
         Config free = config_of({{"n", "1", "1", "256"}, {"L", "1", "1", "40"}, {"c", "10"}, {"k0", "0", "0", "1"},
                                  {"packet", "gauss", "wz=1"}, {"span", "2"}, {"rows", "4"}, {"dt", "0.02"}});
         Config with = free;
@@ -1886,9 +1893,9 @@ void test_time_dependent_potential() {
         run_to_end(b, with);
         const double T = b.dt * static_cast<double>(b.steps);
         double theta = 0.0;
-        for (long s = 0; s < b.steps; ++s) {
-            const double t = (static_cast<double>(s) + 0.5) * b.dt;
-            theta += (V0 + amp * std::cos(omega * t + phase) + rate * t) * b.dt;
+        for (long s = 0; s <= b.steps; ++s) {
+            const double t = static_cast<double>(s) * b.dt;
+            theta += (V0 + amp * std::cos(omega * t + phase) + rate * t) * ((s == 0 || s == b.steps) ? 0.5 * b.dt : b.dt);
         }
         zc overlap = 0.0;
         double dist = 0.0;
@@ -1902,17 +1909,17 @@ void test_time_dependent_potential() {
         // a step is two transforms of log2 N stages, each a complex multiplication and an
         // addition (4 u), the kernel of T (8 u) and two phases (2 u each)
         const double per_step = (8.0 * std::log2(256.0) + 12.0) * kU;
-        below("uniform V(t), Dirac: |Psi - Psi_free exp(-i sum V(t_mid) dt)|", std::sqrt(dist), static_cast<double>(b.steps) * per_step);
-        // the midpoint rule: sum - integral = -(dt^2/24) [V'(T) - V'(0)], and the next
-        // term of that expansion is smaller by (7/240) (omega dt)^2 = 1.05e-4; the term
+        below("uniform V(t), Dirac: |Psi - Psi_free exp(-i theta)|", std::sqrt(dist), static_cast<double>(b.steps) * per_step);
+        // the trapezoidal rule: sum - integral = (dt^2/12) [V'(T) - V'(0)], and the next
+        // term of that expansion is smaller by (omega dt)^2 / 60 = 6.0e-5; the term
         // rate t is integrated without error and is not in the difference of the slopes
         const double exact = V0 * T + amp / omega * (std::sin(omega * T + phase) - std::sin(phase)) + 0.5 * rate * T * T;
         const double slope = -amp * omega * (std::sin(omega * T + phase) - std::sin(phase));
-        const double predicted = -b.dt * b.dt / 24.0 * slope;
-        const double next = 7.0 / 240.0 * (omega * b.dt) * (omega * b.dt);
-        std::printf("       phase of the overlap %.12f, integral of V dt %.12f, midpoint rule off by %.3e\n", -std::arg(overlap),
+        const double predicted = b.dt * b.dt / 12.0 * slope;
+        const double next = (omega * b.dt) * (omega * b.dt) / 60.0;
+        std::printf("       phase of the overlap %.12f, integral of V dt %.12f, trapezoidal rule off by %.3e\n", -std::arg(overlap),
                     exact, predicted);
-        between("        its phase - integral of V dt, over -(dt^2/24)[V'(T) - V'(0)]", (-std::arg(overlap) - exact) / predicted,
+        between("        its phase - integral of V dt, over (dt^2/12)[V'(T) - V'(0)]", (-std::arg(overlap) - exact) / predicted,
                 1.0 - 2.0 * next, 1.0 + 2.0 * next);
         // the row of observables takes V at its own moment
         double row[kNumColumns];
@@ -1930,13 +1937,12 @@ void test_time_dependent_potential() {
         // Galilean invariance of the Schroedinger equation. A packet with the wavevector
         // k0 meeting a barrier at rest, and the same packet at rest met by the barrier
         // moving at -v, v = hbar k0 / m, are one experiment: the density of the second is
-        // that of the first moved by -v t. On the periodic grid this is exact if k0 is a
-        // wavevector of the grid, the shift at the end a whole number of cells and the
-        // barrier smooth on the scale of a cell. What is left is the splitting, of second
-        // order in dt: against the first experiment made with a step 64 times shorter,
-        // the distance of the second falls by 4 when its step is halved; the next term of
-        // the expansion is smaller by (E dt / hbar)^2, 2e-3 at E = 3.4, the kinetic
-        // energy three widths above the mean momentum, and dt = 0.0125.
+        // that of the first moved by -v t. This holds for the step itself, whatever dt:
+        // the free motion is the same for both observers, and each half-step of V finds
+        // the barrier where it is at its own moment. Taken at any other moment, it would
+        // be off by a part of v dt. On the periodic grid it is exact if k0 is a wavevector
+        // of the grid, the shift at the end a whole number of cells and the barrier smooth
+        // on the scale of a cell. Two runs with one long step, 0.0496.
         const int n = 512, cells = 112;
         const double L = 40.0, h = L / n;
         const double k0 = 2.0 * kPi * 7.0 / L;  // v = 1.0996
@@ -1964,27 +1970,25 @@ void test_time_dependent_potential() {
             run_destroy(r);
         };
         static double ref[512], rho[512];
-        const double dt0 = T / 640.0;  // 0.0124
-        density(false, dt0 / 64.0, ref);
-        double err[3];
-        for (int level = 0; level < 3; ++level) {
-            density(true, dt0 / static_cast<double>(1 << level), rho);
-            err[level] = 0.0;
-            for (int i = 0; i < n; ++i) err[level] = std::fmax(err[level], std::fabs(rho[i] - ref[i]));
-        }
+        const int steps = 160;
+        density(false, T / steps, ref);
+        density(true, T / steps, rho);
+        double apart = 0.0;
+        for (int i = 0; i < n; ++i) apart += std::fabs(rho[i] - ref[i]) * h;
         double transmitted = 0.0;
         for (int i = 0; i < n; ++i) {
             if (-0.5 * L + i * h > -static_cast<double>(cells) * h) transmitted += rho[i] * h;
         }
-        std::printf("       moving barrier, Schroedinger: v = %.4f, T = %.4f, passed %.4f; largest difference of the densities"
-                    " %.3e, %.3e, %.3e\n", k0, T, transmitted, err[0], err[1], err[2]);
-        between("moving barrier against the barrier at rest: error(dt) / error(dt/2)", err[0] / err[1], 3.8, 4.2);
-        between("        error(dt/2) / error(dt/4)", err[1] / err[2], 3.8, 4.2);
+        std::printf("       moving barrier, Schroedinger: v = %.4f, T = %.4f, passed %.4f\n", k0, T, transmitted);
+        // the integral of | |a|^2 - |b|^2 | is at most 2 |a - b|, and either state is off by
+        // the rounding of its steps: two transforms (8 log2 N u), the phase of T and two of V (2 u each)
+        below("moving barrier against the barrier at rest, the same dt: integral of the difference of the densities", apart,
+              4.0 * steps * (8.0 * std::log2(static_cast<double>(n)) + 6.0) * kU);
     }
     {
         // The rule of the step holds at every step, however short the time in which
         // the potential rises. A pulse of V between two output rows, which the rows
-        // do not see: at the middle of every step of the run that was made, the
+        // do not see: at the end of every step of the run that was made, the
         // potential is put on a grid here and its largest value is taken.
         Run r;
         char why[kTextLen];
@@ -1995,7 +1999,7 @@ void test_time_dependent_potential() {
             static double on_grid[64];
             for (long s = 0; s < r.steps; ++s) {
                 std::memset(on_grid, 0, sizeof on_grid);
-                potential_add(r.g, pulse.pot[0], (static_cast<double>(s) + 0.5) * r.dt, on_grid);
+                potential_add(r.g, pulse.pot[0], static_cast<double>(s + 1) * r.dt, on_grid);
                 for (int i = 0; i < 64; ++i) top = std::fmax(top, std::fabs(on_grid[i]));
             }
             radians = (2.0 * rest_energy(pulse.par) + top) * r.dt / pulse.par.hbar;
@@ -2005,7 +2009,7 @@ void test_time_dependent_potential() {
         // dt = (time of a row) / ceil(time of a row / dt of the rule): between half the rule and the rule
         between("a pulse between two rows: (2 m c^2 + max|V|) dt / hbar of the run, over `phase`", radians / pulse.phase, 0.5,
                 1.0 + 1e-12);
-        // a middle lies within dt / 2 of the top of the pulse, where it has exp(-(dt / 2T)^2 / 2) of its height
+        // the end of a step lies within dt / 2 of the top of the pulse, where it has exp(-(dt / 2T)^2 / 2) of its height
         between("        the largest V that a step takes, over the height of the pulse", top / 5000.0, 1.0 - 1e-5, 1.0 + 1e-12);
     }
 }
@@ -2150,7 +2154,7 @@ void test_local_term() {
         // state that is the same everywhere (k = 0). There the kinetic operator is
         // (beta - 1) m c^2 and commutes with beta S(t), so against the free run the
         // upper components turn by -theta and the lower ones by +theta,
-        // theta = (1/hbar) * integral of S dt by the midpoint rule of the step.
+        // theta = (1/hbar) * integral of S dt by the trapezoidal rule of the step.
         Config free = config_of({{"n", "1", "1", "64"}, {"L", "1", "1", "20"}, {"c", "10"}, {"basis", "components"},
                                  {"packet", "gauss", "wz=1"}, {"span", "1"}, {"rows", "2"}, {"dt", "0.01"}});
         Config with = free;
@@ -2170,8 +2174,8 @@ void test_local_term() {
             run_advance(*r, r->steps);
         }
         double theta = 0.0;
-        for (long s = 0; s < b.steps; ++s) {
-            theta += (2.0 + 1.5 * std::cos(4.0 * (static_cast<double>(s) + 0.5) * b.dt + 0.3)) * b.dt;
+        for (long s = 0; s <= b.steps; ++s) {
+            theta += (2.0 + 1.5 * std::cos(4.0 * static_cast<double>(s) * b.dt + 0.3)) * ((s == 0 || s == b.steps) ? 0.5 * b.dt : b.dt);
         }
         double dist = 0.0;
         for (int c = 0; c < 4; ++c) {
@@ -2180,14 +2184,14 @@ void test_local_term() {
         }
         // a step is two transforms of log2 N stages, each a complex multiplication and an
         // addition (4 u), the kernel of T (8 u) and two phases (2 u each)
-        below("uniform S(t), Dirac, a state at rest: |Psi - Psi_free exp(-+ i sum S(t_mid) dt)|", std::sqrt(dist),
+        below("uniform S(t), Dirac, a state at rest: |Psi - Psi_free exp(-+ i theta)|", std::sqrt(dist),
               static_cast<double>(b.steps) * (8.0 * std::log2(64.0) + 12.0) * kU);
         run_destroy(a);
         run_destroy(b);
     }
     {
         // An absorbing potential that is the same everywhere commutes with the rest: the
-        // norm is exp(-(2/hbar) * integral of W dt), with the integral by the midpoint
+        // norm is exp(-(2/hbar) * integral of W dt), with the integral by the trapezoidal
         // rule as the step takes it. What the step counts as absorbed is the rest.
         Config c = config_of({{"n", "1", "1", "256"}, {"L", "1", "1", "40"}, {"c", "10"}, {"k0", "0", "0", "1"},
                               {"packet", "gauss", "wz=1"}, {"absorb", "uniform", "height=0.3"},
@@ -2195,8 +2199,8 @@ void test_local_term() {
         Run r;
         run_to_end(r, c);
         double sum = 0.0;
-        for (long s = 0; s < r.steps; ++s) {
-            sum += (0.3 + 0.2 * std::cos(3.0 * (static_cast<double>(s) + 0.5) * r.dt)) * r.dt;
+        for (long s = 0; s <= r.steps; ++s) {
+            sum += (0.3 + 0.2 * std::cos(3.0 * static_cast<double>(s) * r.dt)) * ((s == 0 || s == r.steps) ? 0.5 * r.dt : r.dt);
         }
         double row[kNumColumns];
         run_sample(r, row);
@@ -2205,7 +2209,7 @@ void test_local_term() {
         // unitary rest, good to 4 u; the absorbed part is a sum of 256 terms at every half-step
         const double bound = (static_cast<double>(r.steps) * 8.0 + 256.0) * kU;
         std::printf("       norm %.15f, absorbed %.15f\n", norm, absorbed);
-        below("uniform W(t), Dirac: norm / exp(-2 sum W(t_mid) dt) - 1", norm / std::exp(-2.0 * sum) - 1.0, bound);
+        below("uniform W(t), Dirac: norm / exp(-2 sum W dt) - 1", norm / std::exp(-2.0 * sum) - 1.0, bound);
         below("        norm + absorbed - 1", norm + absorbed - 1.0, bound);
         run_destroy(r);
     }

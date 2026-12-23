@@ -889,29 +889,47 @@ p(t)=p+f(t),\qquad f(t)=\text{rate}\cdot t,\quad A\cos(\omega t+\varphi),\quad A
 \end{equation}
 A height that follows a law is a potential switched on or oscillating; a position that follows one is a
 potential that moves; a term without laws is the potential that does not change. The equation is the same,
-$i\hbar\,\partial_t\Psi=(T+V(\vect r,t))\Psi$, and so is the step, with $V$ taken at its middle:
-\begin{equation}
-\Psi(t+\Delta t)=e^{-iV(t+\Delta t/2)\,\Delta t/2\hbar}\,\mathcal F^{-1}e^{-iT(\vect k)\Delta t/\hbar}\mathcal F\,
-e^{-iV(t+\Delta t/2)\,\Delta t/2\hbar}\,\Psi(t).
+$i\hbar\,\partial_t\Psi=(T+V(\vect r,t))\Psi$, and so is the step, in which each factor of $V$ takes it as it is at
+the moment of that factor, the start and the end of the step:
+\begin{equation}\label{eq:stepvaries}
+\Psi(t+\Delta t)=e^{-iV(t+\Delta t)\,\Delta t/2\hbar}\,\mathcal F^{-1}e^{-iT(\vect k)\Delta t/\hbar}\mathcal F\,
+e^{-iV(t)\,\Delta t/2\hbar}\,\Psi(t).
 \end{equation}
-Every factor is still unitary, and the error is still of second order: over one step the exact propagator is
-$\exp[-\tfrac{i}{\hbar}\int H\,dt]$ up to terms of order $\Delta t^3$, and the integral of $V$ over the step is
-$V(t+\Delta t/2)\,\Delta t$ up to the same order. Two checks have nothing in common with the code that is checked.
-A potential that is the same everywhere, $V(t)$, commutes with $T$ and only turns the phase of the whole wave
-function by $\theta=\hbar^{-1}\!\int V\,dt$; the step gives $\theta$ by the midpoint rule, whose error is known,
+Every factor is still unitary. The end of one step is the start of the next, so a run is a row of kicks by $V(t_n)$
+with the free motion between them, and $V$ is put on the grid once a step. The step is the symmetric product of
+the case without time, for one more coordinate: with $T-i\hbar\,\partial_t$ in place of $T$, the factor of $T$ also
+carries the time from $t$ to $t+\Delta t$. The error is therefore of second order, as it was.
+
+For the Dirac equation and $V$ alone more is true. There $[V,[V,T]]=0$ (the next paragraphs), $V$ commutes with
+$[V,\partial_t]$ as well, and what is left of the error of second order is a commutator with the generator of the
+step itself. It then does not add up, and $n$ steps are
 \begin{equation}
-\sum_n V(t_n+\tfrac{\Delta t}2)\,\Delta t-\int_0^{T}\!V\,dt=-\frac{\Delta t^2}{24}\,[V'(T)-V'(0)]
+U_n=e^{-Q(t_n)}\,U(t_n,t_0)\,e^{Q(t_0)}+O(\Delta t^4),\qquad
+Q=\frac{i\Delta t^2}{12\hbar}\Bigl(\frac{\partial V}{\partial t}+c\,\vect\alpha\!\cdot\!\nabla V\Bigr),
+\end{equation}
+with $U$ the exact propagator: the error of second order sits at the two ends of the run and is zero if the
+electron is outside the potential at both. A Gaussian barrier (height $1.2$, width $1$) that comes at a packet at
+rest with the velocity $-2$ and goes on, $c=10$: the part that has passed is off by $1.5\times10^{-8}$, $8.5\times10^{-10}$,
+$5.2\times10^{-11}$ for $\Delta t=0.01$ and its half and quarter, a fall by $17$ and $16$. With $V$ taken at the
+middle of the step the two factors of $V$ miss their moments by half a step, one ahead and one behind, and the
+error adds up while the barrier passes: $3.5\times10^{-6}$, $8.6\times10^{-7}$, $2.2\times10^{-7}$, a fall by four.
+
+Two checks have nothing in common with the code that is checked.
+A potential that is the same everywhere, $V(t)$, commutes with $T$ and only turns the phase of the whole wave
+function by $\theta=\hbar^{-1}\!\int V\,dt$; the steps give $\theta$ by the trapezoidal rule, whose error is known,
+\begin{equation}
+\sum_n \tfrac12\,[V(t_n)+V(t_{n+1})]\,\Delta t-\int_0^{T}\!V\,dt=\frac{\Delta t^2}{12}\,[V'(T)-V'(0)]
 \Bigl(1+O\bigl((\omega\Delta t)^2\bigr)\Bigr).
 \end{equation}
 For the Dirac equation with $V=0.3+0.5\cos(3t+0.4)$ and $\Delta t=0.02$ the state is the free one times
-$e^{-i\theta}$ to $3\times10^{-15}$, and the phase is off the integral by $1.000105$ of that formula, where the
-next term of the expansion is $\tfrac{7}{240}(\omega\Delta t)^2=1.05\times10^{-4}$. The second check is Galilean
+$e^{-i\theta}$ to $4\times10^{-15}$, and the phase is off the integral by $1.000060$ of that formula, where the
+next term of the expansion is $\tfrac{1}{60}(\omega\Delta t)^2=6.0\times10^{-5}$. The second check is Galilean
 invariance of the Schr\"odinger equation: a packet with the velocity $v$ meeting a barrier at rest, and the same
 packet at rest met by the barrier moving at $-v$, are one experiment seen by two observers. The density of the
-second run is that of the first moved by $-vt$; on the periodic grid this is exact when $mv/\hbar$ is a wavevector
-of the grid, and what is left is the splitting: against the first run made with a step 64 times shorter the
-largest difference of the densities is $5.9\times10^{-6}$, $1.5\times10^{-6}$, $3.7\times10^{-7}$ for
-$\Delta t=0.0124$ and its half and quarter, ratios $4.001$ and $4.004$. In \texttt{configs/moving\_barrier.cfg},
+second run is that of the first moved by $-vt$. The step~\eqref{eq:stepvaries} has this symmetry itself, whatever
+$\Delta t$: the free motion is the same for both observers, and each factor of $V$ finds the barrier where it is
+at that moment. On the periodic grid it is exact when $mv/\hbar$ is a wavevector of the grid: with the one step
+$\Delta t=0.05$ in both runs the densities differ by $9\times10^{-15}$, integrated over the box. In \texttt{configs/moving\_barrier.cfg},
 which is \texttt{configs/square.cfg} seen by the observer moving with the packet, the part that has passed is
 $0.31836188$ against $0.31836174$.
 
@@ -920,8 +938,8 @@ changes does work on the electron. In that run it rises from $0.0556$ to $1.1580
 first observer's run seen in motion, $E-\vect v\!\cdot\!\langle\vect p\rangle+\tfrac12mv^2=0.555556+0.102456+0.5$.
 For the Dirac equation a moving $V$ alone is a model and not the same experiment seen in motion: a moving charge
 also makes a vector potential, and the equation here has none. The step is set by the largest energy
-of the local term at the moments the run takes it: the middle of every step, and the output rows. The steps follow
-from that energy, so before the run the local term is put on the grid at the middle of every step, and again with
+of the local term at the moments the run takes it, the ends of the steps. The steps follow
+from that energy, so before the run the local term is put on the grid at the end of every step, and again with
 the new steps if their number changed, until it does not. The rule of the step then holds at every step, however
 short the time in which a potential rises: for a pulse of height $5000$ and duration $0.005$ between two rows
 $0.1$ apart ($c=10$) the step is $3.8\times10^{-5}$, where the rows alone gave $10^{-3}$, $5.2$ radians a step.
@@ -1126,7 +1144,7 @@ alone, and it stays in the tail of the barrier for $19$ times as many steps. A s
 \texttt{well.cfg} $2.0$ times the run time). The program \texttt{dirac\_norm} (\texttt{tools/norm.cpp}) repeats
 all of this for any run: the change of the norm by factor of the step, its mean against its rms, the drift
 the stored factors would give without their corrections, and the ensemble. It takes the local term as the run
-does, at the middle of every step, whether it changes in time or not. With an absorbing part it sets what that
+does, at both ends of every step, whether it changes in time or not. With an absorbing part it sets what that
 factor is meant to take, the sum with its products taken without rounding, apart from the rounding of those
 products, and follows the norm plus what was taken in place of the norm.
 
@@ -1279,10 +1297,10 @@ The local term and its dependence on time (Tests 16 and 17, Step~\ref{st:integra
 \toprule
 check & agreement\\
 \midrule
-$V(t)$ the same everywhere: the state vs the free one times $e^{-i\theta}$; $\theta$ vs the midpoint rule
-& $3\times10^{-15}$; $1.0001$\\
-Schr\"odinger: a barrier moving at a packet at rest vs the barrier at rest, on halving $\Delta t$
-& falls by $4.001$, $4.004$\\
+$V(t)$ the same everywhere: the state vs the free one times $e^{-i\theta}$; $\theta$ vs the trapezoidal rule
+& $4\times10^{-15}$; $1.0001$\\
+Schr\"odinger: a barrier moving at a packet at rest vs the barrier at rest, the same $\Delta t=0.05$
+& $9\times10^{-15}$\\
 local factor $e^{-iM\tau/\hbar}$ with random $V$, $S$, $W$ vs the Taylor series of the matrix
 & $2\times10^{-16}$\\
 uniform $S$ vs the free electron of mass $m+S/c^2$, on halving $\Delta t$ & falls by $4.001$, $4.000$\\

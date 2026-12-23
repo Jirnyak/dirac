@@ -4,7 +4,10 @@
 //   H = T + M,   T   the kinetic operator of the equation   kinetic.hpp, diagonal in k
 //                M   the local term                         potential.hpp, a matrix at every r
 //
-//   Psi(t + dt) = e^{-i M dt/2hbar} F^-1 e^{-i T(k) dt/hbar} F e^{-i M dt/2hbar} Psi(t)
+//   Psi(t + dt) = e^{-i M(t + dt) dt/2hbar} F^-1 e^{-i T(k) dt/hbar} F e^{-i M(t) dt/2hbar} Psi(t)
+//
+// Every factor of the local term takes it as it is at the moment of that factor.
+// The factors are here; run_step (run.hpp) puts them together.
 //
 // The local term is M = V + beta S - i W. With the electrostatic potential V
 // alone, e^{-i V dt/2hbar} is a phase at every point. With the scalar part it is
@@ -70,14 +73,11 @@ inline double local_step(const Grid& g, const Params& p, const LocalTerm& M, dou
     return lost * g.dV;
 }
 
-// One time step. Returned is the part of the norm absorbed during it.
-inline double split_step(const Grid& g, const Params& p, const Fft& fft, const LocalTerm& M, Field4& psi, double dt) {
-    double lost = local_step(g, p, M, 0.5 * dt, psi);
+// Psi = e^{-i T t/hbar} Psi: the motion without the local term, exact whatever t.
+inline void free_step(const Grid& g, const Params& p, const Fft& fft, Field4& psi, double t) {
     fft_field4(g, fft, psi, false);
-    kinetic_step(g, p, dt, psi);
+    kinetic_step(g, p, t, psi);
     fft_field4(g, fft, psi, true);
-    lost += local_step(g, p, M, 0.5 * dt, psi);
-    return lost;
 }
 
 }  // namespace dirac
