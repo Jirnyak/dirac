@@ -10,8 +10,7 @@
 //   run_prepare    the energy filter, if asked for (in pieces, so it can be watched)
 //   run_sample     one row of observables              run_write_row    the same as CSV
 //   run_advance    time steps                          run_steps_to_row how many to the next row
-//   run_reduce     a field on a line or a plane        run_snapshot     all fields, as CSV
-//   run_destroy
+//   run_snapshot   all fields, as CSV                  run_destroy
 //
 // Which equation is solved is one of the parameters (Params::equation); the
 // engine is the same for all of them.
@@ -80,12 +79,11 @@ struct Run {
     Field4 psi;
     Field4 work;
     Field4 work2;
-    LocalTerm M;       // the local term as it is at the time M_time (run_potential)
-    double M_time;     // NaN: not on the grid yet
+    LocalTerm M;       // the local term as it is at the time step * dt (run_step)
     bool varies;       // it depends on time: a parameter of a term follows a law
     double absorbed;   // the part of the norm its absorbing part has taken so far
     double* field[6];  // position about `origin` (0..2) and grad (V - S) (3..5), for cross_momentum
-    double* cur[3];    // scratch: the current density of the state last asked about (run_current)
+    double* cur[3];    // the current density when it was last asked for (run_current)
     double max_abs_V;  // the largest energy of the local term at a point, |V| + |S| + W;
                        // of one that varies, the largest at the ends of the steps
     double dt;         // the time step in use
@@ -105,22 +103,17 @@ struct Run {
 
 constexpr long kNoLimit = LONG_MAX;
 
-// The local term at the time t, into r.M: every term is added to its part.
-// Nothing is done if it is there already: at that time, or at any time if it
-// does not change. The terms of a potential that varies were checked at every
-// time a step asks for when the run was made.
-inline void run_potential(Run& r, double t) {
-    if (t == r.M_time || (!r.varies && !std::isnan(r.M_time))) {
-        return;
-    }
-    r.M_time = t;
+// The local term of the run at the time t, into M: every term is added to its part.
+// The terms of a potential that varies were checked at every time a step asks
+// for when the run was made.
+inline void run_potential(const Run& r, double t, LocalTerm& M) {
     for (int k = 0; k < kNumParts; ++k) {
-        if (r.M.part[k] != nullptr) {
-            std::memset(r.M.part[k], 0, static_cast<std::size_t>(r.g.N) * sizeof(double));
+        if (M.part[k] != nullptr) {
+            std::memset(M.part[k], 0, static_cast<std::size_t>(r.g.N) * sizeof(double));
         }
     }
     for (int k = 0; k < r.cfg.npot; ++k) {
-        potential_add(r.g, r.cfg.pot[k], t, r.M.part[r.cfg.pot[k].part]);
+        potential_add(r.g, r.cfg.pot[k], t, M.part[r.cfg.pot[k].part]);
     }
 }
 
@@ -137,14 +130,16 @@ inline double run_local_bound(const Run& r) {
 }
 
 // One time step (split.hpp) from the time step * dt. Each half-step of the local
-// term takes it at its own moment, the start and the end of the step; the end of
-// one step is the start of the next, so one that varies is put on the grid once
-// a step. What the absorbing part takes is counted.
+// term takes it at its own moment, the start and the end of the step. The end of
+// one step is the start of the next: r.M is there when the step begins, and one
+// that varies is put on the grid once a step. What the absorbing part takes is
+// counted.
 inline void run_step(Run& r) {
-    run_potential(r, static_cast<double>(r.step) * r.dt);
     double lost = local_step(r.g, r.cfg.par, r.M, 0.5 * r.dt, r.psi);
     free_step(r.g, r.cfg.par, r.fft, r.psi, r.dt);
-    run_potential(r, static_cast<double>(r.step + 1) * r.dt);
+    if (r.varies) {
+        run_potential(r, static_cast<double>(r.step + 1) * r.dt, r.M);
+    }
     lost += local_step(r.g, r.cfg.par, r.M, 0.5 * r.dt, r.psi);
     r.absorbed += lost;
 }
@@ -153,11 +148,9 @@ inline double run_energy(Run& r) {
     return observe_k(r.g, r.cfg.par, r.fft, r.psi, r.work).kinetic + observe(r.g, r.M, r.psi).potential;
 }
 
-// The current density of the wave function psi along axis d, into r.cur[d].
-// psi is the present state r.psi, or a state of this run kept from an earlier
-// time. Scratch: r.work.
-inline void run_current(Run& r, const Field4& psi, int d) {
-    current_density(r.g, r.cfg.par, r.fft, psi, d, r.work, r.cur[d]);
+// The current density along axis d, into r.cur[d]. Scratch: r.work.
+inline void run_current(Run& r, int d) {
+    current_density(r.g, r.cfg.par, r.fft, r.psi, d, r.work, r.cur[d]);
 }
 
 // Memory a run of this configuration takes, in megabytes.
@@ -206,7 +199,7 @@ inline bool run_potential_checked(Run& r, double t, char why[kTextLen]) {
             return false;
         }
     }
-    run_potential(r, t);
+    run_potential(r, t, r.M);
     for (int k = 0; k < kNumParts; ++k) {
         const double* part = r.M.part[k];
         for (long i = 0; part != nullptr && i < r.g.N; ++i) {
@@ -323,7 +316,6 @@ inline bool run_create(Run& r, const Config& cfg, std::FILE* log, char why[kText
     // time in which the potential rises. Every moment is checked on the way.
     // The local term is left as it is at t = 0.
     r.varies = config_varies(cfg);
-    r.M_time = std::nan("");
     for (long row = (r.varies && cfg.span > 0.0) ? cfg.rows : 0; row >= 0; --row) {
         if (!run_potential_checked(r, cfg.span * static_cast<double>(row) / static_cast<double>(cfg.rows), why)) {
             run_destroy(r);
@@ -348,7 +340,9 @@ inline bool run_create(Run& r, const Config& cfg, std::FILE* log, char why[kText
         }
         looked_at = r.steps;
     }
-    run_potential(r, 0.0);
+    if (r.varies) {
+        run_potential(r, 0.0, r.M);
+    }
 
     const char* refusal = packet_fill(r.g, par, r.fft, cfg.packet, cfg.npacket, r.psi);
     if (refusal != nullptr) {
@@ -457,7 +451,6 @@ inline void run_sample(Run& r, double row[kNumColumns]) {
     const double t = r.dt * static_cast<double>(r.step);
     if (r.varies) {
         double* const fresh[3] = {r.field[3], r.field[4], r.field[5]};
-        run_potential(r, t);
         gradient_field(r.g, r.fft, r.M, r.work.c[0], fresh);
     }
 
@@ -465,7 +458,7 @@ inline void run_sample(Run& r, double row[kNumColumns]) {
     ProbeObs q{};
     if (r.cfg.probe_axis != 0) {
         const int axis = r.cfg.probe_axis - 1;
-        run_current(r, r.psi, axis);
+        run_current(r, axis);
         q = observe_probe(r.g, Probe{axis, r.cfg.probe_lo, r.cfg.probe_hi}, r.psi, r.cur[axis]);
     }
     to_momentum(r.g, r.fft, r.psi, r.work);
@@ -512,63 +505,21 @@ inline void run_write_row(std::FILE* f, const double row[kNumColumns]) {
     std::fprintf(f, "\n");
 }
 
-// Field `which` (an index into kFields) of the wave function psi at grid point
-// i. psi is the present state r.psi, or a state of this run kept from an
-// earlier time. A current density is read from r.cur: run_current must have
-// been called for this psi and this axis.
-inline double run_field(const Run& r, const Field4& psi, int which, long i) {
+// Field `which` (an index into kFields) at the grid point i, of the wave
+// function psi with the local term M and the current density cur, taken before.
+inline double field_value(const Field4& psi, const LocalTerm& M, const double* const cur[3], int which, long i) {
     if (which >= kFieldJ && which < kFieldSpin) {
-        return r.cur[which - kFieldJ][i];
+        return cur[which - kFieldJ][i];
     }
     if (which >= kFieldComp && which < kFieldV) {
         return norm2(psi.c[which - kFieldComp][i]);
     }
     if (which >= kFieldV) {
-        const double* part = r.M.part[which - kFieldV];
+        const double* part = M.part[which - kFieldV];
         return (part != nullptr) ? part[i] : 0.0;
     }
     const Local q = local_densities(psi.c[0][i], psi.c[1][i], psi.c[2][i], psi.c[3][i]);
     return (which == 0) ? q.rho : q.s[which - kFieldSpin];
-}
-
-// One field of the wave function psi (as in run_field) on a line or a plane
-// through the grid. at[d] says what happens to axis d: it runs (kKeep), it is
-// integrated over (kSum), or it is fixed at a grid index. `out` receives the
-// kept axes in the order of the grid, the first of them running fastest, and
-// must hold the product of their n. Scratch: r.work and r.cur.
-constexpr int kKeep = -1;
-constexpr int kSum = -2;
-
-inline void run_reduce(Run& r, const Field4& psi, int which, const int at[3], double* out) {
-    if (which >= kFieldJ && which < kFieldSpin) {
-        run_current(r, psi, which - kFieldJ);
-    }
-    const Grid& g = r.g;
-    long size = 1;
-    long stride[3] = {0, 0, 0};
-    double weight = 1.0;
-    for (int d = 0; d < 3; ++d) {
-        if (at[d] == kKeep) {
-            stride[d] = size;
-            size *= g.n[d];
-        } else if (at[d] == kSum && g.n[d] > 1) {
-            weight *= g.h[d];
-        }
-    }
-    for (long o = 0; o < size; ++o) {
-        out[o] = 0.0;
-    }
-    for (int iz = 0; iz < g.n[2]; ++iz) {
-        if (at[2] >= 0 && iz != at[2]) continue;
-        for (int iy = 0; iy < g.n[1]; ++iy) {
-            if (at[1] >= 0 && iy != at[1]) continue;
-            for (int ix = 0; ix < g.n[0]; ++ix) {
-                if (at[0] >= 0 && ix != at[0]) continue;
-                const double f = run_field(r, psi, which, ix + g.stride[1] * iy + g.stride[2] * iz);
-                out[ix * stride[0] + iy * stride[1] + iz * stride[2]] += weight * f;
-            }
-        }
-    }
 }
 
 // All fields of the present state at every grid point, as CSV. False if the file cannot be written.
@@ -578,7 +529,7 @@ inline bool run_snapshot(Run& r, const char* path) {
         return false;
     }
     for (int d = 0; d < 3; ++d) {
-        run_current(r, r.psi, d);
+        run_current(r, d);
     }
     const Grid& g = r.g;
     std::fprintf(f, "x,y,z");
@@ -592,7 +543,7 @@ inline bool run_snapshot(Run& r, const char* path) {
                 const long i = ix + g.stride[1] * iy + g.stride[2] * iz;
                 std::fprintf(f, "%.10g,%.10g,%.10g", coord(g, 0, ix), coord(g, 1, iy), coord(g, 2, iz));
                 for (int k = 0; k < kNumFields; ++k) {
-                    std::fprintf(f, ",%.10g", run_field(r, r.psi, k, i));
+                    std::fprintf(f, ",%.10g", field_value(r.psi, r.M, r.cur, k, i));
                 }
                 std::fprintf(f, "\n");
             }

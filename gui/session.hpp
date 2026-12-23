@@ -18,6 +18,7 @@
 // Use: session_open; then session_start, session_pause, session_look as often
 // as wanted; read the published fields while holding `lock`; session_close.
 
+#include "picture.hpp"
 #include "run.hpp"
 
 #include <chrono>
@@ -217,9 +218,10 @@ inline long plane_points(const Grid& g) {
 // with v.parts the densities of the four components on the same points into
 // `parts`, and their integrals over the box into `weight`); returns the number
 // of axes that run, 0 if there is no such picture.
-// A potential that varies is put on the grid as it is at the moment of the
-// picture; frame_t holds the times of the frames of the film.
-inline int take_picture(Run& run, const Film& film, const double* frame_t, const View& v, double* picture, double* profile,
+// The run is read and not written (picture.hpp). For a frame of the film of a
+// potential that varies, the local term of its moment is put into the arrays of
+// `easel`; frame_t holds the times of the frames.
+inline int take_picture(const Run& run, Easel& easel, const Film& film, const double* frame_t, const View& v, double* picture, double* profile,
                         double* parts, double weight[4], int axis[2]) {
     int ndim = 0;
     for (int d = 0; d < 3; ++d) {
@@ -236,19 +238,21 @@ inline int take_picture(Run& run, const Film& film, const double* frame_t, const
         return 0;
     }
     const Field4 psi = (v.frame == kNow) ? run.psi : film_frame(film, run.g.N, v.frame);
-    if (run.varies) {
-        run_potential(run, (v.frame == kNow) ? run.dt * static_cast<double>(run.step) : frame_t[v.frame]);
+    const bool earlier = run.varies && v.frame != kNow;
+    if (earlier) {
+        run_potential(run, frame_t[v.frame], easel.M);
     }
-    run_reduce(run, psi, v.field, v.at, picture);
+    const LocalTerm& M = earlier ? easel.M : run.M;
+    picture_reduce(run, psi, M, v.field, v.at, easel, picture);
     if (ndim == 1) {
         for (int k = 0; k < kNumParts; ++k) {
-            run_reduce(run, psi, kFieldV + k, v.at, profile + k * run.g.n[axis[0]]);
+            picture_reduce(run, psi, M, kFieldV + k, v.at, easel, profile + k * run.g.n[axis[0]]);
         }
     }
     if (v.parts) {
         const long count = static_cast<long>(run.g.n[axis[0]]) * (ndim == 2 ? run.g.n[axis[1]] : 1);
         for (int a = 0; a < 4; ++a) {
-            run_reduce(run, psi, kFieldComp + a, v.at, parts + a * count);
+            picture_reduce(run, psi, M, kFieldComp + a, v.at, easel, parts + a * count);
             double sum = 0.0;
             for (long i = 0; i < run.g.N; ++i) {
                 sum += norm2(psi.c[a][i]);
@@ -267,6 +271,7 @@ inline void thread_main(Session* s) {
     double* back_profile = nullptr;
     double* back_parts = nullptr;
     double weight[4] = {};
+    Easel easel{};               // the arrays its pictures are computed in
     Film film{};                 // the wave function at the rows of this run
     float* trace_row = nullptr;  // a run on a line: the fields of the frame being kept
     int line = -1;               // and that line: its axis and points
@@ -308,6 +313,7 @@ inline void thread_main(Session* s) {
 
             run_destroy(run);
             alive = false;
+            easel_free(easel);
             std::free(film.data);
             film = Film{};
             std::free(trace_row);
@@ -348,7 +354,7 @@ inline void thread_main(Session* s) {
                 front = static_cast<double*>(std::calloc(points, sizeof(double)));
                 front_profile = static_cast<double*>(std::calloc(kNumParts * points, sizeof(double)));
                 front_parts = static_cast<double*>(std::calloc(4 * points, sizeof(double)));
-                if (series.rows == nullptr || back == nullptr || back_profile == nullptr || back_parts == nullptr
+                if (!easel_alloc(easel, run) || series.rows == nullptr || back == nullptr || back_profile == nullptr || back_parts == nullptr
                     || front == nullptr || front_profile == nullptr || front_parts == nullptr) {
                     fail("out of memory");
                 }
@@ -389,7 +395,7 @@ inline void thread_main(Session* s) {
             }
             int axis[2] = {0, 0};
             const int ndim =
-                (alive && have_view) ? take_picture(run, film, frame_t, view, back, back_profile, back_parts, weight, axis) : 0;
+                (alive && have_view) ? take_picture(run, easel, film, frame_t, view, back, back_profile, back_parts, weight, axis) : 0;
 
             hold.lock();
             s->cfg = cfg;
@@ -471,7 +477,7 @@ inline void thread_main(Session* s) {
                         int at[3] = {0, 0, 0};
                         at[line] = kKeep;
                         for (int f = 0; f < kNumFields; ++f) {
-                            run_reduce(run, run.psi, f, at, back);  // back: scratch until the picture is taken
+                            picture_reduce(run, run.psi, run.M, f, at, easel, back);  // back: scratch until the picture is taken
                             for (int i = 0; i < line_n; ++i) {
                                 trace_row[f * line_n + i] = static_cast<float>(back[i]);
                             }
@@ -531,7 +537,7 @@ inline void thread_main(Session* s) {
         int axis[2] = {0, 0};
         // the times of the frames are written by this thread alone
         const int ndim =
-            (alive && have_view) ? take_picture(run, film, s->frame_t, view, back, back_profile, back_parts, weight, axis) : 0;
+            (alive && have_view) ? take_picture(run, easel, film, s->frame_t, view, back, back_profile, back_parts, weight, axis) : 0;
 
         hold.lock();
         if (alive) {
@@ -558,6 +564,7 @@ inline void thread_main(Session* s) {
     }
     hold.unlock();
     run_destroy(run);
+    easel_free(easel);
     std::free(film.data);
     std::free(trace_row);
     std::free(back);

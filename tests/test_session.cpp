@@ -1,7 +1,7 @@
 // The run on a thread (gui/session.hpp) against the plain loop of the console
 // program: the rows must be the same to the last bit, whatever the window does
 // in between - pausing, asking for other pictures, starting over. The picture
-// is checked against run_reduce on a run advanced to the same time, and so is
+// is checked against picture_reduce on a run advanced to the same time, and so is
 // every frame of the film: an earlier moment of the run looked at afterwards.
 
 #include "../gui/session.hpp"
@@ -58,6 +58,16 @@ long reference(const Config& cfg, double* rows) {
     }
     run_destroy(run);
     return n;
+}
+
+// A field of the present state of a run, as the window takes it.
+void reduce(const Run& run, int which, const int at[3], double* out) {
+    Easel e;
+    if (!easel_alloc(e, run)) {
+        fail("out of memory");
+    }
+    picture_reduce(run, run.psi, run.M, which, at, e, out);
+    easel_free(e);
 }
 
 // The stage of the run asked for last (Empty while it is still being set up).
@@ -179,24 +189,24 @@ int main() {
         run_advance(run, run.steps);
         const int at[3] = {kKeep, kSum, 4};
         double line[16], potential[16];
-        run_reduce(run, run.psi, 0, at, line);
-        run_reduce(run, run.psi, kFieldV, at, potential);
+        reduce(run, 0, at, line);
+        reduce(run, kFieldV, at, potential);
         // the density summed over y at one z, integrated over x and z, is the norm
         const int all[3] = {kSum, kSum, kSum};
         double total = 0.0;
-        run_reduce(run, run.psi, 0, all, &total);
-        check(std::fabs(total - 1.0) < 1e-9, "run_reduce: the density integrated over the box is 1");
+        reduce(run, 0, all, &total);
+        check(std::fabs(total - 1.0) < 1e-9, "picture_reduce: the density integrated over the box is 1");
         {
             std::lock_guard<std::mutex> hold(s.lock);
             check(s.ndim == 1 && s.axis[0] == 0 && std::memcmp(s.picture, line, sizeof line) == 0
                   && std::memcmp(s.profile, potential, sizeof potential) == 0,
-                  "density along x and the potential under it: identical to run_reduce");
+                  "density along x and the potential under it: identical to picture_reduce");
             check(s.t == run.dt * static_cast<double>(run.steps), "and stamped with the final time");
         }
         // the same picture with the densities of the four components under it
         double parts[4][16];
         for (int a = 0; a < 4; ++a) {
-            run_reduce(run, run.psi, kFieldComp + a, at, parts[a]);
+            reduce(run, kFieldComp + a, at, parts[a]);
         }
         int norm = 0, n1 = 0;
         for (int k = 0; k < kNumColumns; ++k) {
@@ -208,7 +218,7 @@ int main() {
         {
             std::lock_guard<std::mutex> hold(s.lock);
             check(std::memcmp(s.picture, line, sizeof line) == 0 && std::memcmp(s.parts, parts, sizeof parts) == 0,
-                  "with the components: the same density, and rho1..rho4 along x identical to run_reduce");
+                  "with the components: the same density, and rho1..rho4 along x identical to picture_reduce");
             // n_a of the row is that sum divided by the sum of the density; the norm, the latter
             // times the cell. Their product is the weight after three more roundings.
             bool weights = true;
@@ -237,7 +247,7 @@ int main() {
         bool same = true, stamped = true;
         double line[16];
         for (long k = 0; k < frames; ++k) {
-            run_reduce(run, run.psi, 0, at, line);
+            reduce(run, 0, at, line);
             look_and_wait(s, View{0, {kKeep, kSum, 4}, k, false});
             {
                 std::lock_guard<std::mutex> hold(s.lock);
@@ -291,7 +301,7 @@ int main() {
         for (long k = 0; k < 4 && frames == 4; ++k) {
             run_advance(run, kept[k] * run.every - run.step);
             double line[16];
-            run_reduce(run, run.psi, 0, at, line);
+            reduce(run, 0, at, line);
             look_and_wait(s, View{0, {kKeep, kSum, 4}, k, false});
             std::lock_guard<std::mutex> hold(s.lock);
             same = same && s.ndim == 1 && std::memcmp(s.picture, line, sizeof line) == 0
@@ -368,7 +378,7 @@ int main() {
         bool same = true, stamped = true;
         for (long k = 0; k < tr.nframes; ++k) {
             for (int f = 0; f < kNumFields; ++f) {
-                run_reduce(run, run.psi, f, at, values);
+                reduce(run, f, at, values);
                 for (int i = 0; i < 256; ++i) {
                     same = same && tr.values[(k * kNumFields + f) * 256 + i] == static_cast<float>(values[i]);
                 }
@@ -378,7 +388,7 @@ int main() {
         }
         check(tr.nframes == 11 && tr.axis == 2 && tr.n == 256 && tr.x0 == coord(run.g, 2, 0) && tr.h == run.g.h[2],
               "one frame for each of the 11 rows, on the line along z");
-        check(same, "every field of every frame: what run_reduce gives at that row, to single precision");
+        check(same, "every field of every frame: what picture_reduce gives at that row, to single precision");
         check(stamped, "and stamped with the time of that row");
         trace_free(tr);
         run_destroy(run);
@@ -412,6 +422,22 @@ int main() {
             if (k == 4) last = t;
         }
         check(same && last == 1.0, "V of the present state and of every frame of the film: the slab at s0 + 2 t");
+
+        // A run is only read: looked at all the time it is made, at the potential and the
+        // current of its first moments, it is the run nobody looks at. (A picture is taken
+        // about every 20 ms; fewer than five would say little.)
+        Config busy = cfg;
+        busy.rows = 40;
+        busy.dt = 2e-5;
+        n = reference(busy, rows);
+        session_start(s, busy);
+        long looks = 0;
+        for (long k = 0; stage_of(s) != Stage::Finished; ++k) {
+            look_and_wait(s, View{(k % 2 == 0) ? kFieldV : kFieldJ, {0, 0, kKeep}, k % 3, true});
+            ++looks;
+        }
+        std::printf("       %ld pictures of rows 0, 1, 2 while 50000 steps are made\n", looks);
+        check(looks >= 5 && same_rows(s, rows, n), "a potential that varies, looked at in the past: all rows identical");
     }
 
     session_close(s);

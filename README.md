@@ -384,6 +384,7 @@ depths, widths or spins, and prints a table.
 | `src/run.hpp` | the engine: one run from a configuration to rows of observables | host |
 | `src/main.cpp` | `dirac_sim`: command line and output | host |
 | `gui/session.hpp` | a run on a thread of its own, and the film of its rows | host |
+| `gui/picture.hpp` | a field of a run on a line or a plane: the run is read, never written | host |
 | `gui/main.cpp` | `dirac_gui`: the window | host |
 | `tests/test_dirac.cpp` | checks against independent references | - |
 | `tests/test_session.cpp` | the run on a thread against the loop of `dirac_sim` | - |

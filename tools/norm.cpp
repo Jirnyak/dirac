@@ -304,7 +304,6 @@ void budget(Run& r) {
     std::printf("change of the norm, by the factor of the step that made it; W: beyond what it is meant to take\n");
     std::printf("%10s %12s %12s %12s %12s %12s %16s\n", "step", "t", "V, S", "transforms", "T", "W", "norm + taken - 1");
     for (; r.step < r.steps; ++r.step) {
-        run_potential(r, static_cast<double>(r.step) * r.dt);  // as run_step takes it
         made[0] = made[1] = made[2] = made[3] = 0.0;
         local_half();
 
@@ -325,7 +324,9 @@ void budget(Run& r) {
         a = norm_exact(g, r.psi);
         made[kFourier] += ratio_minus_one(a, e, 1.0 / N);
 
-        run_potential(r, static_cast<double>(r.step + 1) * r.dt);
+        if (r.varies) {
+            run_potential(r, static_cast<double>(r.step + 1) * r.dt, r.M);  // as run_step takes it
+        }
         local_half();
 
         const double all = made[0] + made[1] + made[2] + made[3];
@@ -376,6 +377,7 @@ void ensemble(Run& r) {
         const Two start = norm_exact(g, r.psi);
         Two counted{0.0, 0.0};  // what the steps counted as absorbed
         r.step = 0;
+        run_potential(r, 0.0, r.M);
         for (int row = 0; row < kRows; ++row) {
             for (long s = 0; s < tenth; ++s, ++r.step) {
                 r.absorbed = 0.0;

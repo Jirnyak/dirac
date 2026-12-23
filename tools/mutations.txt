@@ -13,7 +13,7 @@ nyquist @ the Nyquist mode keeps its wavenumber @ src/core.hpp @ s#if \(g\.n\[d\
 far_cell @ the mean position counts the far cell of the torus on one side only @ src/observe.hpp @ s#m1\[d\] \+= rho \* wrap_cell\(#m1[d] += rho * wrap(#
 current_hbar @ the Schroedinger current lacks hbar @ src/observe.hpp @ s#out\[i\] = p\.hbar \* s / p\.m;#out[i] = s / p.m;#
 kinetic_rest @ the kinetic energy takes the rest energy off the lower weight once, not twice @ src/observe.hpp @ s#kin \+= 2\.0 \* \(cross - mc2 \* lo\);#kin += 2.0 * cross - mc2 * lo;#
-step_start @ the second half-step of a potential that varies takes it at the start of the step, not at its end @ src/run.hpp @ s#run_potential\(r, static_cast<double>\(r\.step \+ 1\) \* r\.dt\);#run_potential(r, static_cast<double>(r.step) * r.dt);#
+step_start @ the second half-step of a potential that varies takes it at the start of the step, not at its end @ src/run.hpp @ s#run_potential\(r, static_cast<double>\(r\.step \+ 1\) \* r\.dt, r\.M\);#run_potential(r, static_cast<double>(r.step) * r.dt, r.M);#
 free_solutions @ the free solutions are taken to components with the other sign @ src/kinetic.hpp @ s#const double t = to_components \? s / \(E \+ mc2\) : -\(s / \(E \+ mc2\)\);#const double t = to_components ? -(s / (E + mc2)) : s / (E + mc2);#
 rate_of_v_plus_s @ the first-order spin-orbit rate takes V + S @ src/observe.hpp @ s#\(S != nullptr\) \? V\[i\] - S\[i\] : V\[i\]#(S != nullptr) ? V[i] + S[i] : V[i]#
 absorbed_count @ what is counted as absorbed is 2 (1 - d) rho @ src/split.hpp @ s#lost \+= rho \* \(1\.0 - damp\) \* \(1\.0 \+ damp\);#lost += rho * (1.0 - damp) * 2.0;#
