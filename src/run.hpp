@@ -186,8 +186,9 @@ inline void run_destroy(Run& r) {
 }
 
 // The local term at the time t, put on the grid after its terms were checked
-// for that time. False, with the reason in `why`, if a term cannot be put there
-// or the absorbing part is negative somewhere.
+// for that time. False, with the reason in `why`, if a term cannot be put there,
+// if a part is not a finite number somewhere, or if the absorbing part is
+// negative somewhere.
 inline bool run_potential_checked(Run& r, double t, char why[kTextLen]) {
     for (int k = 0; k < r.cfg.npot; ++k) {
         const char* refusal = pot_check(r.g, r.cfg.pot[k], t);
@@ -198,6 +199,16 @@ inline bool run_potential_checked(Run& r, double t, char why[kTextLen]) {
         }
     }
     run_potential(r, t);
+    for (int k = 0; k < kNumParts; ++k) {
+        const double* part = r.M.part[k];
+        for (long i = 0; part != nullptr && i < r.g.N; ++i) {
+            if (!std::isfinite(part[i])) {
+                std::snprintf(why, kTextLen, "the local term %s is not a finite number at some point at t = %g",
+                              kParts[k].symbol, t);
+                return false;
+            }
+        }
+    }
     const double* W = r.M.part[kPartW];
     for (long i = 0; W != nullptr && i < r.g.N; ++i) {
         if (W[i] < 0.0) {
@@ -437,8 +448,6 @@ inline void run_advance(Run& r, long nsteps) {
 inline void run_sample(Run& r, double row[kNumColumns]) {
     const Params& par = r.cfg.par;
     const double t = r.dt * static_cast<double>(r.step);
-    const double* const pos[3] = {r.field[0], r.field[1], r.field[2]};
-    const double* const grad[3] = {r.field[3], r.field[4], r.field[5]};
     if (r.varies) {
         double* const fresh[3] = {r.field[3], r.field[4], r.field[5]};
         run_potential(r, t);
@@ -454,9 +463,10 @@ inline void run_sample(Run& r, double row[kNumColumns]) {
     }
     to_momentum(r.g, r.fft, r.psi, r.work);
     const KObs k = observe_k(r.g, par, r.work);
-    double L[3], rate[3];
-    cross_momentum(r.g, par, r.fft, r.psi, r.work, pos, r.work2, L);
-    cross_momentum(r.g, par, r.fft, r.psi, r.work, grad, r.work2, rate);
+    double cross[6];  // <w x p> for the two vector fields of r.field: the position, then grad (V - S)
+    cross_momentum(r.g, par, r.fft, r.psi, r.work, r.field, 2, r.work2, cross);
+    const double* const L = cross;
+    double* const rate = cross + 3;
     for (int d = 0; d < 3; ++d) {
         rate[d] /= 2.0 * par.m * par.m * par.c * par.c;
     }

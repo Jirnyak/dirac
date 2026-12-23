@@ -135,6 +135,7 @@ dirac_refuses(a_parameter_the_shape_lacks "--vary: the term above has no paramet
 dirac_refuses(a_fifth_law_on_a_term "too many laws on one term"
     --pot slab height=1 --vary w line --vary w line --vary w line --vary w line --vary w line)
 dirac_refuses(an_absorber_that_is_negative "it would create probability" --absorb gauss height=-1 w=1)
+dirac_refuses(a_potential_that_is_no_number "local term V is not a finite number" --pot gauss height=1 w=1e-200)
 dirac_refuses(a_width_that_reaches_zero "at t = [0-9.e-]+: w must be positive" --pot slab height=0.1 w=0.5 --vary w line rate=-1 --span 1)
 dirac_refuses(the_filter_with_a_potential_that_varies "does not change in time" --pot slab height=0.1 w=0.5 --vary s0 line rate=1 --filter-tau 1)
 dirac_refuses(the_filter_with_an_absorber "absorbs nothing" --absorb gauss height=1 w=1 --filter-tau 1)

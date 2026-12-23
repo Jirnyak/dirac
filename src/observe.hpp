@@ -268,8 +268,10 @@ inline KObs observe_k(const Grid& g, const Params& p, const Fft& fft, const Fiel
     return observe_k(g, p, work);
 }
 
-// <Psi| w(r) x p |Psi> / <Psi|Psi> for a real vector field w given on the grid
-// as three arrays; p = -i hbar grad, taken exactly (by Fourier transform).
+// <Psi| w(r) x p |Psi> / <Psi|Psi> for one or two real vector fields w, each
+// given on the grid as three arrays (w[0..2], then w[3..5]; out in the same
+// order); p = -i hbar grad, taken exactly (by Fourier transform). The fields
+// share the derivatives of Psi, which are what it costs.
 // fk is the Fourier transform of Psi (see to_momentum), df a scratch field.
 // Two uses:
 //
@@ -287,8 +289,8 @@ inline KObs observe_k(const Grid& g, const Params& p, const Fft& fft, const Fiel
 //       says the spin turns. Comparing it with the turn actually found shows
 //       how far the full equation departs from that first order.
 inline void cross_momentum(const Grid& g, const Params& p, const Fft& fft, const Field4& psi,
-                           const Field4& fk, const double* const w[3], Field4& df, double out[3]) {
-    double m[3][3] = {};  // m[b][c] = sum of w_b Im(Psi^+ d_c Psi)
+                           const Field4& fk, const double* const* w, int fields, Field4& df, double* out) {
+    double m[6][3] = {};  // m[b][c] = sum of w_b Im(Psi^+ d_c Psi)
     for (int c = 0; c < 3; ++c) {
         if (g.n[c] == 1) {
             continue;
@@ -311,7 +313,7 @@ inline void cross_momentum(const Grid& g, const Params& p, const Fft& fft, const
             for (int a = 0; a < 4; ++a) {
                 s += (conj(psi.c[a][i]) * df.c[a][i]).im;
             }
-            for (int b = 0; b < 3; ++b) {
+            for (int b = 0; b < 3 * fields; ++b) {
                 m[b][c] += w[b][i] * s;
             }
         }
@@ -323,9 +325,12 @@ inline void cross_momentum(const Grid& g, const Params& p, const Fft& fft, const
         }
     }
     // <w_b p_c> = hbar * sum w_b Im(Psi^+ d_c Psi)
-    out[0] = p.hbar * (m[1][2] - m[2][1]) / norm;
-    out[1] = p.hbar * (m[2][0] - m[0][2]) / norm;
-    out[2] = p.hbar * (m[0][1] - m[1][0]) / norm;
+    for (int f = 0; f < fields; ++f) {
+        const double(*q)[3] = m + 3 * f;
+        out[3 * f] = p.hbar * (q[1][2] - q[2][1]) / norm;
+        out[3 * f + 1] = p.hbar * (q[2][0] - q[0][2]) / norm;
+        out[3 * f + 2] = p.hbar * (q[0][1] - q[1][0]) / norm;
+    }
 }
 
 // w = r - origin, the shortest way round the periodic box (averaged over the

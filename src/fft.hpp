@@ -62,18 +62,20 @@ inline void fft_free(Fft& f) {
     }
 }
 
-// In-place transform of n points a[0], a[stride], a[2 stride], ...
-inline void fft_line(cplx* a, int n, long stride, const Unit* tw, bool inverse) {
+// In-place transform of `count` neighbouring lines of n points each; the first
+// is a[0], a[stride], a[2 stride], ..., the next begins at a[1]. The loop over
+// the lines is the innermost one, so memory is walked in the order it is stored.
+inline void fft_lines(cplx* a, int n, long stride, long count, const Unit* tw, bool inverse) {
     for (int i = 1, j = 0; i < n; ++i) {
         int bit = n >> 1;
         for (; j & bit; bit >>= 1) {
             j ^= bit;
         }
         j ^= bit;
-        if (i < j) {
-            const cplx t = a[i * stride];
-            a[i * stride] = a[j * stride];
-            a[j * stride] = t;
+        for (long c = 0; i < j && c < count; ++c) {
+            const cplx t = a[i * stride + c];
+            a[i * stride + c] = a[j * stride + c];
+            a[j * stride + c] = t;
         }
     }
     for (int len = 2; len <= n; len <<= 1) {
@@ -82,10 +84,14 @@ inline void fft_line(cplx* a, int n, long stride, const Unit* tw, bool inverse) 
         for (int s = 0; s < n; s += len) {
             for (int k = 0; k < half; ++k) {
                 const Unit w = inverse ? conj(tw[k * step]) : tw[k * step];
-                const cplx u = a[(s + k) * stride];
-                const cplx v = turn(a[(s + k + half) * stride], w);
-                a[(s + k) * stride] = u + v;
-                a[(s + k + half) * stride] = u - v;
+                cplx* const x = a + (s + k) * stride;
+                cplx* const y = a + (s + k + half) * stride;
+                for (long c = 0; c < count; ++c) {
+                    const cplx u = x[c];
+                    const cplx v = turn(y[c], w);
+                    x[c] = u + v;
+                    y[c] = u - v;
+                }
             }
         }
     }
@@ -96,16 +102,11 @@ inline void fft_field(const Grid& g, const Fft& fft, cplx* f, bool inverse) {
         if (g.n[d] == 1) {
             continue;
         }
-        for (int iz = 0; iz < g.n[2]; ++iz) {
-            for (int iy = 0; iy < g.n[1]; ++iy) {
-                for (int ix = 0; ix < g.n[0]; ++ix) {
-                    const int j[3] = {ix, iy, iz};
-                    if (j[d] != 0) {
-                        continue;  // one call per line along axis d
-                    }
-                    const long i = ix + g.stride[1] * iy + g.stride[2] * iz;
-                    fft_line(f + i, g.n[d], g.stride[d], fft.tw[d], inverse);
-                }
+        const long run = g.stride[d];                     // lines along d that are neighbours in memory
+        const long count = (run < g.n[0]) ? run : g.n[0];  // taken together: one row of the grid
+        for (long block = 0; block < g.N; block += run * g.n[d]) {
+            for (long l = 0; l < run; l += count) {
+                fft_lines(f + block + l, g.n[d], run, count, fft.tw[d], inverse);
             }
         }
     }

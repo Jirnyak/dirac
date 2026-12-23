@@ -899,12 +899,12 @@ void vectors_free(Vectors& v) {
 }
 void orbital(Sim& s, Vectors& v, double L[3]) {
     to_momentum(s.g, s.fft, s.psi, s.work);
-    cross_momentum(s.g, s.p, s.fft, s.psi, s.work, v.pos, v.scratch, L);
+    cross_momentum(s.g, s.p, s.fft, s.psi, s.work, v.pos, 1, v.scratch, L);
 }
 // spin precession rate of first-order theory, <grad (V - S) x p> / 2 m^2 c^2
 void pauli_rate(Sim& s, Vectors& v, double om[3]) {
     to_momentum(s.g, s.fft, s.psi, s.work);
-    cross_momentum(s.g, s.p, s.fft, s.psi, s.work, v.grad, v.scratch, om);
+    cross_momentum(s.g, s.p, s.fft, s.psi, s.work, v.grad, 1, v.scratch, om);
     for (int d = 0; d < 3; ++d) om[d] /= 2.0 * s.p.m * s.p.m * s.p.c * s.p.c;
 }
 
