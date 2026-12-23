@@ -103,7 +103,6 @@ Plain plain_make(const Run& r) {
         fail("out of memory");
     }
     const double mc2 = rest_energy(p);
-    const double common = defect(expi(mc2 * r.dt / p.hbar));
     for (int iz = 0; iz < g.n[2]; ++iz) {
         for (int iy = 0; iy < g.n[1]; ++iy) {
             for (int ix = 0; ix < g.n[0]; ++ix) {
@@ -113,13 +112,12 @@ Plain plain_make(const Run& r) {
                 kinetic_vector(g, p, j, q);
                 if (p.equation == kSchroedinger) {
                     const double T = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]) / (2.0 * mc2);
-                    d.t[i] = defect(expi(-T * r.dt / p.hbar));
+                    d.t[i] = defect(expi(-(T + mc2) * r.dt / p.hbar));
                 } else {  // as free_k_step forms them
                     const double E = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + mc2 * mc2);
                     const double cs = std::cos(E * r.dt / p.hbar);
                     const double sn = std::sin(E * r.dt / p.hbar) / E;
-                    const double pair = -2.0 * rotation_correction(cs, sn, q, mc2);
-                    d.t[i] = common + pair + common * pair;  // (1 + common)(1 + pair) - 1; both are of order u
+                    d.t[i] = -2.0 * rotation_correction(cs, sn, q, mc2);
                 }
             }
         }
@@ -153,7 +151,7 @@ double plain_pointwise(const Grid& g, const double* table, const Field4& f) {
 // forms them: of V + S for the upper components and of V - S for the lower
 // ones (of V + S for all of them in the Schroedinger equation), each with the
 // weight of its components. Without a scalar part it is one phase for the four.
-double plain_local(const Grid& g, const Params& p, const LocalTerm& M, double t, const Field4& f) {
+double plain_local(const Grid& g, const Params& p, const LocalTerm& M, double zero, double t, const Field4& f) {
     const double* V = M.part[kPartV];
     const double* S = M.part[kPartS];
     const double sign = (p.equation == kDirac) ? -1.0 : 1.0;
@@ -161,10 +159,10 @@ double plain_local(const Grid& g, const Params& p, const LocalTerm& M, double t,
     for (long i = 0; i < g.N; ++i) {
         const double w = density(f, i);
         const double s = (S != nullptr) ? S[i] : 0.0;
-        const double upper = defect(expi(-(V[i] + s) * t / p.hbar));
+        const double upper = defect(expi((zero - (V[i] + s)) * t / p.hbar));
         if (S != nullptr) {
             const double low = norm2(f.c[2][i]) + norm2(f.c[3][i]);
-            num += (w - low) * upper + low * defect(expi(-(V[i] + sign * s) * t / p.hbar));
+            num += (w - low) * upper + low * defect(expi((zero - (V[i] + sign * s)) * t / p.hbar));
         } else {
             num += w * upper;
         }
@@ -287,15 +285,16 @@ void budget(Run& r) {
     Two a = norm_exact(g, r.psi);
     const Two start = a;
     // Half a step of the local term from the norm a: the phases, then the absorbing factor.
-    auto local_half = [&]() {
-        plain[kPhases] += plain_local(g, p, phases, 0.5 * r.dt, r.psi);
-        local_step(g, p, phases, 0.5 * r.dt, r.psi);
+    auto local_half = [&](double share) {
+        const double zero = share * rest_energy(p);  // as run_step counts its energies
+        plain[kPhases] += plain_local(g, p, phases, zero, 0.5 * r.dt, r.psi);
+        local_step(g, p, phases, zero, 0.5 * r.dt, r.psi);
         const Two b = norm_exact(g, r.psi);
         made[kPhases] += ratio_minus_one(b, a, 1.0);
         a = b;
         if (W != nullptr) {
             const Two meant = norm_damped(g, p, W, 0.5 * r.dt, r.psi);
-            counted = plus(counted, Two{local_step(g, p, absorber, 0.5 * r.dt, r.psi) / g.dV, 0.0});
+            counted = plus(counted, Two{local_step(g, p, absorber, 0.0, 0.5 * r.dt, r.psi) / g.dV, 0.0});
             taken = plus(taken, minus(b, meant));
             a = norm_exact(g, r.psi);
             made[kAbsorber] += ratio_minus_one(a, meant, 1.0);
@@ -305,7 +304,7 @@ void budget(Run& r) {
     std::printf("%10s %12s %12s %12s %12s %12s %16s\n", "step", "t", "V, S", "transforms", "T", "W", "norm + taken - 1");
     for (; r.step < r.steps; ++r.step) {
         made[0] = made[1] = made[2] = made[3] = 0.0;
-        local_half();
+        local_half(kRestShare[0]);
 
         field4_copy(g.N, r.psi, r.work);
         plain[kFourier] += plain_fft(g, r.fft, d, r.work, false);
@@ -327,7 +326,7 @@ void budget(Run& r) {
         if (r.varies) {
             run_potential(r, static_cast<double>(r.step + 1) * r.dt, r.M);  // as run_step takes it
         }
-        local_half();
+        local_half(kRestShare[1]);
 
         const double all = made[0] + made[1] + made[2] + made[3];
         sum += all;

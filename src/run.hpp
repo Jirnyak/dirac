@@ -135,12 +135,13 @@ inline double run_local_bound(const Run& r) {
 // that varies is put on the grid once a step. What the absorbing part takes is
 // counted.
 inline void run_step(Run& r) {
-    double lost = local_step(r.g, r.cfg.par, r.M, 0.5 * r.dt, r.psi);
+    const double mc2 = rest_energy(r.cfg.par);
+    double lost = local_step(r.g, r.cfg.par, r.M, kRestShare[0] * mc2, 0.5 * r.dt, r.psi);
     free_step(r.g, r.cfg.par, r.fft, r.psi, r.dt);
     if (r.varies) {
         run_potential(r, static_cast<double>(r.step + 1) * r.dt, r.M);
     }
-    lost += local_step(r.g, r.cfg.par, r.M, 0.5 * r.dt, r.psi);
+    lost += local_step(r.g, r.cfg.par, r.M, kRestShare[1] * mc2, 0.5 * r.dt, r.psi);
     r.absorbed += lost;
 }
 

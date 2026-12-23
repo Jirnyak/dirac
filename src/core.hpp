@@ -96,14 +96,15 @@ DIRAC_HD inline Two two_product(double a, double b) {
     return {p, std::fma(a, b, -p)};
 }
 
-// x c + y s + t rounded once: the two products and their sum are taken
-// without rounding, t is a term far below them. Rounding the products one
-// after the other instead leaves a bias that the norm follows.
+// x c + y s + t, where t is a correction far below the two products. Two fused
+// multiply-adds: y s + t is rounded, x c is added to it without being rounded
+// first, and the sum is rounded. Neither rounding has a bias, but the order
+// matters: t has to go with the smaller product. The other one may lie on the
+// lattice of doubles exactly (c = 1 to the last digit, in the far tail of a
+// potential), and t, below half its spacing, would then be rounded away at
+// every step.
 DIRAC_HD inline double sum_of_products(double x, double c, double y, double s, double t) {
-    const Two p = two_product(x, c);
-    const Two q = two_product(y, s);
-    const Two h = two_sum(p.hi, q.hi);
-    return h.hi + (h.lo + p.lo + q.lo + t);
+    return std::fma(x, c, std::fma(y, s, t));
 }
 
 struct Unit {
@@ -126,7 +127,7 @@ DIRAC_HD inline Unit conj(const Unit& u) { return {conj(u.w), conj(u.lo)}; }
 DIRAC_HD inline cplx turn(cplx z, const Unit& u) {
     const double tr = z.re * u.lo.re - z.im * u.lo.im;
     const double ti = z.re * u.lo.im + z.im * u.lo.re;
-    return {sum_of_products(z.re, u.w.re, -z.im, u.w.im, tr), sum_of_products(z.re, u.w.im, z.im, u.w.re, ti)};
+    return {sum_of_products(z.re, u.w.re, -z.im, u.w.im, tr), sum_of_products(z.im, u.w.re, z.re, u.w.im, ti)};
 }
 
 // ------------------------------------------------------------- parameters

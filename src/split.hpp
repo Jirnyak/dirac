@@ -22,8 +22,8 @@
 // made of have modulus one, and the same numbers are used at every step. They
 // are therefore held as Unit (core.hpp): in the phase of V here, in the kernel
 // of T (kinetic.hpp) and in the Fourier transform (fft.hpp). The norm then
-// follows the rounding of the arithmetic alone: 6e-14 after 2e5 steps of
-// configs/barrier.cfg, where the stored cos and sin gave 8e-12, and 7e-13
+// follows the rounding of the arithmetic alone: 3e-14 after 2e5 steps of
+// configs/barrier.cfg, where the stored cos and sin gave 8e-12, and 1e-13
 // after 3.8e6 (docs/theory.tex, Step 16). It is an observable of the run and
 // is never rescaled.
 
@@ -40,7 +40,8 @@ namespace dirac {
 // The Schroedinger equation has the one local energy V + S.
 // Returned is the part of the norm that the absorbing factor took away (zero
 // without W). With V alone it is one phase for the four components.
-inline double local_step(const Grid& g, const Params& p, const LocalTerm& M, double t, Field4& f) {
+// The energies are counted from `zero`: the phases are those of M - zero.
+inline double local_step(const Grid& g, const Params& p, const LocalTerm& M, double zero, double t, Field4& f) {
     const double* V = M.part[kPartV];
     const double* S = M.part[kPartS];
     const double* W = M.part[kPartW];
@@ -49,8 +50,8 @@ inline double local_step(const Grid& g, const Params& p, const LocalTerm& M, dou
     for (long i = 0; i < g.N; ++i) {
         cplx z[4] = {f.c[0][i], f.c[1][i], f.c[2][i], f.c[3][i]};
         const double s = (S != nullptr) ? S[i] : 0.0;
-        const Unit upper = unit(expi(-(V[i] + s) * t / p.hbar));
-        const Unit lower = (S != nullptr) ? unit(expi(-(V[i] + sign * s) * t / p.hbar)) : upper;
+        const Unit upper = unit(expi((zero - (V[i] + s)) * t / p.hbar));
+        const Unit lower = (S != nullptr) ? unit(expi((zero - (V[i] + sign * s)) * t / p.hbar)) : upper;
         z[0] = turn(z[0], upper);
         z[1] = turn(z[1], upper);
         z[2] = turn(z[2], lower);
@@ -73,7 +74,17 @@ inline double local_step(const Grid& g, const Params& p, const LocalTerm& M, dou
     return lost * g.dV;
 }
 
-// Psi = e^{-i T t/hbar} Psi: the motion without the local term, exact whatever t.
+// The rest energy m c^2, a number, may stand in T or in M: T + M = (T + m c^2) + (M - m c^2).
+// It stands in M. The phase of V alone is 1 to the last digits where V is small,
+// and a term below the spacing of doubles is not rounded at random: the norm
+// follows it (docs/theory.tex, Step 16). With the rest energy in it the phase is
+// an angle like any other, and the kernel of T has one factor less.
+// The two halves of a step carry unequal shares of it, 2/3 and 4/3 of the mean:
+// the second half of a step and the first of the next then never multiply by the
+// same factor twice in a row, which the rounding of sum_of_products would show.
+constexpr double kRestShare[2] = {2.0 / 3.0, 4.0 / 3.0};
+
+// Psi = e^{-i (T + m c^2) t/hbar} Psi: the motion without the local term, exact whatever t.
 inline void free_step(const Grid& g, const Params& p, const Fft& fft, Field4& psi, double t) {
     fft_field4(g, fft, psi, false);
     kinetic_step(g, p, t, psi);

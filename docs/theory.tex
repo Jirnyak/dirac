@@ -673,7 +673,7 @@ momenta $\pm\hbar k_0$ give fringes of spacing $\pi/k_0$, and none if their spin
 between seven maxima within $|z|<5$, and the cross term carries $0.63$ of it; with the second spin reversed it is a
 single smooth hump. One packet is the case of a single term.
 \emph{Check:} Test 14: two Schr\"odinger packets running into each other against the sum of the two closed forms, at
-a moment when the cross term carries half of the density ($3\times10^{-15}$); weights $1:3$ of a free solution and of
+a moment when the cross term carries half of the density ($2\times10^{-13}$); weights $1:3$ of a free solution and of
 components with opposite spins: probability, mean spin, $P_-$ and kinetic energy against quadratures over the momentum
 distributions (to $4\times10^{-12}$, the tails of the packets, or better); the run of a sum against the sum of the
 runs, in two dimensions in a well ($4\times10^{-15}$); several packets written to a config file and read back.
@@ -784,7 +784,7 @@ entered, Dirac & $0.555051$ & $0.469411$ & $0.280749$ & $0.083232$ & $0.006942$\
 Compton length; a smoother one reflects nearly everything, as the Schr\"odinger equation does. Here the
 one-electron reading of Step 0 ends: $P_-$ is of order one. The code solves the equation; what the part behind
 the step means physically is not decided by it.
-\emph{Check:} Test 13: free packet against the closed form with $\hbar,m\neq1$ ($2\times10^{-15}$), order of the
+\emph{Check:} Test 13: free packet against the closed form with $\hbar,m\neq1$ ($2\times10^{-13}$), order of the
 splitting, continuity with $\vect j$, $\int\vect j=\langle\vect v\rangle$ for both equations ($10^{-14}$), and the
 ratios $D(c)/D(2c)=3.86$ and $3.96$ against $4\,(1\pm6/c^2)$.
 
@@ -849,23 +849,23 @@ $V+S$: to the leading order a slow electron cannot tell the two apart.
 
 Each kind of part has a check that shares nothing with the code. The factor against the Taylor series of
 $e^{-iM\tau/\hbar}$ for the explicit $4\times4$ matrices, at 64 points with random $V$, $S$, $W$:
-$2\times10^{-16}$. A scalar potential that is the same everywhere is a heavier electron,
+$4\times10^{-16}$. A scalar potential that is the same everywhere is a heavier electron,
 $\beta(\mc+S)=\beta m'c^2$ with $m'=m+S/c^2$, whose free run the kinetic step makes exactly: against it the run
 with $S=30$ at $c=10$ differs by the splitting alone, $1.2\times10^{-5}$, $3.1\times10^{-6}$, $7.7\times10^{-7}$ in
 the density for $\Delta t=5\times10^{-4}$ and its half and quarter (ratios $4.001$, $4.000$). One that is the
 same everywhere and varies in time, on a state that is the same everywhere, commutes with the kinetic operator:
 the upper components turn by $-\theta$ and the lower ones by $+\theta$ against the free run,
-$\theta=\hbar^{-1}\!\int S\,dt$, to $2\times10^{-15}$. Through a well of $V$ and a hill of $S$ the energy
+$\theta=\hbar^{-1}\!\int S\,dt$, to $9\times10^{-15}$. Through a well of $V$ and a hill of $S$ the energy
 $\langle T\rangle+\langle V+\beta S\rangle$ changes by $9.6\times10^{-8}$ and $2.4\times10^{-8}$ at $\Delta t$ and
 $\Delta t/2$. An absorbing potential that is the same everywhere commutes with the rest: the norm is
-$\exp[-(2/\hbar)\!\int W\,dt]$ to $2\times10^{-16}$ and the norm plus \texttt{absorbed} is one to $9\times10^{-16}$.
+$\exp[-(2/\hbar)\!\int W\,dt]$ to $2\times10^{-15}$ and the norm plus \texttt{absorbed} is one to $2\times10^{-15}$.
 
 \noindent\emph{A wall and an absorber.} \texttt{configs/wall.cfg} is the step of \texttt{configs/klein.cfg}
 ($60000=3.2\,\mc$ high) as a scalar term: during the reflection at most $0.002$ of the packet is inside it, the
 decaying tail, and at the end $8\times10^{-14}$, with $P_-=10^{-14}$, where the electrostatic step lets in
 $0.469$. \texttt{configs/absorber.cfg} puts an absorbing layer where the periodic box closes on itself, of
 height $3$ for a kinetic energy of $4.5$ and with edges $3$ wide: the norm falls to $9\times10^{-8}$ instead of
-the packet coming back in at the other side, and the norm plus \texttt{absorbed} stays one to $4\times10^{-14}$
+the packet coming back in at the other side, and the norm plus \texttt{absorbed} stays one to $5\times10^{-14}$
 through $3\times10^5$ steps. What a step counts as absorbed is $(1-d^2)\,\Psi^\dagger\Psi$ with the factor
 $d=e^{-W\Delta t/2\hbar}$ as the machine holds it, which is what the factor takes. Counted from the exponential
 $e^{-W\Delta t/\hbar}$ itself, it differed from that by the rounding of $d$, the same at every step, and the sum
@@ -922,14 +922,14 @@ function by $\theta=\hbar^{-1}\!\int V\,dt$; the steps give $\theta$ by the trap
 \Bigl(1+O\bigl((\omega\Delta t)^2\bigr)\Bigr).
 \end{equation}
 For the Dirac equation with $V=0.3+0.5\cos(3t+0.4)$ and $\Delta t=0.02$ the state is the free one times
-$e^{-i\theta}$ to $4\times10^{-15}$, and the phase is off the integral by $1.000060$ of that formula, where the
+$e^{-i\theta}$ to $1.2\times10^{-14}$, and the phase is off the integral by $1.000060$ of that formula, where the
 next term of the expansion is $\tfrac{1}{60}(\omega\Delta t)^2=6.0\times10^{-5}$. The second check is Galilean
 invariance of the Schr\"odinger equation: a packet with the velocity $v$ meeting a barrier at rest, and the same
 packet at rest met by the barrier moving at $-v$, are one experiment seen by two observers. The density of the
 second run is that of the first moved by $-vt$. The step~\eqref{eq:stepvaries} has this symmetry itself, whatever
 $\Delta t$: the free motion is the same for both observers, and each factor of $V$ finds the barrier where it is
 at that moment. On the periodic grid it is exact when $mv/\hbar$ is a wavevector of the grid: with the one step
-$\Delta t=0.05$ in both runs the densities differ by $9\times10^{-15}$, integrated over the box. In \texttt{configs/moving\_barrier.cfg},
+$\Delta t=0.05$ in both runs the densities differ by $5\times10^{-14}$, integrated over the box (at $c=10$, on which the density does not depend). In \texttt{configs/moving\_barrier.cfg},
 which is \texttt{configs/square.cfg} seen by the observer moving with the packet, the part that has passed is
 $0.31836188$ against $0.31836174$.
 
@@ -1031,7 +1031,7 @@ $\tfrac23(\mc\Delta t/\hbar)^2$ of the spin--orbit velocity $(\hbar/4m^2c^2)\,\v
 equation: $0.7\%$ of it at the step of the rule, $2.7\%$ at phase $0.4$. The position and the spin carry no term of this size.
 
 Measured. \texttt{barrier.cfg} by the Schr\"odinger equation with $\Delta t=0.002$: $E$ moves by $8.4\times10^{-9}$
-and $E-D$ by $2.4\times10^{-14}$. By the Dirac equation at $c=10$ with the step of the rule: $1.79\times10^{-9}$ and
+and $E-D$ by $2.4\times10^{-14}$ (by up to $8\times10^{-13}$ since the phases carry the rest energy, p.~\pageref{par:rest}). By the Dirac equation at $c=10$ with the step of the rule: $1.79\times10^{-9}$ and
 $4\times10^{-12}$, and the Schr\"odinger run with the same step has $1.95\times10^{-9}$. \texttt{well.cfg} with
 phase $0.4$, $0.2$, $0.1$ has $|\Delta E|=1.24\times10^{-8}$, $3.2\times10^{-9}$, $8.0\times10^{-10}$, and its
 Schr\"odinger run with the step of $0.2$ has $3.2\times10^{-9}$. Between phase $0.4$ and $0.1$ the sideways velocity
@@ -1104,9 +1104,11 @@ $+0.47u$ into $-0.19u$, and the prediction with it.
 \noindent\textbf{The correction.} A factor is held as two numbers, $w$ and $\ell=-w\,d/2$ (\texttt{Unit} in
 \texttt{core.hpp}): $|w+\ell|^2=(1+d)(1-d/2)^2=1-\tfrac34d^2+\dots$, one to $10^{-32}$. $d$ is found without
 rounding, because the rounding error of a sum or of a product of two floating-point numbers is such a number
-itself and can be computed. In the product $z\,(w+\ell)$ the two products that make up each component are taken
-exactly and their sum is rounded once; rounded one after the other they leave a bias, and the norm of the run
-above still rose, to $+1.9\times10^{-13}$. For the Dirac kernel, $\cos-i\sin K/E$ is unitary when
+itself and can be computed. A component of the product $z\,(w+\ell)$ is $xc+ys+t$, with $t$ the part of $\ell$, far
+below the other two, and is computed as $xc+(ys+t)$ by two fused multiply--adds: $ys+t$ is rounded, $xc$ is added to
+it exactly, the sum is rounded. Neither rounding has a bias, but the order matters. $t$ goes with $ys$, the smaller
+product where the angle is small: there $c$ may be $1$ to the last digit, $xc$ is then $x$ itself, and $t$ added to
+it first would be rounded away at every step. For the Dirac kernel, $\cos-i\sin K/E$ is unitary when
 $\cos^2+(\sin/E)^2K^2=1$ with $K^2=c^2\hbar^2k^2+m^2c^4$ taken exactly, and the stored pair is brought to that in the
 same way. Whatever the cosine and sine of a given library and machine are worth, what they leave is then an
 error of the angle of order $u$, a phase, and none of the modulus. This is the remedy of~\cite{Hairer2008} for
@@ -1120,28 +1122,36 @@ wave function: excursions of $2\times10^{-13}$ once the packet had split at the 
 whose initial states differed by $10^{-9}$ (what an ensemble shares is systematic, what differs is
 random~\cite{Hairer2008}). The factors are now built from the first eighth of the circle, and the quarter turn
 is $-i$ exactly. (ii) Where $V\Delta t/2\hbar$ is below about $10^{-11}$, in the far tail of a smooth potential, the
-phase of $V$ differs from $1$ by such a term. The effect is about $0.02u$ per step times the weight of the
-packet there, its sign following the phase of the packet: $-5\times10^{-14}$ while the packet of
-\texttt{barrier.cfg} sits in the tail of the barrier, nothing once that tail is cut off. This one belongs to the
-potential and stays.
+phase of $V$ differs from $1$ by such a term. Its sign follows the phase of the packet, and at the step of the rule
+the norm of \texttt{barrier.cfg} rose by up to $0.13u$ per step, to $+1.0\times10^{-12}$ in $1.3\times10^5$ steps.
 
-After the correction the norm of \texttt{barrier.cfg} stays within $6\times10^{-14}$ of $1$ over the $2\times10^5$
-steps, the part beyond $1.5\times10^{-14}$ being (ii). The changes of the norm from step to step have an rms of
+\noindent\textbf{Where the rest energy stands.}\label{par:rest} The second of these has a cure in the equation. The rest
+energy is a number, it commutes with everything, and may be counted with $T$ or with the local term:
+\begin{equation}
+T+M=(T+\mc)+(M-\mc).
+\end{equation}
+The program counts it with the local term. The phase of $V-\mc$ is an angle like any other, nowhere close to one,
+and the kernel of $T$ becomes $e^{-iK\Delta t/\hbar}$ alone, one multiplication less. The two halves of a step carry
+unequal shares of it, $\tfrac23$ and $\tfrac43$ of the mean. With equal shares the second half of a step and the
+first half of the next would multiply a value by the same number twice in a row, and the second rounding would not
+be independent of the first: over eighteen angles the pair moves the norm by up to $0.034u$ on the average, with a sign that
+depends on the angle, and with the unequal shares by no more than $0.002u$. The Schr\"odinger equation is
+treated in the same way, though it has no rest energy of its own. An angle that contains $\mc\,t/\hbar$ is good to
+$u$ of itself, so its phases, and what is read off them, are good to about $u\,\mc=2\times10^{-12}$ in energy at the
+physical $c$; those of the Dirac equation always were.
+
+After this the norm of \texttt{barrier.cfg} stays within $3\times10^{-14}$ of $1$ over its $2\times10^5$
+steps. The changes of the norm from step to step have an rms of
 $0.5u$ and a mean within two of its standard errors of zero (Test 15: free packet, barrier by both equations,
 slab in two dimensions). In eight runs of \texttt{barrier.cfg} whose initial states differ by $10^{-9}$ the mean
-of $N-1$ ends at $-6\times10^{-15}$ and the spread grows as $0.4\,u\sqrt n$, to $2\times10^{-14}$. That the rounding
-which is left adds up as a random walk is what these runs show; it is not a theorem, and it does not hold
-everywhere: with the step of the rule the same run takes $3.8\times10^6$ steps and ends at
-$N-1=-7\times10^{-13}$, eight times the random walk. That is $-0.002u$ per step where the stored factors gave
-$+0.39u$, and it is the case (ii) again. Followed factor by factor through the first $1.9\times10^5$ of these
-steps (\texttt{dirac\_norm budget}), the two phases of $V$ move the norm by up to $2.8\times10^{-13}$ in a tenth of
-that stretch, the two transforms by $9\times10^{-15}$ at most and the kernel of $T$ by $10^{-14}$, which is the
-random walk. The norm rises to $+1.0\times10^{-12}$ by $t=0.7$, at up to $0.13u$ per step, and then turns back,
-its sign following the phase of the packet. At this step the phase of $V$ at the centre of the packet is $3u$
-at $t=0$, where with $\Delta t=10^{-4}$ it was $60u$: the whole packet is in the case (ii) and not its far side
-alone, and it stays in the tail of the barrier for $19$ times as many steps. A step costs twice what it did
-(\texttt{barrier.cfg} $2.1$,
-\texttt{well.cfg} $2.0$ times the run time). The program \texttt{dirac\_norm} (\texttt{tools/norm.cpp}) repeats
+of $N-1$ ends at $+4\times10^{-15}$ and the spread grows as $0.7\,u\sqrt n$, to $3.3\times10^{-14}$. With the
+step of the rule the same run takes $3.8\times10^6$ steps, stays within $1.1\times10^{-13}$ of $1$ and ends at
+$N-1=-9\times10^{-14}$, $0.4\,u\sqrt n$: the random walk, where with the phase of $V$ alone it ended at $-7\times10^{-13}$. Followed factor by factor through the first $1.9\times10^5$ of
+these steps (\texttt{dirac\_norm budget}), the norm stays within $1.4\times10^{-14}$, where the phases of $V$ alone
+took it to $+1.0\times10^{-12}$ before, and its mean change per step is $+0.0005u$, half a standard error. That the
+rounding which is left adds up as a random walk is what these runs show; it is not a theorem. The exactness of
+the factors costs a third to two fifths of a plain step (run time against the same program with the stored cosine
+and sine alone: \texttt{barrier.cfg} $1.34$, \texttt{well.cfg} $1.33$, a box of $32^3$ points $1.4$). The program \texttt{dirac\_norm} (\texttt{tools/norm.cpp}) repeats
 all of this for any run: the change of the norm by factor of the step, its mean against its rms, the drift
 the stored factors would give without their corrections, and the ensemble. It takes the local term as the run
 does, at both ends of every step, whether it changes in time or not. With an absorbing part it sets what that
@@ -1158,8 +1168,8 @@ itself, so they cannot be held as a value and a correction; their share of the d
 step, the largest share in two and three dimensions. Which transform a GPU version uses is open.
 
 \noindent\textbf{What double precision still leaves in the norm.}\label{par:register} After the corrections above
-four things are left. Two of them are of the kind (ii): a factor so close to one that the term it adds lies below
-the spacing of floating-point numbers. For the absorbing factor the case is plain. Where $W\Delta t/2\hbar$ is
+three things are left. The first is of the kind (ii), a factor so close to one that what it takes lies below
+the spacing of floating-point numbers. Where $W\Delta t/2\hbar$ is
 between $u/2$ and $3u/2$ the factor is the number next below one, $1-u$, and the product of a value $x$ by it lies
 between $x$ and its neighbour below, nearer to the neighbour: a whole unit of the last digit is taken where a part
 of one was meant, at every step and with the same sign. Rounding to the nearest number cannot do otherwise, with
@@ -1169,17 +1179,11 @@ whatever care the factor is formed.
 \toprule
 what is left & its size, and the run that shows it & what would remove it\\
 \midrule
-a phase of $V$ or of $S$ closer to one than about $10^{-11}$ where the packet is: the far tail of a smooth
-potential
-& up to $0.13u$ per step, the norm to $+1.0\times10^{-12}$ in $1.3\times10^5$ steps: \texttt{barrier.cfg} at the step
-of the rule, and the same with its barrier given as $S$ ($+9.8\times10^{-13}$). At $\Delta t=10^{-4}$:
-$5\times10^{-14}$
-& a potential that is exactly zero there; rounding at random; more digits in $\Psi$\\[4pt]
 an absorbing factor equal to $1-u$ where the packet is: the far tail of $W$
-& $-0.24u$ per step, the norm plus what was taken to $-5.1\times10^{-12}$ in $1.9\times10^5$ steps: the barrier of
+& $-0.25u$ per step, the norm plus what was taken to $-5.2\times10^{-12}$ in $1.9\times10^5$ steps: the barrier of
 \texttt{barrier.cfg} given as $W$, at the step of the rule. \texttt{absorber.cfg} as shipped: within
-$4\times10^{-14}$
-& the same three\\[4pt]
+$5\times10^{-14}$
+& an absorber that is exactly zero there; rounding at random; more digits in $\Psi$\\[4pt]
 the rounding of every operation, of either sign
 & $0.5u\sqrt n$ after $n$ steps: $10^{-13}$ after $3.8\times10^6$
 & nothing: it is the arithmetic\\[4pt]
@@ -1193,10 +1197,8 @@ code; it comes with a GPU version
 Of the three remedies none is in the code. A shape that is exactly zero outside a finite region makes the factor
 one there and nothing is added; the shapes of the program (\texttt{gauss}, \texttt{slab}, \texttt{tube},
 \texttt{helix}, \texttt{coulomb}) all have tails. Rounding at random, to the neighbour on either side with the
-probability that makes the mean exact, was tried outside the code on the phase of $V$: in eight runs of
-\texttt{barrier.cfg} at the step of the rule the norm stayed between $-2.5\times10^{-14}$ and $+5.1\times10^{-14}$
-where it goes to $+1.0\times10^{-12}$, at $20$ to $30\%$ more time for a step, and a run is then no longer the same
-run twice. A wave function held in more digits costs twice the memory and several times the time. Each line of the
+probability that makes the mean exact, costs $20$ to $30\%$ more time for a step (tried outside the code), and a run
+is then no longer the same run twice. A wave function held in more digits costs twice the memory and several times the time. Each line of the
 table is measured by \texttt{dirac\_norm budget}.
 
 \noindent\textbf{The energy in double precision.} $\langle T\rangle=\langle K\rangle-\mc$, taken as the difference of
@@ -1259,7 +1261,7 @@ filtered state stationary: $1-|\langle\Psi(0)|\Psi(t)\rangle|$ & $10^{-15}$\\
 2D spin--orbit deflection vs first-order theory & within 2\%\\
 initial condition: $P_-$, mean spin, $\langle T\rangle$ for random amplitudes vs closed forms & $10^{-15}$\\
 1D, spin up: weight of $\psi_2$ and $\psi_4$ after a barrier & exactly $0$\\
-Schr\"odinger: free packet vs the closed-form Gaussian & $2\times10^{-15}$\\
+Schr\"odinger: free packet vs the closed-form Gaussian & $2\times10^{-13}$\\
 Schr\"odinger: splitting error and energy error on halving $\Delta t$ & fall by $4.0000$\\
 Schr\"odinger current: detector vs probability arrived; $\int\vect j$ vs $\langle\vect v\rangle$ & $10^{-5}$ ($h^2$); $10^{-14}$\\
 Dirac current of a packet at rest vs the spin current & $2\times10^{-4}$ at $c=40$, as $1/c^2$\\
@@ -1269,7 +1271,7 @@ Dirac / Schr\"odinger for momenta $0.01$--$3\,mc$: velocity, spreading, kinetic 
 Klein's step: probability entering vs the closed form \eqref{eq:sauter}, five widths (example script)
 & $4\times10^{-8}$\\
 initial condition: rms width of a packet of free solutions vs \eqref{eq:width} & $10^{-15}$\\
-sum of packets: two interfering Schr\"odinger packets vs the sum of the closed forms & $3\times10^{-15}$\\
+sum of packets: two interfering Schr\"odinger packets vs the sum of the closed forms & $2\times10^{-13}$\\
 sum of packets: weights, mean spin, $P_-$, kinetic energy vs quadratures & $4\times10^{-12}$\\
 sum of packets: run of the sum vs sum of the runs (2D, a well, both readings) & $4\times10^{-15}$\\
 every run of \texttt{tools/suite.txt} against itself with $\hbar$, $m$ and every energy doubled (\texttt{tools/same.sh units})
@@ -1298,16 +1300,16 @@ The local term and its dependence on time (Tests 16 and 17, Step~\ref{st:integra
 check & agreement\\
 \midrule
 $V(t)$ the same everywhere: the state vs the free one times $e^{-i\theta}$; $\theta$ vs the trapezoidal rule
-& $4\times10^{-15}$; $1.0001$\\
+& $1.2\times10^{-14}$; $1.0001$\\
 Schr\"odinger: a barrier moving at a packet at rest vs the barrier at rest, the same $\Delta t=0.05$
-& $9\times10^{-15}$\\
+& $5\times10^{-14}$\\
 local factor $e^{-iM\tau/\hbar}$ with random $V$, $S$, $W$ vs the Taylor series of the matrix
-& $2\times10^{-16}$\\
+& $4\times10^{-16}$\\
 uniform $S$ vs the free electron of mass $m+S/c^2$, on halving $\Delta t$ & falls by $4.001$, $4.000$\\
 uniform $S(t)$ on a state at rest: upper and lower components vs the free ones turned by $\mp\theta$
-& $2\times10^{-15}$\\
-uniform $W(t)$: norm vs $\exp[-(2/\hbar)\!\int W dt]$; norm plus \texttt{absorbed} & $2\times10^{-16}$;
-$9\times10^{-16}$\\
+& $9\times10^{-15}$\\
+uniform $W(t)$: norm vs $\exp[-(2/\hbar)\!\int W dt]$; norm plus \texttt{absorbed} & $2\times10^{-15}$;
+$2\times10^{-15}$\\
 $V$ and $S$ in one run: change of the energy on halving $\Delta t$ & falls by $3.998$\\
 \bottomrule
 \end{tabular}

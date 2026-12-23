@@ -236,7 +236,7 @@ way to an electrostatic one of the same shape, and `V = S` not at all.
 enters (`8e-14` against `0.469`). `configs/absorber.cfg` puts an absorbing
 layer where the periodic box closes on itself: the packet leaves instead of
 coming back in at the other side, `norm = 9e-8` at the end with
-`norm + absorbed = 1` to `4e-14`.
+`norm + absorbed = 1` to `5e-14`.
 
 ## A potential that depends on time
 
@@ -323,7 +323,7 @@ Every output row carries (columns are named in the first line of the CSV):
 
 | columns | meaning |
 |---|---|
-| `norm` | the integral of `Psi^+ Psi`. The step is unitary and its factors are held to modulus one beyond double precision, so it stays 1 within the rounding of the arithmetic: `6e-14` after `2e5` steps of `barrier.cfg` (it was `8e-12`), `7e-13` after `3.8e6`. It is an observable: never rescaled |
+| `norm` | the integral of `Psi^+ Psi`. The step is unitary and its factors are held to modulus one beyond double precision, so it stays 1 within the rounding of the arithmetic: `3e-14` after `2e5` steps of `barrier.cfg` (with cos and sin as stored it was `8e-12`), `1e-13` after `3.8e6`. It is an observable: never rescaled |
 | `energy`, `kinetic`, `potential` | energy counted from `m c^2`; the kinetic part is exact (Fourier space); `potential` is the mean of the local term without its absorbing part, `<V + beta S>` |
 | `absorbed` | the part of the norm taken by the absorbing potential so far, counted from the factor of every step: `norm + absorbed` stays 1 within rounding (zero without an absorbing term) |
 | `x y z`, `wx wy wz`, `vx vy vz` | mean position, rms widths, mean velocity (`<c alpha>`; `<p> / m` for Schroedinger) |

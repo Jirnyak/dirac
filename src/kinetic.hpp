@@ -101,11 +101,11 @@ DIRAC_HD inline double rotation_correction(double cs, double sn, const double q[
     return -0.5 * ((s.hi - 1.0) + (s.lo + a.lo + c.lo + b.hi * K2.lo + b.lo * K2.hi));
 }
 
-// KERNEL (pointwise in k), Dirac: f = e^{-i T t/hbar} f, where f holds the
-// Fourier transform of Psi.
+// KERNEL (pointwise in k), Dirac: f = e^{-i (T + m c^2) t/hbar} f = e^{-i K t/hbar} f,
+// where f holds the Fourier transform of Psi. The rest energy is taken off by the
+// local term (split.hpp).
 inline void free_k_step(const Grid& g, const Params& p, double t, Field4& f) {
     const double mc2 = rest_energy(p);
-    const Unit phase = unit(expi(mc2 * t / p.hbar));  // energy zero at m c^2
     for (int iz = 0; iz < g.n[2]; ++iz) {
         for (int iy = 0; iy < g.n[1]; ++iy) {
             for (int ix = 0; ix < g.n[0]; ++ix) {
@@ -128,16 +128,15 @@ inline void free_k_step(const Grid& g, const Params& p, double t, Field4& f) {
                     // (1 + rho) (cos * psi - i sin/E * K psi)
                     const double re = cs * in[n].re + sn * K[n].im;
                     const double im = cs * in[n].im - sn * K[n].re;
-                    const cplx r{sum_of_products(cs, in[n].re, sn, K[n].im, rho * re),
-                                 sum_of_products(cs, in[n].im, -sn, K[n].re, rho * im)};
-                    f.c[n][i] = turn(r, phase);
+                    f.c[n][i] = cplx{sum_of_products(cs, in[n].re, sn, K[n].im, rho * re),
+                                     sum_of_products(cs, in[n].im, -sn, K[n].re, rho * im)};
                 }
             }
         }
     }
 }
 
-// KERNEL (pointwise in k), Schroedinger: f = e^{-i T t/hbar} f.
+// KERNEL (pointwise in k), Schroedinger: f = e^{-i (T + m c^2) t/hbar} f.
 inline void schroedinger_k_step(const Grid& g, const Params& p, double t, Field4& f) {
     const double mc2 = rest_energy(p);
     for (int iz = 0; iz < g.n[2]; ++iz) {
@@ -148,7 +147,7 @@ inline void schroedinger_k_step(const Grid& g, const Params& p, double t, Field4
                 double q[3];
                 kinetic_vector(g, p, j, q);
                 const double T = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]) / (2.0 * mc2);
-                const Unit phase = unit(expi(-T * t / p.hbar));
+                const Unit phase = unit(expi(-(T + mc2) * t / p.hbar));
                 for (int n = 0; n < 4; ++n) {
                     f.c[n][i] = turn(f.c[n][i], phase);
                 }

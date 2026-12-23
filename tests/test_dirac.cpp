@@ -169,9 +169,9 @@ LocalTerm local_of(double* V) {
 }
 // The step of a run (run_step, run.hpp) for a local term that does not change.
 double split_step(const Grid& g, const Params& p, const Fft& fft, const LocalTerm& M, Field4& psi, double dt) {
-    double lost = local_step(g, p, M, 0.5 * dt, psi);
+    double lost = local_step(g, p, M, kRestShare[0] * rest_energy(p), 0.5 * dt, psi);
     free_step(g, p, fft, psi, dt);
-    lost += local_step(g, p, M, 0.5 * dt, psi);
+    lost += local_step(g, p, M, kRestShare[1] * rest_energy(p), 0.5 * dt, psi);
     return lost;
 }
 void sim_free(Sim& s) {
@@ -211,6 +211,9 @@ void free_propagate(const Grid& g, const Params& p, const Fft& fft, double t, Fi
     fft_field4(g, fft, psi, false);
     kinetic_step(g, p, t, psi);
     fft_field4(g, fft, psi, true);
+    const cplx rest = expi(rest_energy(p) * t / p.hbar);  // the kinetic step leaves the rest energy in
+    for (int a = 0; a < 4; ++a)
+        for (long i = 0; i < g.N; ++i) psi.c[a][i] = rest * psi.c[a][i];
 }
 // The weight of the negative-energy solutions alone.
 double negative_energy_weight(const Grid& g, const Params& p, const Fft& fft, const Field4& psi, Field4& work) {
@@ -319,7 +322,7 @@ void test_algebra() {
     Field4 out = field4_alloc(s.g.N);
     const double mc2 = rest_energy(s.p);
 
-    // free propagator against a Taylor series of exp(-i (K - mc^2) t / hbar)
+    // free propagator against a Taylor series of exp(-i K t / hbar)
     fill_random(s.g, s.psi);
     field4_copy(s.g.N, s.psi, out);
     const double t = 0.05;
@@ -335,8 +338,7 @@ void test_algebra() {
                 Mat4 K;
                 for (int r = 0; r < 4; ++r)
                     for (int c = 0; c < 4; ++c)
-                        K.m[r][c] = q[0] * A[0].m[r][c] + q[1] * A[1].m[r][c] + q[2] * A[2].m[r][c]
-                                    + mc2 * (B.m[r][c] - One.m[r][c]);
+                        K.m[r][c] = q[0] * A[0].m[r][c] + q[1] * A[1].m[r][c] + q[2] * A[2].m[r][c] + mc2 * B.m[r][c];
                 zc term[4], sum[4], tmp[4];
                 for (int a = 0; a < 4; ++a) sum[a] = term[a] = Z(s.psi.c[a][i]);
                 for (int n = 1; n < 80; ++n) {
@@ -348,7 +350,7 @@ void test_algebra() {
                 }
                 for (int a = 0; a < 4; ++a) worst = std::fmax(worst, std::abs(Z(out.c[a][i]) - sum[a]));
             }
-    below("free_k_step = exp(-i (c hbar alpha.k + (beta-1)mc^2) t/hbar)", worst, 1e-12);
+    below("free_k_step = exp(-i (c hbar alpha.k + beta mc^2) t/hbar)", worst, 1e-12);
 
     field4_free(out);
     sim_free(s);
@@ -1370,7 +1372,9 @@ void test_schroedinger() {
         s.p.c = 137.0;
         packet_init(s.g, s.p, s.fft, pk, s.psi);
         free_propagate(s.g, s.p, s.fft, T, s.psi);
-        below("        the same with c = 137 instead of 10: L2 distance", l2_diff(s.g, s.psi, other), 1e-12);
+        // The kinetic step carries the rest energy, and T counts as its difference from it: an angle
+        // m c^2 T / hbar of 2.8e5, made in one step here, is good to its last digit.
+        below("        the same with c = 137 instead of 10: L2 distance", l2_diff(s.g, s.psi, other), 2.2e-16 * rest_energy(s.p) * T / s.p.hbar);
         field4_free(other);
         sim_free(s);
     }
@@ -1953,7 +1957,7 @@ void test_time_dependent_potential() {
         std::snprintf(rate, sizeof rate, "rate=%.17g", -k0);
         auto density = [&](bool moving, double dt, double* rho) {
             std::snprintf(sdt, sizeof sdt, "%.17g", dt);
-            Config c = config_of({{"n", "1", "1", "512"}, {"L", "1", "1", "40"}, {"equation", "schroedinger"},
+            Config c = config_of({{"n", "1", "1", "512"}, {"L", "1", "1", "40"}, {"equation", "schroedinger"}, {"c", "10"},
                                   {"r0", "0", "0", "-6"}, {"k0", "0", "0", moving ? "0" : sk0}, {"packet", "gauss", "wz=1"},
                                   {"pot", "gauss", "height=0.6", "w=0.5"}, {"span", sT}, {"rows", "1"}, {"dt", sdt}});
             if (moving) {
@@ -1981,9 +1985,12 @@ void test_time_dependent_potential() {
         }
         std::printf("       moving barrier, Schroedinger: v = %.4f, T = %.4f, passed %.4f\n", k0, T, transmitted);
         // the integral of | |a|^2 - |b|^2 | is at most 2 |a - b|, and either state is off by
-        // the rounding of its steps: two transforms (8 log2 N u), the phase of T and two of V (2 u each)
+        // the rounding of its steps: two transforms (8 log2 N u), the phase of T and two of V
+        // (2 u each), and the angles of those phases. They carry the rest energy, m c^2 dt / hbar
+        // in T and as much in the two of V, each good to 2 u of itself: 4 u m c^2 T / hbar in all.
+        // The density does not depend on c, which is 10 here to keep that small.
         below("moving barrier against the barrier at rest, the same dt: integral of the difference of the densities", apart,
-              4.0 * steps * (8.0 * std::log2(static_cast<double>(n)) + 6.0) * kU);
+              4.0 * (steps * (8.0 * std::log2(static_cast<double>(n)) + 6.0) + 4.0 * T * 100.0) * kU);
     }
     {
         // The rule of the step holds at every step, however short the time in which
@@ -2061,7 +2068,7 @@ void test_local_term() {
         fill_random(g, psi);
         field4_copy(g.N, psi, out);
         const double t = 0.07;
-        const double lost = local_step(g, p, M, t, out);
+        const double lost = local_step(g, p, M, 0.0, t, out);
         double worst = 0.0, went = 0.0;
         for (int i = 0; i < 64; ++i) {
             Mat4 K;
@@ -2095,8 +2102,8 @@ void test_local_term() {
         for (int i = 0; i < 64; ++i) sum_vs[i] = part[kPartV][i] + part[kPartS][i];
         field4_copy(g.N, psi, a);
         field4_copy(g.N, psi, b);
-        local_step(g, ps, VS, t, a);
-        local_step(g, ps, local_of(sum_vs), t, b);
+        local_step(g, ps, VS, 0.0, t, a);
+        local_step(g, ps, local_of(sum_vs), 0.0, t, b);
         bool same = true;
         for (int c = 0; c < 4; ++c) same = same && std::memcmp(a.c[c], b.c[c], 64 * sizeof(cplx)) == 0;
         below("        Schroedinger, V and S: bits that differ from the electrostatic potential V + S", same ? 0.0 : 1.0, 0.5);
@@ -2109,8 +2116,8 @@ void test_local_term() {
         takes.part[kPartV] = none;
         takes.part[kPartW] = part[kPartW];
         field4_copy(g.N, psi, a);
-        local_step(g, p, turns, t, a);
-        const double lost_apart = local_step(g, p, takes, t, a);
+        local_step(g, p, turns, 0.0, t, a);
+        const double lost_apart = local_step(g, p, takes, 0.0, t, a);
         double differ = 0.0;
         for (int c = 0; c < 4; ++c) {
             for (int i = 0; i < 64; ++i) differ += (a.c[c][i].re != out.c[c][i].re) + (a.c[c][i].im != out.c[c][i].im);
