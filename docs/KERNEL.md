@@ -2,10 +2,11 @@
 
 A draft that is still discussed. Nothing here is built unless it says so.
 
-A small core that is trusted, and modules that are not. The core knows one
-equation, one table and one way to measure, and it checks what a module or a
-program claims. A module is data or a pure function; it cannot reach the state.
-Whoever writes one does not have to be right for the core to stay right.
+A small core that is trusted, and modules that are not. The core knows one table,
+one equation and one check. It holds the statement; anything may look for the
+answer; the core checks what was found. A module is data or a pure function; it
+cannot reach the state. Whoever writes one does not have to be right for the core
+to stay right.
 
 Everything is for the Dirac equation. The Schroedinger equation is its limit and
 one entry of the same table; nothing is built for it alone.
@@ -14,14 +15,15 @@ one entry of the same table; nothing is built for it alone.
 
 **A1. State.** N wave functions psi_n(r, t), four complex components each, on one
 periodic uniform grid in 1, 2 or 3 dimensions. Each has a kinetic operator with
-its own parameters (the mass is one), a constant shift of k, and an occupation
-f_n, any real number. A function may be told to stand still. Nothing else evolves:
-a field is a formula in t or is computed from the psi_n of the moment. The psi_n
-and the number of the step hold the run.
+its own parameters (the mass is one) and an occupation f_n, any real number.
+Nothing else evolves: a field is a formula in t or is computed from the psi_n of
+the moment. The psi_n and the number of the step hold the run. A point of the
+grid is the place of one particle or the coordinates of several.
 
-**A2. Table.** Sixteen matrices, products of rho_i (upper and lower pair) and
-sigma_j (spin), Dirac-Pauli representation, gamma5 = rho_1. Every 4x4 matrix is a
-combination of them with complex coefficients, so there is no seventeenth.
+**A2. Table and operator.** Sixteen matrices, products of rho_i (upper and lower
+pair) and sigma_j (spin), Dirac-Pauli representation, gamma5 = rho_1. Every 4x4
+matrix is a combination of them with complex coefficients, so there is no
+seventeenth.
 
 | row | matrix | as a field | as a density |
 |---|---|---|---|
@@ -34,90 +36,104 @@ combination of them with complex coefficients, so there is no seventeenth.
 | M x3 | beta Sigma = rho_3 sigma | anomalous moment, magnetic part | |
 | E x3 | i beta alpha = -rho_2 sigma | anomalous moment, electric part | |
 
-The names are those of the Dirac equation. For another kinetic operator the rows
-are the same matrices with another meaning.
+The names are those of the Dirac equation; q stands in a name, the kernel knows
+energies. For another kinetic operator the rows are the same matrices with another
+meaning. A *function of a point* is pure: from the displacement to its centre and
+its parameters it gives complex coefficients on the rows it names. An operator is
+
+    O = sum_s P_s(r) Q_s(k),      P_s and Q_s functions of a point.
+
+Out of the core go the numbers < psi_m | O | psi_n > and nothing else. A column is
+a formula of a few of them.
 
 **A3. Equation.** One, for every run:
 
-    i hbar d(psi_n)/dt = sum_a Gamma_a [ eps_na(k - kappa_n(t)) + phi_a(r, t) + sum_s L_sn phi_sa(r, t) ] psi_n
-    phi_sa(k) = sum_b G_s,ab(k) rho_sb(k),      rho_sb = sum_m f_m L_sm psi_m^+ Gamma_b psi_m
+    i hbar d(psi_n)/dt = [ eps_n(k) + phi(r, t) + F(r, t) ] psi_n
+    F = sum_ab Gamma_a G_ab rho_b,      rho_b(r, t) = sum_m f_m psi_m^+ Gamma_b psi_m
 
-- **eps** the kinetic operator: for Dirac m c^2 on beta and c hbar k on alpha.
-- **phi_a** the given fields. A coefficient may be complex: V - iW takes the norm away
-  where W > 0, and an imaginary part on another row takes it from some components
-  and gives it to others. There is no separate absorber.
-  as Gamma is one on the four components; diagonal for now, one number for each
-  function, one unless given. The kernel has no word "charge": it is the name of
-  L where the coupling happens to be a product. A function with L = 0 feels
-  nothing and is felt by nothing. Given fields act through an L as well.
-- **kappa_n(t)** a uniform vector potential times L_n, plus the constant shift.
-- G_ab(k) = conj G_ba(k) and G_ab(-k) = conj G_ab(k): without both, neither energy
-  nor momentum is conserved. The core asks for a <= b and fills in the rest.
+- **eps_n** the kinetic operator, a function of the point k: for Dirac m c^2 on
+  beta and c hbar (k - kappa) on alpha. The centre kappa may follow a law of time:
+  a uniform vector potential, the wave vector of a crystal.
+- **phi** the given fields, functions of the point r. A coefficient may be complex:
+  V - iW takes the norm away where W > 0. There is no separate absorber.
+- **G** the force at a point, a table of real numbers, G_ab = G_ba. It has no index
+  of the function: it sees the sixteen densities of the point, not whose they are.
+  Its energy, 1/2 rho G rho, exists by construction.
 
-*What it is.* A mean field: exact for classical Dirac fields, a limit for many
-weakly coupled particles. It is not the equation of one electron acting on itself:
-hydrogen comes out at -0.24 instead of -0.5 hartree. One electron has L = 0.
-Exchange is absent, but for contact forces, where it is a table G of its own.
+*What it is.* Without G the equation is linear: one electron, or functions that do
+not act on each other. With G it is a field acting on itself, and the numbers say
+which. A bare table is N classical Dirac fields: a function alone acts on itself,
+which makes a soliton and which an electron does not do. With exchange written in,
+G_bb = g_b - (x/4) sum_a s_ab g_a (s_ab = +1 or -1 as Gamma_a and Gamma_b commute
+or not), it is one determinant for x = 1 and n kinds in equal states for x = 1/n:
+a function alone then feels nothing. *(checked at a point: 1e-13 against the sum
+over pairs)* The core does not know which is meant; the passport prints the share
+of self-action.
 
-**A4. Step.** A product of factors, each exact for the field it is given: the local
-one in r, the free one in k. A table of numbers (a, b) orders them. *(built for V,
-S, W; the order is written out, not a table)*
+Particles without a mean field are a given field on the grid of their coordinates:
+two on a line are one function on a 2D grid, in the same table. *(checked in a
+throwaway core)* It ends at two, and is the oracle for the rest.
 
-- A given field is taken at the moment of the factor; a uniform A(t), inside the
-  free factor, at two moments, or an order above two is lost.
-- A field of the densities is that of the densities **averaged over the factor**,
-  repeated until they stand still. One rule for all rows; where the rows in use
-  commute it is the exact flow. If it does not settle, the run stops.
+**A4. Step.** A product of factors, each the exact flow of its part: the free one
+in k, the local one at each point by itself. A table of numbers (a, b) orders them.
+*(built for V, S, W; the order is written out, not a table)*
+
+- A given field is taken at the moment of the factor; a parameter of eps that
+  follows a law, inside the free factor, at the two Gauss moments, or an order
+  above two is lost.
+- With a force the local factor is the equation of one point, closed in the 4x4
+  matrix D = sum_n f_n psi_n psi_n^+: every function there is turned by the same
+  matrix. It is solved to rounding by a power series, the factor cut until the
+  last term is rounding: no transform, nothing that can fail to settle. *(checked
+  at one point, not in a run: 1e-14 up to a turn of 3 radians, at the price of the
+  averaged field it replaces)*
 - The first local factor of a step turns psi by one radian more, the last takes it
-  back: no phase is ever near one, whatever the mass. *(built)*
+  back: no local phase is ever near one, whatever the mass. *(built, for Strang;
+  the free factor of a heavy Schroedinger particle still has a phase near one and
+  its norm drifts by 0.3 of a rounding a step)*
 - The shortest wave of the grid has no direction. Where the kinetic operator
-  differs between +pi/h and -pi/h, that wave gets its energy as a number. *(checked in
-  one dimension: no false level, and left and right stay equal)*
+  differs between +pi/h and -pi/h, that wave gets its energy as a number. *(checked
+  on matrices in one and two dimensions; in the tree that wave still has k = 0)*
 
-**A5. Measurement.** Every observable is made of numbers
+**A5. Check.** A program may look for its answer in any way. A *claim* is a
+function of time P(t). The core puts it into A3: its jumps, its ends and the
+integral of |i hbar dP/dt - H P| / hbar bound its distance from the solution on
+this grid, where nothing makes the norm grow.
 
-    < psi_m | sum_s w_s(r) sum_a Gamma_a v_sa(k - kappa_n) | psi_n >,
-
-m = n being the ordinary case. A velocity is never given: it is the derivative of
-eps. A column is a formula of a few such numbers.
-
-**A6. One way.** Inside `advance` the state is changed by the factors of A4 and by
-nothing else. Out of the core go numbers and copies; a window, a file, an analysis
-program have no door that writes. *(built for the window)*
-
-**A7. No judgement.** The core computes what is written, physical or not. It
-refuses only what cannot be computed, and it stops, with a reason and an exit
-code, at the first value that is not a number.
-
-**A8. Checked, not believed.** A program may look for its answer in any way. What
-counts is what the core finds when it checks the finished result:
-
-- *a stationary state*: one step on a copy gives r = |S psi - lambda psi| hbar / dt,
-  and a level lies within r of the energy. It does not say that no level is missing.
-- *a run*: a smooth curve through stored moments, put into A3, leaves a residual
-  whose integral bounds the error, whatever the step and the integrator. Sharp for a
-  linear run of slow electrons; with a strong field of the densities it is true and
-  too large to be of use.
-
-The accuracy of a run is asked for by `tolerance`; the core takes the longest step
-whose bound fits. `dt` is there for a run by hand and is checked all the same.
+- *a level*: P = psi e^{-iEt/hbar}, psi of norm one, leaves r = |H psi - E psi|, by
+  `apply` and `measure`; where the coefficients are real a level of this grid lies
+  within r of E. It does not say that no level is missing.
+- *a run*: P is a curve through stored moments, whatever made them; the curve
+  belongs to the claim. Taken through the part of positive energy it gives 1 to 40
+  times the error of a linear run of slow electrons *(measured by two engines)*,
+  10^2 to 10^5 times for Klein's step. With a force it is an estimate, printed
+  with the exponent of field times time.
+- A claim goes to a file as numbers. A second program that shares no line with the
+  core computes the same residual. *(tried: 32 lines saw five spoilt cores)*
+  Neither says that a module is the physics that was meant.
 
 ## 2. Doors
 
 | door | does |
 |---|---|
 | `advance(set, t, dt, n)` | n steps for the functions named; the others stand still |
-| `apply(i, a, b, O, j)` | psi_i <- a psi_i + b O psi_j, O of the form A5; H is such an O |
-| `measure(O, i, j)` | < psi_i \| O \| psi_j >, a complex number |
+| `apply(i, a, b, O, j, t)` | psi_i <- a psi_i + b O psi_j; H is such an O |
+| `measure(O, i, j, t)` | < psi_i \| O \| psi_j >, a complex number |
 | `keep(file)` | the state to a file; a run begins from a file as from any initial state |
 
-A program calls these four and nothing else. Below them stand the doors of the
-machine, the only code that knows on what it runs:
+A program calls these four and nothing else. Only the first two change psi: a
+window, a file, an analysis have no door that writes. *(built for the window)* The
+core computes what is written, physical or not; it refuses only what cannot be
+computed, and stops with a reason and an exit code at the first value that is not
+a number. *(not built: a nan run ends with code 0)*
+
+Below them stand the doors of the machine, the only code that knows on what it runs:
 
     take(bytes per point)              memory
-    loop(space, planes, n, f)          f writes at its own point only
-    sum(space, n, M, op, keep, f, out) numbers, lines or maps; a tree over rows and planes, so the
-                                       bits do not depend on how the grid is cut
+    loop(space, planes, n, f)          f writes at its own point only; space is r or k
+    sum(space, n, M, op, axes, f, out) M numbers at once, added or the largest; the axes named are kept
+                                       (lines, maps); a tree over rows and planes, so the bits do not
+                                       depend on how the grid is cut
     transform(field, n, direction)
     copy(to, from)                     card, host, another part, file
 
@@ -129,29 +145,33 @@ Contraction of a product and a sum is off in every compiler.
 | kind | what it gives | serves as |
 |---|---|---|
 | function of a point | `(x or k, p) -> up to 16 complex numbers`; names the rows it fills | field, kinetic operator, region |
-| packet | `(d, p) -> 4 complex numbers` | initial wave function |
-| law | `(t, p) -> number` | any parameter in time |
-| kernel | `(a, b, k, p) -> complex`, and, if wanted, a part in r | G |
+| packet | `(x, p) -> 4 complex numbers` | initial wave function |
+| law | `(t, p) -> number` | any parameter in time, a centre too |
+| table | 136 real numbers | G, the force at a point |
 | integrator | numbers (a, b); the core measures the order | step |
-| program | doors in order | stationary states, spectra |
+| program | doors in order and arithmetic on what they return; it ends in a claim | stationary states, spectra, self-consistency |
 
-A **region** is a smooth function D(r), 1 inside and 0 outside, and a rate
-gamma >= 0. With gamma = 0 it is a detector: < D > is inside, < D Sigma > its spin,
-< grad D . v > what comes in. With gamma > 0 it catches, and says how much.
-*(built: the detector, `probe`; the catching part is still a term of its own, `absorb`)*
+Two sorts: a *row* (the first five) is numbers or a pure function and sees no
+door; a *program* sees the four doors and adds no term to A3.
 
-A **column** is a line of the config, not a module. One module is one file and one
-line of a list. x is the displacement from the centre of the term, the shortest way
-round the box; every parameter states its unit; a kernel is asked at k = 0 too and
-has to be finite there.
+A **region** is a word that unfolds: a smooth D(r), 1 inside and 0 outside, and a
+rate gamma. It is the field -i gamma D on row V and the columns < D >, < D Sigma >,
+(2 / hbar) Im < D eps > (what comes in: no gradient, no velocity) and
+2 gamma < D > / hbar (what is caught). *(built: the detector, by the gradient;
+`absorb` is still a term of its own)*
 
-A field measured or made by another program is a function of the point that reads its
-grid from a file. A narrow optimisation is a second body of a door, chosen by the rows
-in use and never by the name of an equation; it is admitted when it agrees with the
-first body, which stays as the reference. Columns nobody asked for are not computed.
+A **column** is a line of the config, not a module; with its point left free it is
+a map. One module is one file and one line of a list. x is the displacement from
+the centre of the term, in r the shortest way round the box, in k the plain
+difference; every parameter states its unit. A field measured or made by another
+program is a function of the point that reads its grid from a file. A narrow
+optimisation is a second body of a door, chosen by the rows in use and never by
+the name of an equation; it is admitted when it agrees with the first body, which
+stays as the reference. Columns nobody asked for are not computed.
 
-**What it reaches.** 72 papers drawn by a rule fixed beforehand: 6 were posed by the
-code of c90ae69, 25 by the first draft, 37 by this one, by the count of one reader.
+**What it reaches.** Of 72 papers drawn by a rule fixed beforehand the code of
+c90ae69 posed 6 and this draft poses 36, a 37th with the energy density that is
+put off (one reader). Five of them need a force, each at a point.
 
 ## 4. What holds it
 
@@ -159,83 +179,79 @@ code of c90ae69, 25 by the first draft, 37 by this one, by the count of one read
 |---|---|
 | a module sees the language and nothing else | include wall; no `#define`, `extern`, `const_cast` |
 | a module runs on a card as well | the same file compiled for the device, no undefined name |
-| a module can be computed | the core calls it at points of its own choice, zero density and k = 0 among them: finite, follows its units, no jump |
+| a module can be computed | a tool calls it at points of its own choice, k = 0 among them: finite, follows its units, no jump |
 | a module is what was asked for | its ask |
 | the core does not change under a module | `tools/same.sh` |
-| the core is right | exact laws and closed forms, when the core changes; solitons written through different rows must agree |
+| the core is right | exact laws and closed forms, the asks of its own rows; the second checker |
 
 An **ask** is one line, written before the module by somebody else: a column, its
-closed form, the ranges of the parameters, the printed source. The core picks the
+closed form, the ranges of the parameters, the printed source. A tool picks the
 numbers, refines the grid to find its own error, and then spoils the module: twice
 as large, the other sign. The ask has to turn red each time. A commit holds asks or
 modules, never both. An exact law (energy, norm) is no ask: it holds for the wrong
 module too. An ask and a module that are wrong in the same way pass.
 
-Includes go down only: modules see the language; machine < core < shell see it too, and
-the shell joins modules to the core. The window hangs on the shell.
+Includes go down only: modules see the language; machine < core < shell see it too,
+and the shell joins modules to the core. The window hangs on the shell. Asks and
+their tools live outside the core.
 
 ## 5. Passport
 
-Printed by every run, computed and not declared: the bound on the error in time;
-the weight at the edge of the band and at the seam of the box (the grid is fine
-enough, the box large enough); rows, couplings and kernels in use, G(0); how often
-the densities had to be repeated; share of an interaction that is a function acting
-on itself; columns that depend on the gauge; drift of what should be conserved;
-fingerprint of modules and config.
+Printed by every run, computed and not declared: the bound of A5, or its estimate;
+the weight at the edge of the band and at the seam of the box (signs, not proofs,
+that the grid is fine enough and the box large enough); the drift of norm and
+energy; the share of self-action; the density in the fullest cell (a force at a
+point depends on the spacing there); the fingerprint of modules and config.
 
 ## 6. Ladder
 
-The core of today is rebuilt in place. Formats may change; numbers and good
-solutions may not.
+The core of today is rebuilt in place. Formats may change. A number changes only
+with its reason named, and is then the reference. Good solutions stay.
 
 | # | rung | closed when |
 |---|---|---|
 | 1 | arithmetic of the norm, the radian, the detector *(built)* | no drift, at rest and with an absorber too |
-| 2 | what serves one problem goes out: about 200 lines; loud refusals | the other columns unchanged |
+| 2 | what serves one problem goes out: about 200 lines; loud refusals | the other columns unchanged; an exit code for nan and for a directory given as a config |
 | 3 | the machine doors; modules as device functions | every cut of the grid gives the same bits |
 | 4 | the state in a file | n + n steps equal 2n bit for bit |
-| 5 | the table of sixteen in r and k, complex; the step as a table; `equation` goes | a matrix with chosen levels against Q e^{-iLt} Q+; the same rows from r and from k; 10^6 applications without drift |
-| 6 | functions of a point, regions, columns in the config | nineteen known problems posed without a line in the core |
-| 7 | N functions, couplings, G, averaged densities | order 2 for every pair of rows; Soler's soliton through every row; two solitons collide |
-| 8 | the four doors; the block method; the check of a level | levels in closed form for two coupled functions, by either sign of the force |
-| 9 | the bound on a run, `tolerance`, integrators as rows, kappa(t) | the bound holds at a resonance, for a short pulse, for Klein's step |
-| 10 | one card, then several | the runs agree within a stated bound |
+| 5 | the table of sixteen in r and k, complex; the step as a table | a matrix with chosen levels against Q e^{-iLt} Q+; the same rows from r and from k; 10^6 applications without drift; a complex matrix against its series |
+| 6 | functions of a point with centres and laws; regions, columns and maps; `equation` goes | eighteen known problems and the pair on a line posed without a line in the core |
+| 7 | N functions side by side; the four doors; the level by H; the second checker | the nineteenth problem, a level, found by a program and judged by both checkers |
+| 8 | the bound on a run; integrators as rows | bound over error below a number named beforehand, at a resonance and for a pulse; the ratio for Klein's step stated |
+| 9 | the force at a point | a factor equals its two halves to rounding; Soler's soliton through every row; a function alone under the exchange table moves as a free one; the order of the table is kept |
+| 10 | one card, then several | the runs agree within a bound named beforehand |
+
+Rungs 1 to 8 need no force. If rung 9 disappoints, everything before it stays whole.
 
 ## 7. Limits, and what comes later
 
-**Limits.** The grid is uniform: a nucleus of charge Z needs a spacing of about 0.2/Z.
-All electrons of a neutral atom fit 1024^3 up to Z of about 10. In gold half of the
-spin-orbit coupling is made within 0.02 a.u. of the nucleus, inside one cell.
-A filled negative sea that acts on itself is not posed in 2D and 3D. 1024^3 at the
-resolved step gives a few atomic units of time a week on one card (derived, not
-measured); the long step of A8 needs
-memory that is not there. Second quantisation, a joint function of several
-electrons in 3D, curved coordinates and graphics are outside.
+**Limits.** The box is periodic: what leaves returns, unless a region catches it.
+The grid is uniform: a smooth nucleus of charge Z needs a spacing of about 0.2/Z,
+and all electrons of a neutral atom fit 1024^3 up to Z of about 10. One function
+at 1024^3 is 69 GB and a few atomic units of time a week on one card (derived);
+the check of such a run needs 0.4 to 0.9 TB, so it is printed as not checked. A
+force at a point that attracts collapses in 2D and 3D as the grid is refined. A
+filled negative sea that acts on itself is not posed in 2D and 3D. Second
+quantisation, a joint function of several electrons in 3D, curved coordinates and
+graphics are outside.
 
 **Later, each a rung of its own.**
-- *A third factor*, a sum of projectors, exact as well: heavy atoms through a
-  pseudopotential (their spin-orbit coupling is then put in, not derived), exchange
-  at finite range.
-- *Products of r and k*: a velocity that depends on the place.
-- *An energy density* of the sixteen densities, one number; the core takes the
-  fields as its slopes.
-- *An off-diagonal coupling L*: functions that turn into one another.
-- *Fields that remember*: the transverse A and an attractive S. V acts at once: with
-  a memory of its own a repulsive V radiates negative energy.
-  For one wave of the field, w = c k and s its source, the past is two sums:
+- *Range.* Between points only V acts at once, phi_V = G(k) rho_V: the unit matrix
+  changes no density, so the factor stays exact and nothing is repeated. With it
+  come kinds of functions (one more index on the densities) and the isolated
+  charge (a part of G given in r).
+- *Waves.* Everything else that has a range travels: the transverse A, an
+  attracting S. V stays at once: with a memory of its own it heats matter.
+- *A third factor*, a sum of projectors: pseudopotentials, exchange at a range.
+- *Products of r and k* in the equation: a velocity that depends on the place.
+- *An energy density* of the sixteen densities; the table G is its quadratic case.
+- *More components*, 2^p in place of four: three particles on a line.
 
-      phi(t) = phi(0) cos(w t) + w [ sin(w t) C - cos(w t) D ],
-      C = integral cos(w t') s dt',   D = integral sin(w t') s dt',
+**Self-consistency needs no notion of its own.** A program that looks for a state
+making its own field mixes the fields of its last rounds and hands the mixture in
+as a given field. The core adds the check of A5.
 
-  which is the wave equation begun from phi(0), the static field of the densities. Two arrays
-  for each field hold everything the past still does.
-
-**Self-consistency needs no notion of its own.** A program looking for a state that
-makes its own field must mix the fields of the last few rounds, or it may never
-settle. The mixed field is made by copies of the functions that stand still, each
-with a weight as its occupation, of either sign. *(checked in one dimension, a strong attraction: with
-one copy the pair did not settle in 100 rounds, with four in 27, on the levels of
-the closed form)* The price is memory, one set of functions for each copy.
-
-**Open.** A net magnetic flux through the box. Isolated Coulomb costs eight times
-the transforms of a periodic one.
+**Open.** Exchange in the first table. Laws of time as formulas looked at between
+the moments, or as tables. `tolerance`: first the bound is printed and `dt` set by
+hand. Gain (a rate below zero). Half a wave as the default centre of eps. The
+number that closes rung 8. The velocity of an unusual eps. A net magnetic flux.
