@@ -636,6 +636,26 @@ void test_potential() {
     field4_free(a);
     field4_free(b);
     sim_free(s);
+
+    // Without mass, on a line, the equation is d(psi)/dt = -c alpha_z d(psi)/dz - i V psi / hbar, and
+    // psi(z, t) = f(z - ct) e^{-i (integral of V) / hbar c}: whatever the barrier, the packet passes whole,
+    // at the speed c and with its shape. T is a shift and V a phase, so the density
+    // is exact to rounding, as long as the grid holds the edge of the barrier (w = 6 spacings).
+    Sim q = sim_make(1, 1, 1024, 1, 1, 80.0, {1.0, 0.0, 1.0});
+    const PotTerm high = term("slab", {{"height", 5.0}, {"w", 0.5}, {"len", 6.0}});
+    potential_init(q.g, high, q.V);
+    packet_init(q.g, q.p, q.fft, gauss({0, 0, -15.0}, {1, 1, 2.0}, {0, 0, 3.0}, {0, 0, 1}, true), q.psi);
+    double* start = static_cast<double*>(std::calloc(static_cast<std::size_t>(q.g.N), sizeof(double)));
+    for (long i = 0; i < q.g.N; ++i) start[i] = local_densities(q.psi.c[0][i], q.psi.c[1][i], q.psi.c[2][i], q.psi.c[3][i]).rho;
+    run_split(q, 0.1, 300);  // 30 lengths: 384 points of the grid
+    double apart = 0.0;
+    for (long i = 0; i < q.g.N; ++i) {
+        const double rho = local_densities(q.psi.c[0][i], q.psi.c[1][i], q.psi.c[2][i], q.psi.c[3][i]).rho;
+        apart += std::fabs(rho - start[(i + q.g.N - 384) % q.g.N]) * q.g.dV;
+    }
+    below("no mass: the packet behind a barrier 1.7 times its energy is the packet before it, moved by ct", apart, 1e-13);
+    std::free(start);
+    sim_free(q);
 }
 
 // Continuity: the time integral of the current through the detector faces must

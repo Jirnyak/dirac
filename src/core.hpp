@@ -149,7 +149,11 @@ struct Params {
 
 constexpr double kSpeedOfLightAu = 137.035999177;
 
-DIRAC_HD inline double rest_energy(const Params& p) { return p.m * p.c * p.c; }
+// m c^2. A particle without mass is the limit m -> 0 and not a case of its own: at
+// k = 0 the energy E = m c^2 divides itself, and the quotient has a limit where 0 / 0
+// has none. The number stands for zero: its square is still a double, and it is
+// lost in every sum with a wave vector or a potential.
+DIRAC_HD inline double rest_energy(const Params& p) { return std::fmax(p.m * p.c * p.c, 1e-150); }
 
 // ------------------------------------------------------------------- grid
 

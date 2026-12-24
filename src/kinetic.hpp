@@ -72,13 +72,13 @@ DIRAC_HD inline void free_solutions(const double q[3], double mc2, bool to_compo
 }
 
 // Velocity of a packet of wavevector k, the group velocity dE/dp at p = hbar k:
-// c^2 p / E for the Dirac equation (positive energy), p / m for Schroedinger's.
+// c^2 p / E for the Dirac equation (positive energy); for Schroedinger's p / m, the same with E = m c^2.
 inline void group_velocity(const Params& p, const double k[3], double v[3]) {
-    const double mc = p.m * p.c;
+    const double mc2 = rest_energy(p);
     const double p2 = p.hbar * p.hbar * (k[0] * k[0] + k[1] * k[1] + k[2] * k[2]);
-    const double gamma = (p.equation == kSchroedinger) ? 1.0 : std::sqrt(1.0 + p2 / (mc * mc));  // E / m c^2
+    const double E = (p.equation == kSchroedinger) ? mc2 : std::sqrt(p.c * p.c * p2 + mc2 * mc2);
     for (int d = 0; d < 3; ++d) {
-        v[d] = p.hbar * k[d] / (p.m * gamma);
+        v[d] = p.c * p.c * p.hbar * k[d] / E;
     }
 }
 

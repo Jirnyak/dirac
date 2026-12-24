@@ -155,6 +155,11 @@ below `c` both are numerically `k0`). The log of a run prints it, the window
 shows it under `k0`, and the columns `vx vy vz` give the mean velocity the
 state really has.
 
+`m = 0` is a particle without mass (`c^2 p / E` is then `c`): a Weyl fermion, or the
+electrons of graphene with their speed in place of `c`. The columns `rate_*` and
+`first_*` divide by `m^2` and are not numbers there; the Schroedinger equation
+divides by the mass itself and needs `m > 0`.
+
 The equation is linear, so a sum of packets is a wave function too. `plus`
 adds a packet; the lines that follow it describe the new one:
 

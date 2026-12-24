@@ -477,7 +477,8 @@ inline bool config_has_part(const Config& c, int part) {
 // building it; if not, `why` holds the reason in words.
 inline bool config_check(const Config& c, char why[kTextLen]) {
     const char* w = nullptr;
-    if (!(c.par.c > 0.0 && c.par.m > 0.0 && c.par.hbar > 0.0)) w = "c, m and hbar must be positive";
+    if (!(c.par.c > 0.0 && c.par.m >= 0.0 && c.par.hbar > 0.0)) w = "c and hbar must be positive, and m not negative";
+    else if (c.par.equation == kSchroedinger && c.par.m == 0.0) w = "the Schroedinger equation divides by the mass: m must be positive";
     else if (!(c.span >= 0.0) || c.rows < 1) w = "span must not be negative and rows must be at least 1";
     else if (!(c.phase > 0.0)) w = "phase must be positive";
     else if (c.dt <= 0.0) w = "dt must be positive (or auto)";
