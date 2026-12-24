@@ -71,11 +71,13 @@ make_runs() {
 
 # compare A B COLUMNS: the runs of B against those of A with the same name;
 # the columns named in COLUMNS are expected to be twice those of A. A run that is on
-# one side only is a difference, and so is a number that is none (nan, inf) on one side
-# only: awk itself holds nan equal to every number
+# one side only is a difference, and so is a column that is on one side only, by the
+# first line of both files. A value that is none (nan, inf) on one side only is a
+# difference: awk itself holds nan equal to every number. Where it is none on both
+# sides nothing can be said of it: it is printed and counted apart, and is no difference
 compare() {
     a=$1; b=$2; twice=$3
-    both=0; different=0; off=0
+    both=0; different=0; off=0; blank=0
     for f in "$a"/*.csv "$a"/*.snap; do
         [ -f "$f" ] || continue
         [ -f "$b/$(basename "$f")" ] && continue
@@ -92,14 +94,15 @@ compare() {
         fi
         both=$((both + 1))
         line=$(awk -F, -v twice="$twice" '
-            BEGIN { n = split(twice, t, " "); for (i = 1; i <= n; i++) two[t[i]] = 1 }
-            FNR == NR { if (FNR == 1) { for (i = 1; i <= NF; i++) an[i] = $i } else { for (i = 1; i <= NF; i++) a[FNR, an[i]] = $i }
-                        rows = FNR; next }
-            FNR == 1 { for (i = 1; i <= NF; i++) bn[i] = $i; nb = NF; next }
+            BEGIN { n = split(twice, t, " "); for (i = 1; i <= n; i++) two[t[i]] = 1; rows = 1; rows_b = 1 }
+            FILENAME == ARGV[1] { if (FNR == 1) { for (i = 1; i <= NF; i++) { an[i] = $i; ina[$i] = 1 }; na = NF }
+                                  else { for (i = 1; i <= NF; i++) a[FNR, an[i]] = $i }
+                                  rows = FNR; next }
+            FNR == 1 { for (i = 1; i <= NF; i++) { bn[i] = $i; inb[$i] = 1 }; nb = NF; next }
             { for (i = 1; i <= nb; i++) {
                   key = FNR SUBSEP bn[i]
-                  if (!(key in a)) { lone[bn[i]] = 1; continue }
-                  if (a[key] ~ /n/ || $i ~ /n/) { if (a[key] "" != $i "") none[bn[i]]++; continue }
+                  if (!(key in a)) continue
+                  if (a[key] ~ /n/ || $i ~ /n/) { if (a[key] "" != $i "") none[bn[i]]++; else nowhere[bn[i]]++; continue }
                   x = a[key] * ((bn[i] in two) ? 2 : 1); y = $i + 0
                   if (x != y) {
                       count[bn[i]]++
@@ -111,16 +114,24 @@ compare() {
               }
               rows_b = FNR }
             END { if (rows_b != rows) printf " %d rows against %d;", rows - 1, rows_b - 1
-                  for (c in lone) printf " column %s on one side only;", c
+                  for (i = 1; i <= na; i++) if (!(an[i] in inb)) printf " column %s no longer there;", an[i]
+                  for (i = 1; i <= nb; i++) if (!(bn[i] in ina)) printf " column %s new;", bn[i]
                   for (c in none) printf " %s: %d values that are no number on one side only;", c, none[c]
-                  for (c in count) printf " %s: %d values, at most %.1e of the value, %.1e;", c, count[c], rel[c], far[c] }
+                  for (c in count) printf " %s: %d values, at most %.1e of the value, %.1e;", c, count[c], rel[c], far[c]
+                  printf "|"
+                  for (c in nowhere) printf " %s: %d values that are no number on both sides;", c, nowhere[c] }
             ' "$a/$base" "$f")
-        if [ -n "$line" ]; then
+        said=${line%%|*}; unsaid=${line#*|}
+        if [ -n "$said" ]; then
             different=$((different + 1)); off=$((off + 1))
-            echo "$base:$line"
+        elif [ -n "$unsaid" ]; then
+            blank=$((blank + 1))
         fi
+        [ -n "$said$unsaid" ] && echo "$base:$said$unsaid"
     done
-    echo "$both runs compared: $((both - off)) the same, $off different; on one side only: $((different - off))"
+    apart=""
+    [ "$blank" -gt 0 ] && apart="; values that are no number on both sides in $blank of the same"
+    echo "$both runs compared: $((both - off)) the same, $off different; on one side only: $((different - off))$apart"
     [ "$different" -eq 0 ]
 }
 
