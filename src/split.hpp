@@ -22,7 +22,7 @@
 // made of have modulus one, and the same numbers are used at every step. They
 // are therefore held as Unit (core.hpp): in the phase of V here, in the kernel
 // of T (kinetic.hpp) and in the Fourier transform (fft.hpp). The norm then
-// follows the rounding of the arithmetic alone: 3e-14 after 2e5 steps of
+// follows the rounding of the arithmetic alone: 2e-14 after 2e5 steps of
 // configs/barrier.cfg, where the stored cos and sin gave 8e-12, and 1e-13
 // after 3.8e6 (docs/theory.tex, Step 16). It is an observable of the run and
 // is never rescaled.
@@ -34,14 +34,24 @@
 
 namespace dirac {
 
-// KERNEL (pointwise in r): Psi = e^{-i M t/hbar} Psi for the local term
+// The number u (1 + e), u of modulus one and e the rest of a damping factor, 1 + e = e^{-W t/hbar}, as a
+// value and a correction. With 1 + e stored as one double, a part of the last digit is all it can take
+// where W is small, and the rounding of its product takes the whole digit or nothing, at every step the
+// same. Inside the phase the product is rounded once, at an angle like any other.
+DIRAC_HD inline Unit damped(const Unit& u, double e) {
+    const Two pr = two_product(u.w.re, e), pi = two_product(u.w.im, e);
+    const Two sr = two_sum(u.w.re, pr.hi), si = two_sum(u.w.im, pi.hi);
+    return {{sr.hi, si.hi}, {sr.lo + pr.lo + u.lo.re * (1.0 + e), si.lo + pi.lo + u.lo.im * (1.0 + e)}};
+}
+
+// KERNEL (pointwise in r): Psi = e^{i turn_by} e^{-i M t/hbar} Psi for the local term
 // M = V + beta S - i W. The matrix is diagonal: the upper components have the
 // energy V + S, the lower ones V - S, and all four the factor e^{-W t/hbar}.
 // The Schroedinger equation has the one local energy V + S.
 // Returned is the part of the norm that the absorbing factor took away (zero
-// without W). With V alone it is one phase for the four components.
-// The energies are counted from `zero`: the phases are those of M - zero.
-inline double local_step(const Grid& g, const Params& p, const LocalTerm& M, double zero, double t, Field4& f) {
+// without W). With V alone it is one phase for the four components. The angle
+// `turn_by` is the same at every point: see kTurn.
+inline double local_step(const Grid& g, const Params& p, const LocalTerm& M, double turn_by, double t, Field4& f) {
     const double* V = M.part[kPartV];
     const double* S = M.part[kPartS];
     const double* W = M.part[kPartW];
@@ -50,23 +60,18 @@ inline double local_step(const Grid& g, const Params& p, const LocalTerm& M, dou
     for (long i = 0; i < g.N; ++i) {
         cplx z[4] = {f.c[0][i], f.c[1][i], f.c[2][i], f.c[3][i]};
         const double s = (S != nullptr) ? S[i] : 0.0;
-        const Unit upper = unit(expi((zero - (V[i] + s)) * t / p.hbar));
-        const Unit lower = (S != nullptr) ? unit(expi((zero - (V[i] + sign * s)) * t / p.hbar)) : upper;
+        Unit upper = unit(expi(turn_by - (V[i] + s) * t / p.hbar));
+        Unit lower = (S != nullptr) ? unit(expi(turn_by - (V[i] + sign * s) * t / p.hbar)) : upper;
+        if (W != nullptr) {
+            const double e = std::expm1(-W[i] * t / p.hbar);  // e^{-W t/hbar} - 1
+            lost -= (norm2(z[0]) + norm2(z[1]) + norm2(z[2]) + norm2(z[3])) * e * (2.0 + e);
+            upper = damped(upper, e);
+            lower = damped(lower, e);
+        }
         z[0] = turn(z[0], upper);
         z[1] = turn(z[1], upper);
         z[2] = turn(z[2], lower);
         z[3] = turn(z[3], lower);
-        if (W != nullptr) {
-            // |Psi|^2 is multiplied by damp^2, with damp as it is stored: what is taken is (1 - damp^2) |Psi|^2.
-            // Counted from e^{-2 W t/hbar} itself, it would differ from what the stored factor takes by the
-            // rounding of damp, the same at every step: a drift of the norm plus what was counted.
-            const double rho = norm2(z[0]) + norm2(z[1]) + norm2(z[2]) + norm2(z[3]);
-            const double damp = std::exp(-W[i] * t / p.hbar);
-            lost += rho * (1.0 - damp) * (1.0 + damp);
-            for (int a = 0; a < 4; ++a) {
-                z[a] = damp * z[a];
-            }
-        }
         for (int a = 0; a < 4; ++a) {
             f.c[a][i] = z[a];
         }
@@ -74,17 +79,16 @@ inline double local_step(const Grid& g, const Params& p, const LocalTerm& M, dou
     return lost * g.dV;
 }
 
-// The rest energy m c^2, a number, may stand in T or in M: T + M = (T + m c^2) + (M - m c^2).
-// It stands in M. The phase of V alone is 1 to the last digits where V is small,
-// and a term below the spacing of doubles is not rounded at random: the norm
-// follows it (docs/theory.tex, Step 16). With the rest energy in it the phase is
-// an angle like any other, and the kernel of T has one factor less.
-// The two halves of a step carry unequal shares of it, 2/3 and 4/3 of the mean:
-// the second half of a step and the first of the next then never multiply by the
-// same factor twice in a row, which the rounding of sum_of_products would show.
-constexpr double kRestShare[2] = {2.0 / 3.0, 4.0 / 3.0};
+// The phase of V is 1 to the last digits where V is small, and a term below the spacing of doubles is not
+// rounded at random: the norm follows it (docs/theory.tex, Step 16). The first kick of a step therefore
+// turns all of Psi by one radian more and the last one takes it back. The phases are then angles like any
+// other, whatever the energies of the run and the length of the step, and no factor meets itself: the last
+// kick of a step and the first of the next turn opposite ways.
+constexpr double kTurn[2] = {1.0, -1.0};
 
-// Psi = e^{-i (T + m c^2) t/hbar} Psi: the motion without the local term, exact whatever t.
+// The motion without the local term, exact whatever t: e^{-i T t/hbar} Psi, times e^{-i m c^2 t/hbar} for the
+// Dirac equation, whose kernel contains the rest energy (kernel_rest). That is a phase common to all of Psi,
+// which no observable sees and nothing takes off.
 inline void free_step(const Grid& g, const Params& p, const Fft& fft, Field4& psi, double t) {
     fft_field4(g, fft, psi, false);
     kinetic_step(g, p, t, psi);

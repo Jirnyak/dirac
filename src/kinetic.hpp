@@ -102,8 +102,7 @@ DIRAC_HD inline double rotation_correction(double cs, double sn, const double q[
 }
 
 // KERNEL (pointwise in k), Dirac: f = e^{-i (T + m c^2) t/hbar} f = e^{-i K t/hbar} f,
-// where f holds the Fourier transform of Psi. The rest energy is taken off by the
-// local term (split.hpp).
+// where f holds the Fourier transform of Psi. The rest energy stays in Psi: see kernel_rest.
 inline void free_k_step(const Grid& g, const Params& p, double t, Field4& f) {
     const double mc2 = rest_energy(p);
     for (int iz = 0; iz < g.n[2]; ++iz) {
@@ -136,7 +135,7 @@ inline void free_k_step(const Grid& g, const Params& p, double t, Field4& f) {
     }
 }
 
-// KERNEL (pointwise in k), Schroedinger: f = e^{-i (T + m c^2) t/hbar} f.
+// KERNEL (pointwise in k), Schroedinger: f = e^{-i T t/hbar} f.
 inline void schroedinger_k_step(const Grid& g, const Params& p, double t, Field4& f) {
     const double mc2 = rest_energy(p);
     for (int iz = 0; iz < g.n[2]; ++iz) {
@@ -147,7 +146,7 @@ inline void schroedinger_k_step(const Grid& g, const Params& p, double t, Field4
                 double q[3];
                 kinetic_vector(g, p, j, q);
                 const double T = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]) / (2.0 * mc2);
-                const Unit phase = unit(expi(-(T + mc2) * t / p.hbar));
+                const Unit phase = unit(expi(-T * t / p.hbar));
                 for (int n = 0; n < 4; ++n) {
                     f.c[n][i] = turn(f.c[n][i], phase);
                 }
@@ -155,6 +154,10 @@ inline void schroedinger_k_step(const Grid& g, const Params& p, double t, Field4
         }
     }
 }
+
+// The energy that the kernel has beyond T: m c^2 in the Dirac equation, where it is a term of the matrix.
+// Psi turns by it as a whole; what compares phases at two times (filter.hpp) counts it.
+DIRAC_HD inline double kernel_rest(const Params& p) { return (p.equation == kDirac) ? rest_energy(p) : 0.0; }
 
 // The same for the equation named in p.
 inline void kinetic_step(const Grid& g, const Params& p, double t, Field4& f) {

@@ -6,7 +6,7 @@
 # When the line it changes is rewritten, mutate.sh says that the mutation no
 # longer applies, and its script is brought up to date here.
 scalar_sign @ the scalar part acts on the lower components with the sign of V @ src/split.hpp @ s#const double sign = \(p\.equation == kDirac\) \? -1\.0 : 1\.0;#const double sign = 1.0;#
-uneven_halves @ the two halves of the local step are 0.6 and 0.4 of the step @ src/run.hpp @ s#kRestShare\[0\] \* mc2, 0\.5 \* r\.dt#kRestShare[0] * mc2, 0.6 * r.dt#;s#kRestShare\[1\] \* mc2, 0\.5 \* r\.dt#kRestShare[1] * mc2, 0.4 * r.dt#
+uneven_halves @ the two halves of the local step are 0.6 and 0.4 of the step @ src/run.hpp @ s#kTurn\[0\], 0\.5 \* r\.dt#kTurn[0], 0.6 * r.dt#;s#kTurn\[1\], 0\.5 \* r\.dt#kTurn[1], 0.4 * r.dt#
 sigma_y_sign @ sigma_y has the other sign in sigma.q @ src/kinetic.hpp @ s#oa = q\[2\] \* a \+ cplx\{q\[0\], -q\[1\]\} \* b;#oa = q[2] * a + cplx{q[0], q[1]} * b;#;s#ob = cplx\{q\[0\], q\[1\]\} \* a - q\[2\] \* b;#ob = cplx{q[0], -q[1]} * a - q[2] * b;#
 kernel_modulus @ the kernel of T is applied without the correction of its modulus @ src/kinetic.hpp @ s#const double rho = rotation_correction\(cs, sn, q, mc2\);#const double rho = 0.0 * rotation_correction(cs, sn, q, mc2);#
 nyquist @ the Nyquist mode keeps its wavenumber @ src/core.hpp @ s#if \(g\.n\[d\] == 1 \|\| 2 \* j == g\.n\[d\]\) \{#if (g.n[d] == 1) {#

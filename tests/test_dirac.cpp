@@ -169,9 +169,9 @@ LocalTerm local_of(double* V) {
 }
 // The step of a run (run_step, run.hpp) for a local term that does not change.
 double split_step(const Grid& g, const Params& p, const Fft& fft, const LocalTerm& M, Field4& psi, double dt) {
-    double lost = local_step(g, p, M, kRestShare[0] * rest_energy(p), 0.5 * dt, psi);
+    double lost = local_step(g, p, M, kTurn[0], 0.5 * dt, psi);
     free_step(g, p, fft, psi, dt);
-    lost += local_step(g, p, M, kRestShare[1] * rest_energy(p), 0.5 * dt, psi);
+    lost += local_step(g, p, M, kTurn[1], 0.5 * dt, psi);
     return lost;
 }
 void sim_free(Sim& s) {
@@ -211,7 +211,7 @@ void free_propagate(const Grid& g, const Params& p, const Fft& fft, double t, Fi
     fft_field4(g, fft, psi, false);
     kinetic_step(g, p, t, psi);
     fft_field4(g, fft, psi, true);
-    const cplx rest = expi(rest_energy(p) * t / p.hbar);  // the kinetic step leaves the rest energy in
+    const cplx rest = expi(kernel_rest(p) * t / p.hbar);  // the phase of all of Psi that the kernel leaves in
     for (int a = 0; a < 4; ++a)
         for (long i = 0; i < g.N; ++i) psi.c[a][i] = rest * psi.c[a][i];
 }
@@ -1395,9 +1395,7 @@ void test_schroedinger() {
         s.p.c = 137.0;
         packet_init(s.g, s.p, s.fft, pk, s.psi);
         free_propagate(s.g, s.p, s.fft, T, s.psi);
-        // The kinetic step carries the rest energy, and T counts as its difference from it: an angle
-        // m c^2 T / hbar of 2.8e5, made in one step here, is good to its last digit.
-        below("        the same with c = 137 instead of 10: L2 distance", l2_diff(s.g, s.psi, other), 2.2e-16 * rest_energy(s.p) * T / s.p.hbar);
+        below("        the same with c = 137 instead of 10: L2 distance", l2_diff(s.g, s.psi, other), 1e-12);
         field4_free(other);
         sim_free(s);
     }
@@ -1981,7 +1979,7 @@ void test_time_dependent_potential() {
         std::snprintf(rate, sizeof rate, "rate=%.17g", -k0);
         auto density = [&](bool moving, double dt, double* rho) {
             std::snprintf(sdt, sizeof sdt, "%.17g", dt);
-            Config c = config_of({{"n", "1", "1", "512"}, {"L", "1", "1", "40"}, {"equation", "schroedinger"}, {"c", "10"},
+            Config c = config_of({{"n", "1", "1", "512"}, {"L", "1", "1", "40"}, {"equation", "schroedinger"},
                                   {"r0", "0", "0", "-6"}, {"k0", "0", "0", moving ? "0" : sk0}, {"packet", "gauss", "wz=1"},
                                   {"pot", "gauss", "height=0.6", "w=0.5"}, {"span", sT}, {"rows", "1"}, {"dt", sdt}});
             if (moving) {
@@ -2009,12 +2007,9 @@ void test_time_dependent_potential() {
         }
         std::printf("       moving barrier, Schroedinger: v = %.4f, T = %.4f, passed %.4f\n", k0, T, transmitted);
         // the integral of | |a|^2 - |b|^2 | is at most 2 |a - b|, and either state is off by
-        // the rounding of its steps: two transforms (8 log2 N u), the phase of T and two of V
-        // (2 u each), and the angles of those phases. They carry the rest energy, m c^2 dt / hbar
-        // in T and as much in the two of V, each good to 2 u of itself: 4 u m c^2 T / hbar in all.
-        // The density does not depend on c, which is 10 here to keep that small.
+        // the rounding of its steps: two transforms (8 log2 N u), the phase of T and two of V (2 u each)
         below("moving barrier against the barrier at rest, the same dt: integral of the difference of the densities", apart,
-              4.0 * (steps * (8.0 * std::log2(static_cast<double>(n)) + 6.0) + 4.0 * T * 100.0) * kU);
+              4.0 * steps * (8.0 * std::log2(static_cast<double>(n)) + 6.0) * kU);
     }
     {
         // The rule of the step holds at every step, however short the time in which
@@ -2131,23 +2126,6 @@ void test_local_term() {
         bool same = true;
         for (int c = 0; c < 4; ++c) same = same && std::memcmp(a.c[c], b.c[c], 64 * sizeof(cplx)) == 0;
         below("        Schroedinger, V and S: bits that differ from the electrostatic potential V + S", same ? 0.0 : 1.0, 0.5);
-        // The factor in two: the phases of V and S, then the absorbing factor with a V
-        // that is zero. The two calls make what the one call makes, value by value;
-        // the program that follows the norm by factor (tools/norm.cpp) takes them apart.
-        static double none[64];
-        LocalTerm turns = M, takes{};
-        turns.part[kPartW] = nullptr;
-        takes.part[kPartV] = none;
-        takes.part[kPartW] = part[kPartW];
-        field4_copy(g.N, psi, a);
-        local_step(g, p, turns, 0.0, t, a);
-        const double lost_apart = local_step(g, p, takes, 0.0, t, a);
-        double differ = 0.0;
-        for (int c = 0; c < 4; ++c) {
-            for (int i = 0; i < 64; ++i) differ += (a.c[c][i].re != out.c[c][i].re) + (a.c[c][i].im != out.c[c][i].im);
-        }
-        below("        phases, then the absorbing factor apart: values that differ from the one call", differ, 0.5);
-        below("        and what the two report as absorbed - what the one call reports", lost_apart - lost, 1e-300);
         field4_free(a);
         field4_free(b);
         field4_free(psi);

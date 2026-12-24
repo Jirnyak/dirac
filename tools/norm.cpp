@@ -15,10 +15,9 @@
 //
 // budget    The run, with the norm taken after every factor of every step.
 //           For each tenth of the run, the change made by each kind of factor:
-//           the phases of V and S, the two Fourier transforms, the kernel of
-//           T, and the absorbing factor beyond what it is meant to take (the
-//           norm it leaves, against the norm with its products taken without
-//           rounding). The last column is the norm plus what the absorbing
+//           the local term, beyond what W is meant to take (the norm it leaves,
+//           against the norm with its products taken without rounding), the
+//           two Fourier transforms, and the kernel of T. The last column is the norm plus what the absorbing
 //           factor was meant to take, less one: all that is left there is
 //           rounding. Then the mean and the rms of that rounding per step; for
 //           errors of zero mean the first is the second over sqrt(steps) times
@@ -112,7 +111,7 @@ Plain plain_make(const Run& r) {
                 kinetic_vector(g, p, j, q);
                 if (p.equation == kSchroedinger) {
                     const double T = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]) / (2.0 * mc2);
-                    d.t[i] = defect(expi(-(T + mc2) * r.dt / p.hbar));
+                    d.t[i] = defect(expi(-T * r.dt / p.hbar));
                 } else {  // as free_k_step forms them
                     const double E = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + mc2 * mc2);
                     const double cs = std::cos(E * r.dt / p.hbar);
@@ -151,7 +150,7 @@ double plain_pointwise(const Grid& g, const double* table, const Field4& f) {
 // forms them: of V + S for the upper components and of V - S for the lower
 // ones (of V + S for all of them in the Schroedinger equation), each with the
 // weight of its components. Without a scalar part it is one phase for the four.
-double plain_local(const Grid& g, const Params& p, const LocalTerm& M, double zero, double t, const Field4& f) {
+double plain_local(const Grid& g, const Params& p, const LocalTerm& M, double turn_by, double t, const Field4& f) {
     const double* V = M.part[kPartV];
     const double* S = M.part[kPartS];
     const double sign = (p.equation == kDirac) ? -1.0 : 1.0;
@@ -159,10 +158,10 @@ double plain_local(const Grid& g, const Params& p, const LocalTerm& M, double ze
     for (long i = 0; i < g.N; ++i) {
         const double w = density(f, i);
         const double s = (S != nullptr) ? S[i] : 0.0;
-        const double upper = defect(expi((zero - (V[i] + s)) * t / p.hbar));
+        const double upper = defect(expi(turn_by - (V[i] + s) * t / p.hbar));
         if (S != nullptr) {
             const double low = norm2(f.c[2][i]) + norm2(f.c[3][i]);
-            num += (w - low) * upper + low * defect(expi((zero - (V[i] + sign * s)) * t / p.hbar));
+            num += (w - low) * upper + low * defect(expi(turn_by - (V[i] + sign * s) * t / p.hbar));
         } else {
             num += w * upper;
         }
@@ -170,21 +169,26 @@ double plain_local(const Grid& g, const Params& p, const LocalTerm& M, double ze
     }
     return num / den;
 }
-// The sum of |Psi|^2 that the absorbing factor of local_step is meant to leave:
-// every value times the factor e^{-W t/hbar} of its point as the step stores
-// it, with the products taken without rounding. The sum before less this one
-// is what the factor takes by design; what the step leaves beyond it is the
-// rounding of its products.
-Two norm_damped(const Grid& g, const Params& p, const double* W, double t, const Field4& f) {
+// The sum of |Psi|^2 that local_step is meant to leave: the phases keep it, and the absorbing factor
+// multiplies |Psi|^2 at a point by (1 + e)^2 with e = e^{-W t/hbar} - 1 as the step computes it, here
+// without rounding the products. W may be nullptr: nothing is taken. The sum before less this one is
+// what the step takes by design; what it leaves beyond it is the rounding of its products.
+Two norm_meant(const Grid& g, const Params& p, const double* W, double t, const Field4& f) {
+    if (W == nullptr) {
+        return norm_exact(g, f);
+    }
     Two s{0.0, 0.0};
     for (long i = 0; i < g.N; ++i) {
-        const double damp = std::exp(-W[i] * t / p.hbar);
+        const double e = std::expm1(-W[i] * t / p.hbar);
+        const Two ee = two_product(e, e);
+        const Two h = two_sum(2.0 * e, ee.hi);  // (1 + e)^2 - 1 = h.hi + h.lo + ee.lo
         for (int c = 0; c < 4; ++c) {
             for (const double x : {f.c[c][i].re, f.c[c][i].im}) {
-                const Two xd = two_product(x, damp);      // x damp = hi + lo
-                const Two q = two_product(xd.hi, xd.hi);  // its square: hi^2 + 2 hi lo, and lo^2 is below 1e-32 of it
-                const Two acc = two_sum(s.hi, q.hi);
-                s = two_sum(acc.hi, s.lo + acc.lo + q.lo + 2.0 * xd.hi * xd.lo);
+                const Two q = two_product(x, x);
+                const Two qh = two_product(q.hi, h.hi);
+                const Two a = two_sum(s.hi, q.hi);
+                const Two b = two_sum(a.hi, qh.hi);
+                s = two_sum(b.hi, s.lo + a.lo + b.lo + q.lo * (1.0 + h.hi) + qh.lo + q.hi * (h.lo + ee.lo));
             }
         }
     }
@@ -260,51 +264,29 @@ void budget(Run& r) {
     const Plain d = plain_make(r);
     const double N = static_cast<double>(g.N);
     const long tenth = (r.steps >= 10) ? r.steps / 10 : 1;
-    // The local factor of the step in two: the phases of V and S, which keep the
-    // norm, and the absorbing factor, which does not. Each is local_step for a
-    // local term that has the parts of one of them (the absorbing one with a V
-    // that is zero: no phase), and the two calls make what the one call of the
-    // step makes.
-    double* const W = r.M.part[kPartW];
-    LocalTerm phases = r.M;
-    phases.part[kPartW] = nullptr;
-    LocalTerm absorber{};
-    absorber.part[kPartW] = W;
-    if (W != nullptr) {
-        absorber.part[kPartV] = static_cast<double*>(std::calloc(static_cast<std::size_t>(g.N), sizeof(double)));
-        if (absorber.part[kPartV] == nullptr) {
-            fail("out of memory");
-        }
-    }
-    constexpr int kPhases = 0, kFourier = 1, kKinetic = 2, kAbsorber = 3;
-    double part[4] = {};    // by factor: the tenth in progress
-    double made[4] = {};    // by factor: the step in progress
+    const double* const W = r.M.part[kPartW];
+    constexpr int kLocal = 0, kFourier = 1, kKinetic = 2;
+    double part[3] = {};    // by factor: the tenth in progress
+    double made[3] = {};    // by factor: the step in progress
     double sum = 0.0, sq = 0.0, plain[3] = {};
-    Two taken{0.0, 0.0};    // what the absorbing factor was meant to take
+    Two taken{0.0, 0.0};    // what the absorbing part was meant to take
     Two counted{0.0, 0.0};  // what the step counted as absorbed (local_step)
     Two a = norm_exact(g, r.psi);
     const Two start = a;
-    // Half a step of the local term from the norm a: the phases, then the absorbing factor.
-    auto local_half = [&](double share) {
-        const double zero = share * rest_energy(p);  // as run_step counts its energies
-        plain[kPhases] += plain_local(g, p, phases, zero, 0.5 * r.dt, r.psi);
-        local_step(g, p, phases, zero, 0.5 * r.dt, r.psi);
-        const Two b = norm_exact(g, r.psi);
-        made[kPhases] += ratio_minus_one(b, a, 1.0);
-        a = b;
-        if (W != nullptr) {
-            const Two meant = norm_damped(g, p, W, 0.5 * r.dt, r.psi);
-            counted = plus(counted, Two{local_step(g, p, absorber, 0.0, 0.5 * r.dt, r.psi) / g.dV, 0.0});
-            taken = plus(taken, minus(b, meant));
-            a = norm_exact(g, r.psi);
-            made[kAbsorber] += ratio_minus_one(a, meant, 1.0);
-        }
+    // Half a step of the local term from the norm a, as run_step makes it.
+    auto local_half = [&](double turn_by) {
+        plain[kLocal] += plain_local(g, p, r.M, turn_by, 0.5 * r.dt, r.psi);
+        const Two meant = norm_meant(g, p, W, 0.5 * r.dt, r.psi);
+        counted = plus(counted, Two{local_step(g, p, r.M, turn_by, 0.5 * r.dt, r.psi) / g.dV, 0.0});
+        taken = plus(taken, minus(a, meant));
+        a = norm_exact(g, r.psi);
+        made[kLocal] += ratio_minus_one(a, meant, 1.0);
     };
-    std::printf("change of the norm, by the factor of the step that made it; W: beyond what it is meant to take\n");
-    std::printf("%10s %12s %12s %12s %12s %12s %16s\n", "step", "t", "V, S", "transforms", "T", "W", "norm + taken - 1");
+    std::printf("change of the norm, by the factor of the step that made it, beyond what W is meant to take\n");
+    std::printf("%10s %12s %12s %12s %12s %16s\n", "step", "t", "V, S, W", "transforms", "T", "norm + taken - 1");
     for (; r.step < r.steps; ++r.step) {
-        made[0] = made[1] = made[2] = made[3] = 0.0;
-        local_half(kRestShare[0]);
+        made[0] = made[1] = made[2] = 0.0;
+        local_half(kTurn[0]);
 
         field4_copy(g.N, r.psi, r.work);
         plain[kFourier] += plain_fft(g, r.fft, d, r.work, false);
@@ -326,18 +308,18 @@ void budget(Run& r) {
         if (r.varies) {
             run_potential(r, static_cast<double>(r.step + 1) * r.dt, r.M);  // as run_step takes it
         }
-        local_half(kRestShare[1]);
+        local_half(kTurn[1]);
 
-        const double all = made[0] + made[1] + made[2] + made[3];
+        const double all = made[0] + made[1] + made[2];
         sum += all;
         sq += all * all;
-        for (int k = 0; k < 4; ++k) {
+        for (int k = 0; k < 3; ++k) {
             part[k] += made[k];
         }
         if ((r.step + 1) % tenth == 0) {
-            std::printf("%10ld %12.6g %+12.3e %+12.3e %+12.3e %+12.3e %+16.3e\n", r.step + 1, r.dt * static_cast<double>(r.step + 1),
-                        part[kPhases], part[kFourier], part[kKinetic], part[kAbsorber], ratio_minus_one(plus(a, taken), start, 1.0));
-            part[0] = part[1] = part[2] = part[3] = 0.0;
+            std::printf("%10ld %12.6g %+12.3e %+12.3e %+12.3e %+16.3e\n", r.step + 1, r.dt * static_cast<double>(r.step + 1),
+                        part[kLocal], part[kFourier], part[kKinetic], ratio_minus_one(plus(a, taken), start, 1.0));
+            part[0] = part[1] = part[2] = 0.0;
         }
     }
     const double n = static_cast<double>(r.steps);
@@ -349,7 +331,6 @@ void budget(Run& r) {
     const Two over = minus(counted, taken);
     std::printf("the absorbing factor was meant to take %.12g of the norm; the step counted %+.3e more, %+.4f u per step\n",
                 (taken.hi + taken.lo) / start.hi, (over.hi + over.lo) / start.hi, (over.hi + over.lo) / start.hi / n / kU);
-    std::free(absorber.part[kPartV]);
 }
 
 void ensemble(Run& r) {
