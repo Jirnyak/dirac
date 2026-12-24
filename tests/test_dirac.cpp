@@ -658,48 +658,51 @@ void test_potential() {
     sim_free(q);
 }
 
-// Continuity: the time integral of the current through the detector faces must
-// equal the probability that arrived inside. Returns the mismatch; the faces
-// are interpolated between grid planes, so it is O(h^2).
-double probe_mismatch(int nz, const Params& p, double* transmitted) {
+// Continuity: the time integral of the current that comes into the detector is the change of the
+// probability inside. Both are sums over the grid of a smooth weight, so what is left is the rule for
+// the integral in time: Simpson over the steps, whose error is far below the limit.
+double probe_mismatch(int nz, long steps, const Params& p, double* inside) {
     Sim s = sim_make(1, 1, nz, 1, 1, 32.0, p);
     const Packet pk = gauss({0, 0, -6.0}, {1, 1, 1.0}, {0, 0, 2.0}, {0, 0, 1}, true);
-    const PotTerm pot = term("gauss", {{"height", 1.5}, {"w", 0.7}});
-    const Probe probe = {2, 3.0, 14.0};
-    potential_init(s.g, pot, s.V);
+    potential_init(s.g, term("gauss", {{"height", 1.5}, {"w", 0.7}}), s.V);
     packet_init(s.g, s.p, s.fft, pk, s.psi);
-
-    double* jn = static_cast<double*>(std::calloc(static_cast<std::size_t>(s.g.N), sizeof(double)));
-    const long steps = 8000;
+    double* D = static_cast<double*>(std::calloc(static_cast<std::size_t>(s.g.N), sizeof(double)));
+    double* jd = static_cast<double*>(std::calloc(static_cast<std::size_t>(s.g.N), sizeof(double)));
+    potential_add(s.g, term("slab", {{"height", 1.0}, {"w", 0.5}, {"s0", 8.5}, {"len", 11.0}}), 0.0, D);
     const double dt = 5.0 / static_cast<double>(steps);
-    current_density(s.g, s.p, s.fft, s.psi, probe.axis, s.work, jn);
-    ProbeObs q = observe_probe(s.g, probe, s.psi, jn);
-    const double n_start = q.norm;
-    double charge = 0.0, prev = q.flux_lo - q.flux_hi;
-    for (long n = 0; n < steps; ++n) {
+    ProbeObs q = observe_probe(s.g, s.p, s.fft, D, s.psi, s.work, jd);
+    const double at_start = q.norm;
+    double came = q.flux * dt / 3.0;
+    for (long n = 1; n <= steps; ++n) {
         split_step(s.g, s.p, s.fft, local_of(s.V), s.psi, dt);
-        current_density(s.g, s.p, s.fft, s.psi, probe.axis, s.work, jn);
-        q = observe_probe(s.g, probe, s.psi, jn);
-        const double now = q.flux_lo - q.flux_hi;
-        charge += 0.5 * dt * (prev + now);  // trapezoid in time
-        prev = now;
+        q = observe_probe(s.g, s.p, s.fft, D, s.psi, s.work, jd);
+        came += q.flux * dt / 3.0 * (n == steps ? 1.0 : (n % 2 == 1) ? 4.0 : 2.0);
     }
-    *transmitted = q.norm - n_start;
-    std::free(jn);
+    *inside = q.norm;
+    std::free(D);
+    std::free(jd);
     sim_free(s);
-    return charge - (q.norm - n_start);
+    return came - (q.norm - at_start);
 }
 
 void test_probe() {
-    section("6. Detector: current through a plane against the probability that arrived");
-    double t_coarse = 0.0, t_fine = 0.0;
+    section("6. Detector: what comes in against what is inside");
     const Params p = {1.0, 1.0, 10.0};
-    const double e_coarse = probe_mismatch(256, p, &t_coarse);
-    const double e_fine = probe_mismatch(512, p, &t_fine);
-    std::printf("       transmitted probability %.6f\n", t_fine);
-    between("part of the packet is transmitted, part reflected", t_fine, 0.05, 0.95);
-    below("integral of (flux_lo - flux_hi) dt - probability arrived, N = 512", e_fine, 3e-5);
-    between("that mismatch falls by 2^2 when the grid is refined", e_coarse / e_fine, 3.5, 4.5);
+    double coarse = 0.0, fine = 0.0;
+    const double e = probe_mismatch(256, 4000, p, &coarse);
+    probe_mismatch(512, 4000, p, &fine);
+    std::printf("       inside at the end %.10f\n", fine);
+    between("part of the packet is inside, part reflected", fine, 0.05, 0.95);
+    below("integral of the flux - change of the probability inside", e, 1e-11);
+    below("probability inside, 256 points against 512", coarse - fine, 1e-12);
+    // a packet symmetric about the middle of an edge has one half of itself inside
+    Sim s = sim_make(1, 1, 128, 1, 1, 80.0, p);
+    packet_init(s.g, s.p, s.fft, gauss({0, 0, 0.37}, {1, 1, 1.5}, {0, 0, 0.0}, {0, 0, 1}, true), s.psi);
+    potential_add(s.g, term("slab", {{"height", 1.0}, {"w", 1.5}, {"s0", 15.37}, {"len", 30.0}}), 0.0, s.V);
+    double* jd = static_cast<double*>(std::calloc(static_cast<std::size_t>(s.g.N), sizeof(double)));
+    below("half of a packet on the edge, between grid points", observe_probe(s.g, p, s.fft, s.V, s.psi, s.work, jd).norm - 0.5, 1e-8);
+    std::free(jd);
+    sim_free(s);
 }
 
 // ============================================================== spin physics
@@ -1450,12 +1453,13 @@ void test_schroedinger() {
     }
     {
         // continuity with the Schroedinger current (hbar / m) Im psi^+ grad psi
-        double t_coarse = 0.0, t_fine = 0.0;
+        // Its velocity p / m is changed by every kick of V, that of the Dirac equation, c alpha, is not: here the flux
+        // is good to the order of the step.
+        double inside = 0.0;
         const Params p = {1.0, 1.0, 10.0, kSchroedinger};
-        const double e_coarse = probe_mismatch(256, p, &t_coarse);
-        const double e_fine = probe_mismatch(512, p, &t_fine);
-        below("detector: integral of (flux_lo - flux_hi) dt - probability arrived, N = 512", e_fine, 3e-5);
-        between("        that mismatch falls by 2^2 when the grid is refined", e_coarse / e_fine, 3.5, 4.5);
+        const double coarse = probe_mismatch(256, 1000, p, &inside);
+        const double fine = probe_mismatch(256, 2000, p, &inside);
+        between("detector: integral of the flux - change of the probability inside, falls by 2^2 when dt halves", coarse / fine, 3.9, 4.1);
     }
     {
         // the integral of the current density is the mean velocity, for either

@@ -125,7 +125,7 @@ int main() {
     // a ring current in a well, made stationary by the filter, with a detector
     const char* const bound[] = {
         "n 32 32 1", "L 16 16 1", "c 5", "pot gauss height=-9 w=1", "packet ring w=0.4 M=1",
-        "filter_tau 0.5", "probe_axis x", "probe_lo 2", "probe_hi 6", "span 0.4", "rows 16",
+        "filter_tau 0.5", "probe slab height=1 w=1 axis=x s0=4 len=4", "span 0.4", "rows 16",
     };
     // a packet moving through a 3D box with a slab of potential
     const char* const moving[] = {

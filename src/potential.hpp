@@ -47,11 +47,15 @@ struct PotShape {
 // potential, and nothing else is computed for it.
 //
 // The Schroedinger equation has one local energy, V + S, and W.
+//
+// A detector is a function of the point like the three and is given the same way, but the equation
+// does not contain it: D is the weight with which a point counts (observe_probe, observe.hpp).
 
 constexpr int kPartV = 0;
 constexpr int kPartS = 1;
 constexpr int kPartW = 2;
-constexpr int kNumParts = 3;
+constexpr int kPartD = 3;
+constexpr int kNumParts = 4;
 
 struct Part {
     const char* key;     // the word that adds a term to it in a config file
@@ -63,9 +67,11 @@ inline constexpr Part kParts[kNumParts] = {
     {"pot", "V", "electrostatic potential energy V: the same for the four components"},
     {"scalar", "S", "scalar potential S: an energy added to the rest energy, beta (m c^2 + S)"},
     {"absorb", "W", "absorbing potential W >= 0: the density falls at the rate 2 W / hbar"},
+    {"probe", "D", "detector, a weight that nothing feels: 1 inside, 0 outside, a smooth edge (height=1)"},
 };
-static_assert(same_text(kParts[kPartV].symbol, "V") && same_text(kParts[kPartS].symbol, "S") && same_text(kParts[kPartW].symbol, "W"),
-              "kPartV, kPartS and kPartW are the rows of kParts");
+static_assert(same_text(kParts[kPartV].symbol, "V") && same_text(kParts[kPartS].symbol, "S") && same_text(kParts[kPartW].symbol, "W")
+              && same_text(kParts[kPartD].symbol, "D"),
+              "kPartV, kPartS, kPartW and kPartD are the rows of kParts");
 
 // The local term on the grid: one real field per part, nullptr where the part
 // has no terms (it is zero there). V is always there.
@@ -88,7 +94,7 @@ struct PotTerm {
     double p[kMaxPar];
     Vary vary[kMaxVary];
     int nvary;
-    int part;  // which part of the local term it adds to: kPartV .. kPartW
+    int part;  // which part of the local term it adds to: kPartV .. kPartD
 };
 
 // A term of V of the given shape with default parameters, constant in time.

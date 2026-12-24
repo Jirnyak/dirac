@@ -22,6 +22,6 @@ unit_correction @ a factor of modulus one is applied without its correction @ sr
 vary_first_term @ vary acts on the first term, not on the one above it @ src/params.hpp @ s#PotTerm& term = c\.pot\[c\.npot - 1\];#PotTerm\& term = c.pot[0];#
 step_rule_rows @ the rule of the step looks at the output rows only @ src/run.hpp @ s#if \(!r\.varies \|\| r\.steps == looked_at\) \{#if (true) {#
 schroedinger_mass @ the Schroedinger kinetic energy is p^2 / m @ src/kinetic.hpp @ s#const double T = \(q\[0\] \* q\[0\] \+ q\[1\] \* q\[1\] \+ q\[2\] \* q\[2\]\) / \(2\.0 \* mc2\);#const double T = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]) / mc2;#
-detector_cell @ the detector slab holds one cell more @ src/observe.hpp @ s#\(k >= jlo && k < jhi\) : \(k >= jlo \|\| k < jhi\);#(k >= jlo \&\& k <= jhi) : (k >= jlo || k <= jhi);#
+detector_flux @ what comes into the detector has the other sign @ src/observe.hpp @ s#o\.flux \+= slope\[i\]\.re \* jd\[i\] \* g\.dV;#o.flux -= slope[i].re * jd[i] * g.dV;#
 laws_do_not_add @ of two laws on one parameter the last one wins @ src/potential.hpp @ s#p\[t\.vary\[k\]\.par\] \+= t\.vary\[k\]\.law->value\(time, t\.vary\[k\]\.p\);#p[t.vary[k].par] = t.p[t.vary[k].par] + t.vary[k].law->value(time, t.vary[k].p);#
 envelope_norm @ the envelope of a packet is not normalised before it is added @ src/packet.hpp @ s#const double s = 1\.0 / std::sqrt\(sum \* g\.dV\);#const double s = 1.0 + 0.0 * sum;#

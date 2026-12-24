@@ -487,7 +487,8 @@ than one processor allows in reasonable time.
 \step{12}{An electron flying past a narrow deep well}\label{st:flyby}
 This is the setting closest to a current: the electron is not bound, it passes. Two dimensions, a packet with
 wavevector 3 along $x$ hits a round Gaussian well of width $0.5$ head-on; the spin is along $z$
-(\texttt{examples/flyby.sh}). A detector slab on the left, $5\le y<15$, counts the probability scattered there.
+(\texttt{examples/flyby.sh}). A detector on the left (p.~\pageref{par:detector}), $y$ from $5$ to $15$ with
+edges of width $0.25$, counts the probability scattered there.
 The run with spin down is the mirror image of the run with spin up, so its count is what spin up sends to the
 right. ``Asymmetry'' is (left $-$ right)/(left $+$ right).
 
@@ -496,8 +497,8 @@ right. ``Asymmetry'' is (left $-$ right)/(left $+$ right).
 \toprule
 depth $-V_0$ at $c=10$ & 0 & 1.5 & 3 & 4.5 & 6 & 9 & 18 & 36 & 72\\
 \midrule
-in the slab on the left & 0.021 & 0.031 & 0.059 & 0.095 & 0.134 & 0.199 & 0.246 & 0.238 & 0.271\\
-(left $-$ right) $\times10^{3}$ & $-0.29$ & $-0.36$ & $-0.28$ & $-0.0004$ & $0.52$ & $2.3$ & $7.7$ & $8.2$ & $9.2$\\
+in the detector on the left & 0.020 & 0.030 & 0.057 & 0.093 & 0.130 & 0.193 & 0.242 & 0.233 & 0.266\\
+(left $-$ right) $\times10^{3}$ & $-0.28$ & $-0.34$ & $-0.26$ & $0.03$ & $0.55$ & $2.3$ & $7.5$ & $7.8$ & $9.0$\\
 asymmetry & $-0.7\%$ & $-0.6\%$ & $-0.2\%$ & $0.0\%$ & $0.2\%$ & $0.6\%$ & $1.6\%$ & $1.7\%$ & $1.7\%$\\
 \bottomrule
 \end{tabular}
@@ -507,9 +508,9 @@ asymmetry & $-0.7\%$ & $-0.6\%$ & $-0.2\%$ & $0.0\%$ & $0.2\%$ & $0.6\%$ & $1.6\
 \toprule
 $c$ at depth 36 & 20 & 14.1 & 10 & 7.1 & 5\\
 \midrule
-asymmetry & $0.58\%$ & $1.12\%$ & $1.74\%$ & $0.29\%$ & $-1.78\%$\\
-(left $-$ right) $\times\,c^2$ & 1.10 & 1.06 & 0.82 & 0.06 & $-0.15$\\
-the same with no well & $-0.033$ & $-0.031$ & $-0.029$ & $-0.025$ & $-0.019$\\
+asymmetry & $0.58\%$ & $1.10\%$ & $1.71\%$ & $0.24\%$ & $-1.67\%$\\
+(left $-$ right) $\times\,c^2$ & 1.07 & 1.02 & 0.78 & 0.05 & $-0.14$\\
+the same with no well & $-0.032$ & $-0.030$ & $-0.028$ & $-0.024$ & $-0.019$\\
 largest $P_-$ during the run & $1\times10^{-7}$ & $9\times10^{-7}$ & $5\times10^{-6}$ & $2\times10^{-5}$ & $6\times10^{-5}$\\
 \bottomrule
 \end{tabular}
@@ -519,9 +520,9 @@ largest $P_-$ during the run & $1\times10^{-7}$ & $9\times10^{-7}$ & $5\times10^
 \begin{enumerate}
 \item A narrow well sends spin up and spin down to the two sides unequally, with nothing about spin--orbit
 coupling in the code.
-\item With no well at all the slab already counts unequally (first column): the packet sits off its axis by
-\eqref{eq:shift}, to opposite sides for the two spins, and the slab holds its tail. This offset, not scattering, is
-what the shallow wells show; the zero at depth 4.5 is where the two cancel, not an absence of the effect. The
+\item With no well at all the detector already counts unequally (first column): the packet sits off its axis by
+\eqref{eq:shift}, to opposite sides for the two spins, and the detector holds its tail. This offset, not scattering, is
+what the shallow wells show; the zero near depth 4.5 is where the two cancel, not an absence of the effect. The
 scattering takes over above depth 6 and saturates at about $1.7\%$ (left $-$ right near $0.008$, thirty times the
 offset). This detector cannot resolve the scattering asymmetry of a shallow well.
 \item For large $c$ the difference times $c^2$ tends to a constant: the origin is the ordinary $1/c^2$ coupling.
@@ -729,8 +730,8 @@ run (\texttt{configs/}) & quantity & Dirac & Schr\"odinger\\
 \midrule
 \texttt{free}: at rest, $\sigma=1.5$ & width at $t=20$ & $6.833277$ & $6.833333$\\
 \texttt{moving}: $k_0=1$ & velocity & $0.9999645$ & $1$\\
-\texttt{barrier}: smooth, $V_0=0.6$ & passed & $0.407749$ & $0.407758$\\
-\texttt{square}: square, $V_0=0.6$ & passed & $0.318353$ & $0.318362$\\
+\texttt{barrier}: smooth, $V_0=0.6$ & passed & $0.407322$ & $0.407331$\\
+\texttt{square}: square, $V_0=0.6$ & passed & $0.318219$ & $0.318228$\\
 \texttt{fast}: $\hbar k_0=mc$, $\sigma=0.05$ & velocity & $96.71$ & $137.04$\\
  & width at $t=0.012$ & $0.0658$ & $0.1300$\\
  & kinetic energy & $7796$ & $9439$\\
@@ -861,8 +862,8 @@ $\Delta t/2$. An absorbing potential that is the same everywhere commutes with t
 $\exp[-(2/\hbar)\!\int W\,dt]$ to $2\times10^{-15}$ and the norm plus \texttt{absorbed} is one to $2\times10^{-15}$.
 
 \noindent\emph{A wall and an absorber.} \texttt{configs/wall.cfg} is the step of \texttt{configs/klein.cfg}
-($60000=3.2\,\mc$ high) as a scalar term: during the reflection at most $0.002$ of the packet is inside it, the
-decaying tail, and at the end $8\times10^{-14}$, with $P_-=10^{-14}$, where the electrostatic step lets in
+($60000=3.2\,\mc$ high) as a scalar term: during the reflection at most $0.003$ of the packet is inside it, the
+decaying tail, and at the end $9\times10^{-14}$, with $P_-=10^{-14}$, where the electrostatic step lets in
 $0.469$. \texttt{configs/absorber.cfg} puts an absorbing layer where the periodic box closes on itself, of
 height $3$ for a kinetic energy of $4.5$ and with edges $3$ wide: the norm falls to $9\times10^{-8}$ instead of
 the packet coming back in at the other side, and the norm plus \texttt{absorbed} stays one to $5\times10^{-14}$
@@ -872,6 +873,20 @@ $e^{-W\Delta t/\hbar}$ itself, it differed from that by the rounding of $d$, the
 drifted: to $-8\times10^{-13}$ in the first $1.2\times10^5$ of these steps. A layer absorbs when its height is
 about the kinetic energy and its edge several
 wavelengths wide; much lower it is passed, much sharper it reflects. The energy filter takes no absorber.
+
+\noindent\textbf{The detector.}\label{par:detector} A detector is a function $D(\vect r)$, one inside it and zero outside, with a
+smooth edge. It is given as a term is, by a shape of the program and its parameters, which may follow laws of time,
+but the equation does not contain it: it is the weight with which a point counts. From $\partial_t\rho=-\nabla\!\cdot\!\vect j$,
+\begin{equation}
+\langle D\rangle=\int D\,\Psi^\dagger\Psi,\qquad \langle D\,\vect\Sigma\rangle,\qquad
+\frac{d}{dt}\langle D\rangle=\int\nabla D\cdot\vect j=\langle\nabla D\cdot c\,\vect\alpha\rangle
+\end{equation}
+are the probability inside, its spin, and what comes in, for a detector that stands still. There are no faces: the
+current is taken where $\nabla D$ is. For a smooth $D$ the sums over the grid are the integrals to the last digits:
+behind the barrier of Test 6 the probability inside is the same on $256$ and on $512$ points to $10^{-14}$, and the
+integral of the flux over the time is the change of it to $3\times10^{-13}$. An edge has to span two grid points or more. For the
+Schr\"odinger equation the velocity $\vect p/m$ is changed by every factor of $V$, and the last agreement is of the order
+of the step: it falls by $4.00$ on halving $\Delta t$.
 
 The first-order spin precession \eqref{eq:omega} (columns \texttt{rate}, \texttt{first}) is taken with $V-S$ in
 place of $V$. The spin--orbit term of \eqref{eq:pauli} comes from the lower components, which have the rest
@@ -931,7 +946,7 @@ $\Delta t$: the free motion is the same for both observers, and each factor of $
 at that moment. On the periodic grid it is exact when $mv/\hbar$ is a wavevector of the grid: with the one step
 $\Delta t=0.05$ in both runs the densities differ by $5\times10^{-14}$, integrated over the box (at $c=10$, on which the density does not depend). In \texttt{configs/moving\_barrier.cfg},
 which is \texttt{configs/square.cfg} seen by the observer moving with the packet, the part that has passed is
-$0.31836188$ against $0.31836174$.
+$0.31822764$ against $0.31822757$.
 
 The energy is no longer conserved, $d\langle H\rangle/dt=\langle\partial V/\partial t\rangle$: a potential that
 changes does work on the electron. In that run it rises from $0.0556$ to $1.158012$, which is the energy of the
@@ -1040,7 +1055,7 @@ on. Before that a Zitterbewegung of up to a quarter of the largest difference is
 $t=0$, the packet being made of positive-energy solutions of $T$ and placed on the slope of the well. At the end of
 the run, the packet still on the other slope, the difference is $0.13\%$ of $\langle v_y\rangle$: the $0.1\%$ of the
 first paragraph of this Step. The shift $\langle y\rangle$ at the end
-differs by $2.2\times10^{-9}$ of itself and the spin in the detector by $4\times10^{-10}$.
+differs by $2.3\times10^{-9}$ of itself and the spin in the detector by $3\times10^{-11}$.
 
 The series~\eqref{eq:shadow} is in powers of $\Delta t$ times the energies of the problem, $2\mc$ among them:
 \eqref{eq:shadowD} holds for a step that resolves the gap, as the rule makes it. \texttt{barrier.cfg} as shipped has
@@ -1247,7 +1262,8 @@ kernels, densities, free propagator vs explicit matrices and a Taylor series & $
 free packet: velocity, displacement, width law, transverse spin & $10^{-12}$ or better\\
 Zitterbewegung formulas, three periods & $10^{-15}$ of the amplitude\\
 split operator on a barrier at $c=10$: error on halving $\Delta t$ & falls by $4.07$\\
-current through a detector plane vs probability arrived & $10^{-5}$, falling as $h^2$\\
+flux into a detector, integrated, vs the probability inside & $3\times10^{-13}$\\
+half of a packet on the edge of a detector, between grid points & $2\times10^{-10}$\\
 sideways shift \eqref{eq:shift}; mean spin of a free packet & $10^{-15}$\\
 the same shift with the tail of the packet at the far side of the box & $0.4\%$ of the jump term\\
 $J=L+\Sigma/2$ in free flight and in a round well & $10^{-13}$\\
@@ -1263,7 +1279,7 @@ initial condition: $P_-$, mean spin, $\langle T\rangle$ for random amplitudes vs
 1D, spin up: weight of $\psi_2$ and $\psi_4$ after a barrier & exactly $0$\\
 Schr\"odinger: free packet vs the closed-form Gaussian & $2\times10^{-13}$\\
 Schr\"odinger: splitting error and energy error on halving $\Delta t$ & fall by $4.0000$\\
-Schr\"odinger current: detector vs probability arrived; $\int\vect j$ vs $\langle\vect v\rangle$ & $10^{-5}$ ($h^2$); $10^{-14}$\\
+Schr\"odinger current: flux into a detector vs the probability inside; $\int\vect j$ vs $\langle\vect v\rangle$ & falls by $4.00$; $10^{-14}$\\
 Dirac current of a packet at rest vs the spin current & $2\times10^{-4}$ at $c=40$, as $1/c^2$\\
 Dirac $-$ Schr\"odinger on halving $1/c$ (mean position, transmission) & $3.86$, $3.96$; $4.04$, $4.01$\\
 Dirac / Schr\"odinger for momenta $0.01$--$3\,mc$: velocity, spreading, kinetic energy vs \eqref{eq:ratios}

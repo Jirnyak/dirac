@@ -40,7 +40,7 @@ both() {
 
 both free free
 both moving moving
-both barrier barrier --probe-axis z --probe-lo 3 --probe-hi 40
+both barrier barrier --probe slab height=1 w=0.15 axis=z s0=21.5 len=37
 both square square
 both fast fast
 both fast_barrier fast_barrier

@@ -17,10 +17,11 @@
 //                  pot = gauss height=-9 w=1                  --pot gauss height=-9 w=1
 //                  vary = s0 line rate=-1                     --vary s0 line rate=-1
 //                  absorb = slab height=3 s0=30 len=8         --absorb slab height=3 s0=30 len=8
+//                  probe = slab height=1 s0=10 len=5          --probe slab height=1 s0=10 len=5
 // `pot` may be repeated; the terms add up, and `pot = none` forgets those given
 // so far. `pot` adds a term to the electrostatic potential V; `scalar` and
-// `absorb` add one to the other parts of the local term (the list kParts,
-// potential.hpp), each with its own `none`.
+// `absorb` add one to the other parts of the local term, `probe` one to the weight of the
+// detector (the list kParts, potential.hpp), each with its own `none`.
 // `vary` makes a parameter of the term above it follow a law of time
 // (the list kLaws, laws.hpp); it may be repeated, and `vary = none` forgets the
 // laws of that term. `plus` adds a packet: the initial wave function is the sum of the
@@ -61,9 +62,6 @@ struct Config {
     double filter_tau;
     int filter_passes;
     double filter_at;  // NaN: the mean energy of the state itself
-    int probe_axis;    // 0 off, 1 x, 2 y, 3 z
-    double probe_lo;
-    double probe_hi;
     double origin[3];
     char series[kTextLen];
     char snap[kTextLen];
@@ -123,18 +121,13 @@ constexpr int choice_index(const char* choices, const char* word) {
 }
 
 // The words of the parameters that are a choice. A choice is stored as the
-// place of its word, and the code names those places (kDirac, kEnergy, the
-// axis of the detector plus one): the compiler holds the two together.
+// place of its word, and the code names those places (kDirac, kEnergy): the compiler holds the two together.
 inline constexpr char kEquationWords[] = "dirac|schroedinger";
 inline constexpr char kBasisWords[] = "components|energy";
-inline constexpr char kProbeAxisWords[] = "off|x|y|z";
 static_assert(choice_index(kEquationWords, "dirac") == kDirac && choice_index(kEquationWords, "schroedinger") == kSchroedinger,
               "the words of `equation` stand in the order of kDirac, kSchroedinger");
 static_assert(choice_index(kBasisWords, "components") == kComponents && choice_index(kBasisWords, "energy") == kEnergy,
               "the words of `basis` stand in the order of kComponents, kEnergy");
-static_assert(choice_index(kProbeAxisWords, "off") == 0 && choice_index(kProbeAxisWords, "x") == 1
-              && choice_index(kProbeAxisWords, "y") == 2 && choice_index(kProbeAxisWords, "z") == 3,
-              "probe_axis is 0 for no detector and otherwise the axis plus one");
 
 struct ParDesc {
     const char* name;
@@ -164,9 +157,6 @@ inline const ParDesc kParams[] = {
      "0: off; otherwise first keep the part of the packet within hbar/tau of its mean energy"},
     {"filter_passes", "prepare", ParKind::Int, DIRAC_AT(filter_passes), nullptr, "number of filter passes (8 tau each)"},
     {"filter_at", "prepare", ParKind::OptReal, DIRAC_AT(filter_at), nullptr, "centre of the first pass; auto: own mean energy"},
-    {"probe_axis", "detector", ParKind::Choice, DIRAC_AT(probe_axis), kProbeAxisWords, "detector slab across this axis"},
-    {"probe_lo", "detector", ParKind::Real, DIRAC_AT(probe_lo), nullptr, "the slab is probe_lo <= coordinate < probe_hi"},
-    {"probe_hi", "detector", ParKind::Real, DIRAC_AT(probe_hi), nullptr, ""},
     {"origin", "observe", ParKind::Vec3, DIRAC_AT(origin), nullptr, "point about which the orbital momentum is taken"},
     {"series", "output", ParKind::Text, DIRAC_AT(series), nullptr, "time series as CSV (empty: standard output)"},
     {"snap", "output", ParKind::Text, DIRAC_AT(snap), nullptr,
@@ -485,8 +475,6 @@ inline bool config_check(const Config& c, char why[kTextLen]) {
     else if (!(c.filter_tau >= 0.0) || c.filter_passes < 1) w = "filter_tau must not be negative and filter_passes at least 1";
     else if (c.filter_tau > 0.0 && config_varies(c)) w = "the energy filter takes a potential that does not change in time";
     else if (c.filter_tau > 0.0 && config_has_part(c, kPartW)) w = "the energy filter takes a potential that absorbs nothing";
-    else if (c.probe_axis != 0 && !(c.probe_lo < c.probe_hi)) w = "the detector needs probe_lo < probe_hi";
-    else if (c.probe_axis != 0 && c.n[c.probe_axis - 1] == 1) w = "the detector axis is switched off";
     else w = grid_check(c.n, c.L);
     if (w != nullptr) {
         std::snprintf(why, kTextLen, "%s", w);

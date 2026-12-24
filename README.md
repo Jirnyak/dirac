@@ -67,9 +67,7 @@ which override the file:
     pot = gauss height=-0.1 w=1.5   # a term of the potential; repeat to add terms
     span = 6                        # total time
     rows = 60                       # output rows
-    probe_axis = y                  # a detector slab, 3 <= y < 8
-    probe_lo = 3
-    probe_hi = 8
+    probe = slab height=1 w=1 axis=y s0=5.5 len=5   # a detector: any shape, 1 inside, 0 outside
 
 The time series goes to stdout as CSV (or to the file named by `series`);
 `snap` names a file for the final density, current, spin density and potential
@@ -239,7 +237,7 @@ the local term as `V - S`, so a scalar potential turns the spin the opposite
 way to an electrostatic one of the same shape, and `V = S` not at all.
 
 `configs/wall.cfg` is the step of `klein.cfg` as a scalar term: nothing
-enters (`8e-14` against `0.469`). `configs/absorber.cfg` puts an absorbing
+enters (`9e-14` against `0.469`). `configs/absorber.cfg` puts an absorbing
 layer where the periodic box closes on itself: the packet leaves instead of
 coming back in at the other side, `norm = 9e-8` at the end with
 `norm + absorbed = 1` to `5e-14`.
@@ -277,7 +275,7 @@ potential of the moment shown.
 `configs/moving_barrier.cfg` is `square.cfg` seen by an observer who moves
 with the packet: the packet is at rest and the barrier comes at it. By
 Galilean invariance the Schroedinger density is the same, moved; the part
-that has passed is `0.3184` in both runs. For the Dirac equation a moving
+that has passed is `0.3182` in both runs. For the Dirac equation a moving
 scalar potential alone is a model and not the same experiment in motion: a
 moving charge also makes a vector potential, which this program does not have.
 
@@ -341,7 +339,7 @@ Every output row carries (columns are named in the first line of the CSV):
 | `soc_factor` | relativistic reduction of the spin-orbit coefficient for the momenta present |
 | `n1 n2 n3 n4` | weight of each of the four components; they add up to 1, and `n3 + n4` is the weight of the lower ones |
 | `p_minus` | weight of negative-energy solutions: the one-electron reading holds while it is small |
-| `probe_norm`, `probe_s*`, `flux_lo`, `flux_hi` | the detector slab: probability inside, spin inside, current through its two faces |
+| `probe_norm`, `probe_s*`, `probe_flux` | the detector, a weight `D` that nothing feels: the probability inside `<D>`, its spin `<D Sigma>`, and what comes in, `<grad D . v>`, which is the rate of change of `probe_norm` while the detector stands still. Its edge is part of it: give it two grid spacings or more |
 
 `filter_tau` first turns the packet into a stationary state of the potential
 (its part within `hbar / filter_tau` of its own mean energy), using only the

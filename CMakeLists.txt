@@ -43,12 +43,12 @@ add_test(NAME dirac_sim_free
 add_test(NAME dirac_sim_potential
     COMMAND dirac_sim --n 32 32 1 --L 16 16 1 --c 5 --pot gauss height=-9 w=1
             --packet ring w=0.4 M=1 --filter-tau 0.5 --filter-passes 1
-            --probe-axis x --probe-lo 2 --probe-hi 6 --span 0.05 --rows 2)
+            --probe slab height=1 w=1 axis=x s0=4 len=4 --span 0.05 --rows 2)
 # The same system by the Schroedinger equation, and a spinor with all four
 # amplitudes given, the lower components of Psi among them.
 add_test(NAME dirac_sim_schroedinger
     COMMAND dirac_sim --equation schroedinger --n 32 32 1 --L 16 16 1 --pot gauss height=-9 w=1
-            --k0 1 0 0 --spinor 1 i 0 0 --probe-axis x --probe-lo 2 --probe-hi 6 --span 0.05 --rows 2)
+            --k0 1 0 0 --spinor 1 i 0 0 --probe slab height=1 w=1 axis=x s0=4 len=4 --span 0.05 --rows 2)
 add_test(NAME dirac_sim_spinor
     COMMAND dirac_sim --n 1 1 64 --L 1 1 40 --c 10 --spinor 1 -0.5i 0.25+0.5i 0 --basis components
             --pot gauss height=1 w=1 --span 0.1 --rows 2)

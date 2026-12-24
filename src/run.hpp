@@ -41,7 +41,7 @@ namespace dirac {
 //   soc_factor  relativistic reduction of the spin-orbit coefficient for the momenta present
 //   n1..n4   weight of each of the four components; they add up to 1 (n3 + n4: the lower ones)
 //   p_minus  weight of negative-energy solutions
-//   probe_*, flux_*  the detector slab (zero when it is off)
+//   probe_*  the detector D: the probability inside, its spin, the current that comes in (zero without one)
 //   absorbed  the part of the norm taken by the absorbing potential so far: norm + absorbed
 //             stays at the norm of the start (zero without an absorbing part)
 // turn_* and first_* are accumulated from one row to the next.
@@ -50,16 +50,16 @@ inline const char* const kColumns[] = {
     "vx", "vy", "vz", "sx", "sy", "sz", "mx", "my", "mz", "lx", "ly", "lz",
     "rate_x", "rate_y", "rate_z", "turn_x", "turn_y", "turn_z", "first_x", "first_y", "first_z",
     "soc_factor", "n1", "n2", "n3", "n4", "p_minus",
-    "probe_norm", "probe_sx", "probe_sy", "probe_sz", "flux_lo", "flux_hi", "absorbed",
+    "probe_norm", "probe_sx", "probe_sy", "probe_sz", "probe_flux", "absorbed",
 };
 constexpr int kNumColumns = static_cast<int>(sizeof(kColumns) / sizeof(kColumns[0]));
 
 // Local quantities on the grid, in order: probability density, probability
 // current density, spin density (units of hbar/2), the density of each of the
 // four components (rho = rho1 + rho2 + rho3 + rho4), then the parts of the local
-// term in the order of kParts: V, S, W.
+// term in the order of kParts: V, S, W, D.
 inline constexpr const char* kFields[] = {"rho", "jx", "jy", "jz", "sx", "sy", "sz", "rho1", "rho2",
-                                        "rho3", "rho4", "V",  "S",  "W"};
+                                        "rho3", "rho4", "V",  "S",  "W",  "D"};
 constexpr int kNumFields = static_cast<int>(sizeof(kFields) / sizeof(kFields[0]));
 constexpr int kFieldJ = 1;     // where jx, sx, rho1 and V stand in kFields
 constexpr int kFieldSpin = 4;
@@ -69,7 +69,7 @@ static_assert(same_text(kFields[kFieldJ], "jx") && same_text(kFields[kFieldSpin]
               && same_text(kFields[kFieldV], "V") && kFieldV + kNumParts == kNumFields,
               "kFieldJ, kFieldSpin, kFieldComp and kFieldV are where jx, sx, rho1 and V stand in kFields");
 static_assert(same_text(kFields[kFieldV + kPartV], kParts[kPartV].symbol) && same_text(kFields[kFieldV + kPartS], kParts[kPartS].symbol)
-              && same_text(kFields[kFieldV + kPartW], kParts[kPartW].symbol),
+              && same_text(kFields[kFieldV + kPartW], kParts[kPartW].symbol) && same_text(kFields[kFieldV + kPartD], kParts[kPartD].symbol),
               "the last fields are the parts of the local term, in the order of kParts");
 
 struct Run {
@@ -457,10 +457,8 @@ inline void run_sample(Run& r, double row[kNumColumns]) {
 
     const Obs o = observe(r.g, r.M, r.psi);
     ProbeObs q{};
-    if (r.cfg.probe_axis != 0) {
-        const int axis = r.cfg.probe_axis - 1;
-        run_current(r, axis);
-        q = observe_probe(r.g, Probe{axis, r.cfg.probe_lo, r.cfg.probe_hi}, r.psi, r.cur[axis]);
+    if (r.M.part[kPartD] != nullptr) {
+        q = observe_probe(r.g, par, r.fft, r.M.part[kPartD], r.psi, r.work, r.cur[0]);
     }
     to_momentum(r.g, r.fft, r.psi, r.work);
     const KObs k = observe_k(r.g, par, r.work);
@@ -480,7 +478,7 @@ inline void run_sample(Run& r, double row[kNumColumns]) {
         rate[0], rate[1], rate[2], r.meter.turn[0], r.meter.turn[1], r.meter.turn[2],
         r.meter.first[0], r.meter.first[1], r.meter.first[2], k.soc_factor,
         o.comp[0], o.comp[1], o.comp[2], o.comp[3], k.p_minus,
-        q.norm, q.spin[0], q.spin[1], q.spin[2], q.flux_lo, q.flux_hi, r.absorbed};
+        q.norm, q.spin[0], q.spin[1], q.spin[2], q.flux, r.absorbed};
     static_assert(sizeof values / sizeof values[0] == kNumColumns, "run_sample gives one value to every name of kColumns");
     for (int i = 0; i < kNumColumns; ++i) {
         row[i] = values[i];

@@ -350,6 +350,22 @@ inline void position_field(const Grid& g, const double origin[3], double* const 
     }
 }
 
+// The derivative along axis c of the field f, in place, by Fourier transform.
+inline void derivative(const Grid& g, const Fft& fft, int c, cplx* f) {
+    fft_field(g, fft, f, false);
+    for (int iz = 0; iz < g.n[2]; ++iz) {
+        for (int iy = 0; iy < g.n[1]; ++iy) {
+            for (int ix = 0; ix < g.n[0]; ++ix) {
+                const long i = ix + g.stride[1] * iy + g.stride[2] * iz;
+                const int j[3] = {ix, iy, iz};
+                const double k = wavenumber(g, c, j[c]);
+                f[i] = cplx{-k * f[i].im, k * f[i].re};
+            }
+        }
+    }
+    fft_field(g, fft, f, true);
+}
+
 // w = grad (V - S), by Fourier transform; scratch holds one complex field.
 // V - S is the potential of the first-order spin-orbit term. That term comes
 // from the lower components, which have the rest energy -(m c^2 + S) and so
@@ -364,18 +380,7 @@ inline void gradient_field(const Grid& g, const Fft& fft, const LocalTerm& M, cp
         for (long i = 0; i < g.N; ++i) {
             scratch[i] = cplx{(S != nullptr) ? V[i] - S[i] : V[i], 0.0};
         }
-        fft_field(g, fft, scratch, false);
-        for (int iz = 0; iz < g.n[2]; ++iz) {
-            for (int iy = 0; iy < g.n[1]; ++iy) {
-                for (int ix = 0; ix < g.n[0]; ++ix) {
-                    const long i = ix + g.stride[1] * iy + g.stride[2] * iz;
-                    const int j[3] = {ix, iy, iz};
-                    const double k = wavenumber(g, c, j[c]);
-                    scratch[i] = cplx{-k * scratch[i].im, k * scratch[i].re};
-                }
-            }
-        }
-        fft_field(g, fft, scratch, true);
+        derivative(g, fft, c, scratch);
         for (long i = 0; i < g.N; ++i) {
             w[c][i] = scratch[i].re;
         }
@@ -463,55 +468,45 @@ inline void current_density(const Grid& g, const Params& p, const Fft& fft, cons
     }
 }
 
-// A slab lo <= x_axis < hi of the box, used as a detector: how much of the
-// electron is inside, with which spin, and the probability current through
-// its two faces. Then  d(norm)/dt = flux_lo - flux_hi.
-struct Probe {
-    int axis;
-    double lo, hi;
-};
-
+// A detector is a weight D(r), 1 inside it and 0 outside, with an edge the grid holds (two spacings
+// or more in the width of a slab):
+//
+//   norm   < D >            the probability inside
+//   spin   < D Sigma >      its spin
+//   flux   < grad D . v >   what comes in, the current through the edge, which is where grad D is:
+//                           d(norm)/dt = flux for a detector that stands still, since d(rho)/dt = -div j
+//
+// None is divided by the norm of Psi. There are no faces and no nearest points: for a smooth D the
+// sums over the grid are the integrals to the last digits.
 struct ProbeObs {
-    double norm;     // probability inside the slab
-    double spin[3];  // integral of the spin density inside (not divided by norm)
-    double flux_lo;  // current through the lo face, positive along +axis
-    double flux_hi;  // current through the hi face, positive along +axis
+    double norm;
+    double spin[3];
+    double flux;
 };
 
-// jn: the current density of psi along the axis of the slab (current_density).
-// The axis is an active one.
-inline ProbeObs observe_probe(const Grid& g, const Probe& pr, const Field4& psi, const double* jn) {
-    const int ax = pr.axis;
-    const int n = g.n[ax];
-    auto index_of = [&](double x) {
-        const int k = static_cast<int>(std::lround((x + 0.5 * g.L[ax]) / g.h[ax]));
-        return ((k % n) + n) % n;
-    };
-    const int jlo = index_of(pr.lo);
-    const int jhi = index_of(pr.hi);
-    const double dA = g.dV / g.h[ax];
-
+// work and jd are scratch: a four-component field, and the current density along one axis.
+inline ProbeObs observe_probe(const Grid& g, const Params& p, const Fft& fft, const double* D, const Field4& psi,
+                              Field4& work, double* jd) {
     ProbeObs o{};
-    for (int iz = 0; iz < g.n[2]; ++iz) {
-        for (int iy = 0; iy < g.n[1]; ++iy) {
-            for (int ix = 0; ix < g.n[0]; ++ix) {
-                const long i = ix + g.stride[1] * iy + g.stride[2] * iz;
-                const int j[3] = {ix, iy, iz};
-                const int k = j[ax];
-                const Local q = local_densities(psi.c[0][i], psi.c[1][i], psi.c[2][i], psi.c[3][i]);
-                // cells jlo .. jhi-1 (cyclic) are inside
-                const bool inside = (jlo <= jhi) ? (k >= jlo && k < jhi) : (k >= jlo || k < jhi);
-                if (inside) {
-                    o.norm += q.rho * g.dV;
-                    for (int d = 0; d < 3; ++d) {
-                        o.spin[d] += q.s[d] * g.dV;
-                    }
-                }
-                // a face sits half a cell below its index: average the two neighbouring planes
-                const double flux = 0.5 * jn[i] * dA;
-                if (k == jlo || k == (jlo + n - 1) % n) o.flux_lo += flux;
-                if (k == jhi || k == (jhi + n - 1) % n) o.flux_hi += flux;
-            }
+    for (long i = 0; i < g.N; ++i) {
+        const Local q = local_densities(psi.c[0][i], psi.c[1][i], psi.c[2][i], psi.c[3][i]);
+        o.norm += D[i] * q.rho * g.dV;
+        for (int d = 0; d < 3; ++d) {
+            o.spin[d] += D[i] * q.s[d] * g.dV;
+        }
+    }
+    for (int d = 0; d < 3; ++d) {
+        if (g.n[d] == 1) {
+            continue;
+        }
+        current_density(g, p, fft, psi, d, work, jd);
+        cplx* const slope = work.c[0];
+        for (long i = 0; i < g.N; ++i) {
+            slope[i] = cplx{D[i], 0.0};
+        }
+        derivative(g, fft, d, slope);
+        for (long i = 0; i < g.N; ++i) {
+            o.flux += slope[i].re * jd[i] * g.dV;
         }
     }
     return o;

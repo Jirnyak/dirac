@@ -1008,22 +1008,19 @@ void image_paint(App& app, Image& im, const double* values, double scale, bool p
     im.polarity = polarity;
 }
 
-// The detector slab, if it crosses the picture: its two faces, the first one named.
-void draw_detector(const Status& st, const int axis[2], int ndim) {
-    if (st.cfg.probe_axis == 0) {
-        return;
-    }
-    const double faces[2] = {st.cfg.probe_lo, st.cfg.probe_hi};
+// The detector on a line: where its weight passes one half, the first place named.
+void draw_detector(const App& app, const double* D) {
     const ImPlotRect seen = ImPlot::GetPlotLimits();
     const float half = 0.5f * ImGui::CalcTextSize("detector").x + 6.0f;
-    for (int k = 0; k < ndim; ++k) {
-        if (st.cfg.probe_axis - 1 == axis[k]) {
-            ImPlot::SetNextLineStyle(rgb(kInkMuted), 1.0f);
-            ImPlot::PlotInfLines("##detector", faces, 2, k == 0 ? 0 : ImPlotInfLinesFlags_Horizontal);
-            // the label stands at the edge of the plot: were it fitted, the scale would grow every frame
-            if (k == 0) ImPlot::PlotText("detector", faces[0], seen.Y.Max, ImVec2(half, 12.0f), ImPlotItemFlags_NoFit);
-            else ImPlot::PlotText("detector", seen.X.Min, faces[0], ImVec2(half, -10.0f), ImPlotItemFlags_NoFit);
-        }
+    bool named = false;
+    for (int i = 1; i < app.nu; ++i) {
+        if ((D[i - 1] < 0.5) == (D[i] < 0.5)) continue;
+        const double at = app.coords[i - 1] + (app.coords[i] - app.coords[i - 1]) * (0.5 - D[i - 1]) / (D[i] - D[i - 1]);
+        ImPlot::SetNextLineStyle(rgb(kInkMuted), 1.0f);
+        ImPlot::PlotInfLines("##detector", &at, 1);
+        // the label stands at the edge of the plot: were it fitted, the scale would grow every frame
+        if (!named) ImPlot::PlotText("detector", at, seen.Y.Max, ImVec2(half, 12.0f), ImPlotItemFlags_NoFit);
+        named = true;
     }
 }
 
@@ -1249,8 +1246,8 @@ void panel_picture(App& app, const Status& st, const ImVec2& pos, const ImVec2& 
         ImGui::TextDisabled("filter in progress");
     }
 
-    // everything but the density and the densities of the components has a sign
-    const bool polarity = app.field != 0 && !(app.field >= kFieldComp && app.field < kFieldV);
+    // everything but the density, the densities of the components and the detector has a sign
+    const bool polarity = app.field != 0 && app.field != kFieldV + kPartD && !(app.field >= kFieldComp && app.field < kFieldV);
     const float strip = ImGui::GetFrameHeightWithSpacing();  // kept free under the picture for the film
     // the picture takes the room above the film, or shares it with the components:
     // a line has them under it, a plane beside it
@@ -1280,7 +1277,7 @@ void panel_picture(App& app, const Status& st, const ImVec2& pos, const ImVec2& 
         bool has[kNumParts];
         int nparts = 0, only = kPartV;
         for (int k = 0; k < kNumParts; ++k) {
-            has[k] = config_has_part(st.cfg, k);
+            has[k] = k != kPartD && config_has_part(st.cfg, k);  // nothing feels the detector
             if (has[k]) {
                 ++nparts;
                 only = k;
@@ -1296,7 +1293,7 @@ void panel_picture(App& app, const Status& st, const ImVec2& pos, const ImVec2& 
             if (ImPlot::BeginPlot("##field", ImVec2(-1.0f, 0.0f), overlays > 0 ? 0 : ImPlotFlags_NoLegend)) {
                 ImPlot::SetupAxes(with_v ? nullptr : xlabel, kFields[app.field], fit | (with_v ? ImPlotAxisFlags_NoTickLabels : 0), fit);
                 draw_lines(app, at, overlays, app.field, app.values);
-                draw_detector(st, app.axis, 1);
+                draw_detector(app, app.profile + static_cast<long>(kPartD) * app.nu);
                 ImPlot::EndPlot();
             }
             if (with_v && ImPlot::BeginPlot("##potential", ImVec2(-1.0f, 0.0f), nparts > 1 ? 0 : ImPlotFlags_NoLegend)) {
@@ -1328,7 +1325,6 @@ void panel_picture(App& app, const Status& st, const ImVec2& pos, const ImVec2& 
                               ImPlotFlags_Equal | ImPlotFlags_NoLegend)) {
             ImPlot::SetupAxes(xlabel, ylabel, ImPlotAxisFlags_NoGridLines, ImPlotAxisFlags_NoGridLines);
             draw_plane(app, st, app.image, app.values, kFields[app.field]);
-            draw_detector(st, app.axis, 2);
             ImPlot::EndPlot();
         }
         ImGui::SameLine();
