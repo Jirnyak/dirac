@@ -39,37 +39,37 @@ target_link_libraries(dirac_norm PRIVATE dirac_flags)
 # The program itself: a free run, a run with potential, ring current, filter
 # and detector, and a refusal of input that cannot be simulated.
 add_test(NAME dirac_sim_free
-    COMMAND dirac_sim --n 1 1 64 --L 1 1 40 --span 0.2 --rows 2)
+    COMMAND dirac_sim --basis energy --n 1 1 64 --L 1 1 40 --span 0.2 --rows 2)
 add_test(NAME dirac_sim_potential
-    COMMAND dirac_sim --n 32 32 1 --L 16 16 1 --c 5 --pot gauss height=-9 w=1
+    COMMAND dirac_sim --basis energy --n 32 32 1 --L 16 16 1 --c 5 --pot gauss height=-9 w=1
             --packet ring w=0.4 M=1 --filter-tau 0.5 --filter-passes 1
             --probe slab height=1 w=1 axis=x s0=4 len=4 --span 0.05 --rows 2)
 # The same system by the Schroedinger equation, and a spinor with all four
 # amplitudes given, the lower components of Psi among them.
 add_test(NAME dirac_sim_schroedinger
-    COMMAND dirac_sim --equation schroedinger --n 32 32 1 --L 16 16 1 --pot gauss height=-9 w=1
+    COMMAND dirac_sim --basis energy --equation schroedinger --n 32 32 1 --L 16 16 1 --pot gauss height=-9 w=1
             --k0 1 0 0 --spinor 1 i 0 0 --probe slab height=1 w=1 axis=x s0=4 len=4 --span 0.05 --rows 2)
 add_test(NAME dirac_sim_spinor
     COMMAND dirac_sim --n 1 1 64 --L 1 1 40 --c 10 --spinor 1 -0.5i 0.25+0.5i 0 --basis components
             --pot gauss height=1 w=1 --span 0.1 --rows 2)
 # The other parts of the local term: a scalar hill that moves and an absorbing layer.
 add_test(NAME dirac_sim_local_term
-    COMMAND dirac_sim --n 1 1 64 --L 1 1 40 --c 10 --k0 0 0 1 --scalar gauss height=2 w=1 z0=3
+    COMMAND dirac_sim --basis energy --n 1 1 64 --L 1 1 40 --c 10 --k0 0 0 1 --scalar gauss height=2 w=1 z0=3
             --vary z0 line rate=-1 --absorb slab height=1 w=2 s0=20 len=6 --span 0.2 --rows 2)
 # A potential that depends on time: a slab that moves while its height is switched on.
 add_test(NAME dirac_sim_varying_potential
-    COMMAND dirac_sim --n 1 1 64 --L 1 1 40 --c 10 --k0 0 0 1 --pot slab height=1 w=1 len=4 s0=5
+    COMMAND dirac_sim --basis energy --n 1 1 64 --L 1 1 40 --c 10 --k0 0 0 1 --pot slab height=1 w=1 len=4 s0=5
             --vary s0 line rate=-1 --vary height ramp to=0.5 T=0.1 --span 0.2 --rows 2)
 add_test(NAME dirac_norm_budget
-    COMMAND dirac_norm budget --n 1 1 64 --L 1 1 40 --c 10 --k0 0 0 1 --pot slab height=1 w=1 len=4 --span 0.2 --rows 2)
+    COMMAND dirac_norm budget --basis energy --n 1 1 64 --L 1 1 40 --c 10 --k0 0 0 1 --pot slab height=1 w=1 len=4 --span 0.2 --rows 2)
 add_test(NAME dirac_norm_ensemble
-    COMMAND dirac_norm ensemble --n 1 1 64 --L 1 1 40 --c 10 --k0 0 0 1 --pot slab height=1 w=1 len=4 --span 0.2 --rows 2)
+    COMMAND dirac_norm ensemble --basis energy --n 1 1 64 --L 1 1 40 --c 10 --k0 0 0 1 --pot slab height=1 w=1 len=4 --span 0.2 --rows 2)
 # The same for a local term with every part, one of them moving.
 add_test(NAME dirac_norm_budget_local_term
-    COMMAND dirac_norm budget --n 1 1 64 --L 1 1 40 --c 10 --k0 0 0 1 --pot slab height=1 w=1 len=4
+    COMMAND dirac_norm budget --basis energy --n 1 1 64 --L 1 1 40 --c 10 --k0 0 0 1 --pot slab height=1 w=1 len=4
             --scalar gauss height=2 w=1 z0=3 --vary z0 line rate=-1 --absorb slab height=1 w=2 s0=20 len=6 --span 0.2 --rows 2)
 add_test(NAME dirac_norm_ensemble_local_term
-    COMMAND dirac_norm ensemble --n 1 1 64 --L 1 1 40 --c 10 --k0 0 0 1 --pot slab height=1 w=1 len=4
+    COMMAND dirac_norm ensemble --basis energy --n 1 1 64 --L 1 1 40 --c 10 --k0 0 0 1 --pot slab height=1 w=1 len=4
             --scalar gauss height=2 w=1 z0=3 --vary z0 line rate=-1 --absorb slab height=1 w=2 s0=20 len=6 --span 0.2 --rows 2)
 set_tests_properties(dirac_sim_free dirac_sim_potential dirac_sim_schroedinger dirac_sim_spinor
     dirac_sim_varying_potential dirac_sim_local_term dirac_norm_budget dirac_norm_ensemble
@@ -89,7 +89,7 @@ endforeach()
 # then prints as the configuration of the run (a pattern that must be there, and
 # one that must not).
 function(dirac_reads name present absent)
-    add_test(NAME reads_${name} COMMAND dirac_sim --n 32 32 1 --L 16 16 1 --c 10 --span 0 ${ARGN})
+    add_test(NAME reads_${name} COMMAND dirac_sim --basis energy --n 32 32 1 --L 16 16 1 --c 10 --span 0 ${ARGN})
     set_tests_properties(reads_${name} PROPERTIES PASS_REGULAR_EXPRESSION "${present}")
     if(absent)
         set_tests_properties(reads_${name} PROPERTIES FAIL_REGULAR_EXPRESSION "${absent}")
@@ -106,16 +106,20 @@ dirac_reads(a_term_in_the_part_its_line_names "pot = gauss height=1[^\n]*\n# sca
 dirac_reads(pot_none_and_no_other_part "scalar = gauss height=2[^\n]*\n# absorb = gauss height=3" "# pot = "
     --pot gauss height=1 --scalar gauss height=2 --absorb gauss height=3 --pot none)
 dirac_reads(packet_lines_on_the_last_packet "r0 = 0 0 -5\n# k0 = 0 0 0\n# spinor = 1 0 0 0\n# basis = energy\n# plus = ring w=0.5[^\n]*\n# r0 = 1 2 3\n# k0 = 0 0 0\n# spinor = 0 1i 0 0" ""
-    --packet gauss wx=1 --r0 0 0 -5 --plus ring w=0.5 --r0 1 2 3 --spinor 0 i 0 0)
+    --packet gauss wx=1 --r0 0 0 -5 --plus ring w=0.5 --basis components --r0 1 2 3 --spinor 0 i 0 0)
 dirac_reads(plus_none_keeps_the_first_packet "r0 = 0 0 -5" "# plus = "
     --r0 0 0 -5 --plus ring w=0.5 --plus gauss --plus none)
 dirac_reads(the_letter_of_an_axis "pot = slab height=1 w=1 axis=x" "" --pot slab height=1 axis=x)
 
 # What the program refuses, one line each, with the reason it must give.
 function(dirac_refuses name reason)
-    add_test(NAME refuses_${name} COMMAND dirac_sim --n 1 1 64 --L 1 1 20 --c 10 --span 0.1 --rows 2 ${ARGN})
+    add_test(NAME refuses_${name} COMMAND dirac_sim --basis energy --n 1 1 64 --L 1 1 20 --c 10 --span 0.1 --rows 2 ${ARGN})
     set_tests_properties(refuses_${name} PROPERTIES PASS_REGULAR_EXPRESSION "${reason}")
 endfunction()
+# four numbers without a basis are not a state, of a packet that is added either
+add_test(NAME refuses_four_numbers_of_nothing COMMAND dirac_sim --spinor 1 0 0 0 --span 0)
+set_tests_properties(refuses_four_numbers_of_nothing PROPERTIES PASS_REGULAR_EXPRESSION "packet 1 'gauss': the spinor is four numbers")
+dirac_refuses(an_added_packet_without_a_basis "packet 2 'gauss': the spinor is four numbers" --plus gauss)
 dirac_refuses(a_ring_current_on_a_line "a ring current needs the x and y axes" --packet ring)
 dirac_refuses(four_components_for_schroedinger "has two components" --equation schroedinger --spinor 1 0 1 0)
 dirac_refuses(a_schroedinger_particle_without_mass "divides by the mass" --equation schroedinger --m 0)

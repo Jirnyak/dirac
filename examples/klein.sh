@@ -18,7 +18,7 @@
 #   w/lc       width of the step in Compton lengths hbar / m c
 #   passed     probability inside the step, Dirac equation
 #   exact      the closed form, averaged over the packet
-#   p_minus    weight of negative-energy solutions at the end
+#   P_minus    weight of negative-energy solutions at the end, e3 + e4
 # and the same run by the Schroedinger equation, which reflects everything.
 #
 # Usage: examples/klein.sh                 (from the top of the repository)
@@ -39,7 +39,7 @@ done
 "$SIM" "$CFG" --equation schroedinger --series "$OUT/klein_schroedinger.csv" 2> "$OUT/klein_schroedinger.log" &
 wait
 
-printf '%-7s %8s %10s %10s %10s %10s\n' w w/lc passed exact difference p_minus
+printf '%-7s %8s %10s %10s %10s %10s\n' w w/lc passed exact difference P_minus
 for f in $LIST; do
     w=${f%%:*}
     awk -F, -v w="$w" '
@@ -58,9 +58,9 @@ for f in $LIST; do
                 num += g * T(k); den += g
             }
             exact = num / den
-            printf "%-7s %8.3f %10.6f %10.6f %10.1e %10.6f\n", w, w * c, $col["probe_norm"], exact, $col["probe_norm"] - exact, $col["p_minus"]
+            printf "%-7s %8.3f %10.6f %10.6f %10.1e %10.6f\n", w, w * c, $col["probe_norm"], exact, $col["probe_norm"] - exact, $col["e3"] + $col["e4"]
         }' "$OUT/klein_w$w.csv"
 done
 awk -F, 'NR == 1 { for (i = 1; i <= NF; i++) col[$i] = i; next }
-         END { printf "\nSchroedinger, w = 0.002: passed %.3g, p_minus %.3g\n", $col["probe_norm"], $col["p_minus"] }' \
+         END { printf "\nSchroedinger, w = 0.002: passed %.3g, P_minus %.3g\n", $col["probe_norm"], $col["e3"] + $col["e4"] }' \
     "$OUT/klein_schroedinger.csv"

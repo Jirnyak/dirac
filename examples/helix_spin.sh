@@ -84,7 +84,7 @@ printf '%-6s %8s %8s %12s %12s %12s %10s\n' c 'w c' 'V0/c^2' turn 'turn*c^2' 'dz
 for c in $CSCAN; do
     paste -d, "$OUT/helix_c$c.csv" "$OUT/helix_c${c}_up.csv" "$OUT/helix_c${c}_down.csv" | awk -F, -v c="$c" '
         NR == 1 { n = NF / 3; for (i = 1; i <= n; i++) col[$i] = i; next }
-        { if ($col["p_minus"] > most) most = $col["p_minus"] }
+        { minus = $col["e3"] + $col["e4"]; if (minus > most) most = minus }
         END { dz = $(n + col["z"]) - $(2 * n + col["z"])
               printf "%-6s %8.2f %8.2f %12.5e %12.5f %12.5f %10.1e\n", c, 1.5 * c, 4 / (c * c),
                      $col["turn_z"], $col["turn_z"] * c * c, dz * c * c, most }'

@@ -63,6 +63,7 @@ which override the file:
     r0 = -6 0 0                     # where the packet is (x y z)
     k0 = 2 0 0                      # its mean wavevector (x y z)
     spinor = 1 0 0 0                # the four amplitudes of the wave function
+    basis = energy                  # and what they are amplitudes of
     packet = gauss wx=1.5 wy=1.5    # the envelope of the initial packet
     pot = gauss height=-0.1 w=1.5   # a term of the potential; repeat to add terms
     span = 6                        # total time
@@ -131,20 +132,32 @@ vectors in space; `spinor` has four because the wave function has four
 components. The amplitudes are complex (`1`, `-0.5`, `i`, `1+2i`); for one
 packet only their ratios matter: the wave function is normalised afterwards.
 
-| `spinor` | with `basis = energy` (the default) |
+| `spinor` | with `basis = energy` |
 |---|---|
 | `1 0 0 0` | an electron with spin up |
 | `0 1 0 0` | spin down |
 | `1 1 0 0`, `1 i 0 0` | spin along x, along y; `cos(theta/2)` and `sin(theta/2) e^(i phi)` point it anywhere |
 | `0 0 1 0` | a packet of negative energy, spin up: it moves against its momentum |
 
-`basis` says what the four numbers are amplitudes of. With `energy` they are
+`basis` says what the four numbers are amplitudes of. The state is one, and a basis
+is a way to write it: no physics hangs on the choice. But four numbers alone do not
+say which way they are written, so `basis` has no default, and a packet without it is
+refused, one added by `plus` too. With `energy` they are
 the amplitudes of the four free solutions of every momentum: positive energy
 with spin up and down, then negative energy with spin up and down. With
 `components` they are the components `psi1..psi4` themselves; `1 0 0 0` is
 then the first component alone, which is not an electron at rest or in uniform
 motion but a mixture with negative-energy solutions (`zitterbewegung.cfg`):
 its mean velocity and kinetic energy start at zero whatever `k0` is.
+
+A basis is a way to write the wave function down and to read it; the step knows
+nothing of it. The same table (`src/basis.hpp`) serves both, so a run says what it
+is in either: the columns `n1..n4` are the weights of the components, `e1..e4` those
+of the free solutions. One packet has the weights `|w_a|^2 / |w|^2` in the basis it is
+given in. The electron at rest of `spinor = 1 0 0 0`, a packet two Compton lengths
+wide, is `1 0 0 0` in the energy basis and `0.986 0 0.014 0` in the components: one
+state, read twice. The free solutions are those of the equation without a potential,
+not its levels; where a potential acts, `e1..e4` change.
 
 There is no separate initial velocity. The packet carries the momentum
 `hbar k0`, and its velocity follows from the equation: `c^2 p / E` for the
@@ -165,10 +178,12 @@ adds a packet; the lines that follow it describe the new one:
     r0 = 0 0 -10
     k0 = 0 0 2
     spinor = 1 0 0 0
+    basis = energy
     plus = gauss wz=1.5             # packet 2: Psi = (packet 1 + packet 2) / N
     r0 = 0 0 10
     k0 = 0 0 -2
     spinor = 1 0 0 0
+    basis = energy
 
 It is one electron, in a superposition of being in each packet. Each envelope
 is normalised, so `|w|^2` of a packet is its weight where the packets do not
@@ -192,7 +207,7 @@ In the window: run, switch `equation`, run again with `keep earlier runs`.
 The two components do not mix, so the spin does not move; whatever the spin
 does in the Dirac run is absent here. The columns keep their meaning:
 `kinetic` is `<p^2 / 2m>`, `vx vy vz` is `<p> / m`, the current density is
-`(hbar / m) Im psi^+ grad psi`; `p_minus`, `n3`, `n4` are zero and
+`(hbar / m) Im psi^+ grad psi`; the two bases are one, `n3`, `n4`, `e3`, `e4` are zero and
 `soc_factor` is one. The Dirac current also contains the current that
 circulates about the spin, which the Schroedinger current lacks: pictures of
 `jx jy jz` differ by it, the flux through the detector does not.
@@ -285,14 +300,17 @@ moving charge also makes a vector potential, which this program does not have.
 
 On the left, every parameter of the run, drawn from the same tables as the
 command line, and the same config files, loaded and saved. On the right, the
-wave function of the run - any of `rho`, `j`, `s`, the densities `rho1..rho4`
-of the four components, or a part of the local term (`V`, `S`, `W`), on the
-line of a 1D
+wave function of the run - any of `rho`, `j`, `s`, the squares of the four
+amplitudes (`rho1..rho4` of the components, `rho_e1..rho_e4` in the energy basis),
+or a part of the local term (`V`, `S`, `W`), on the line of a 1D
 grid, the plane of a 2D grid, or a plane through a 3D grid (cut at a point or
 integrated across) - and two plots of the observables against time. With
-`components` the densities of the four components, which add up to `rho`, are
-drawn beside the picture on the same points (under a line, to the right of a
-plane): each on a scale of its own and named with its weight, `n1..n4`. At the
+`amplitudes` the squares of the four are drawn beside the picture on the same
+points (under a line, to the right of a plane), in the basis chosen next to it: each
+on a scale of its own, named by its weight and by what it is. A run begins with the
+basis its first packet is given in; the basis can be changed at any moment of the
+film. The squares of the components add up to `rho` at every point; those of the
+energy basis have the same total, but are moved by about a Compton length. At the
 start the plots show the conservation laws: the norm and the energy, each as
 its change since `t = 0` (the box `change since t = 0`; `columns` puts any
 other observable there).
@@ -338,7 +356,7 @@ Every output row carries (columns are named in the first line of the CSV):
 | `turn_*`, `first_*` | angle by which the mean spin has turned so far, and the time integral of `rate_*`; their ratio compares the full equation with first order |
 | `soc_factor` | relativistic reduction of the spin-orbit coefficient for the momenta present |
 | `n1 n2 n3 n4` | weight of each of the four components; they add up to 1, and `n3 + n4` is the weight of the lower ones |
-| `p_minus` | weight of negative-energy solutions: the one-electron reading holds while it is small |
+| `e1 e2 e3 e4` | the same for the energy basis: the free solutions with `E > 0`, spin up and down, then `E < 0`, up and down. `e3 + e4` is the weight of negative energy: the one-electron reading holds while it is small |
 | `probe_norm`, `probe_s*`, `probe_flux` | the detector, a weight `D` that nothing feels: the probability inside `<D>`, its spin `<D Sigma>`, and what comes in, `<grad D . v>`, which is the rate of change of `probe_norm` while the detector stands still. Its edge is part of it: give it two grid spacings or more |
 
 `filter_tau` first turns the packet into a stationary state of the potential
@@ -374,6 +392,7 @@ depths, widths or spins, and prints a table.
 |---|---|---|
 | `src/core.hpp` | complex number, numbers of modulus one (`Unit`), parameters, grid, four-component field | data layout |
 | `src/kinetic.hpp` | the kinetic operator `T` of each equation in Fourier space and its exponential | pointwise kernel |
+| `src/basis.hpp` | the bases in which the four amplitudes are written and read: their list, and turning a wave function from one to the other | pointwise kernel + FFT |
 | `src/form.hpp` | the form of a module: its name and its named parameters with their defaults, the same for shapes, envelopes and laws | host |
 | `src/potential.hpp` | the local term: its parts `V`, `S`, `W`, each a sum of terms; the form of a shape module, the laws of time on its parameters, and filling a part on the grid at a given time | host |
 | `src/potentials/*.hpp`, `src/potentials.hpp` | one shape per file (`gauss`, `tube`, `helix`, `coulomb`, `slab`, `uniform`), and their list | host |

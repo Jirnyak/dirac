@@ -2,6 +2,7 @@
 // What is read off the wave function. Everything is a sum over grid points
 // of local quadratic forms (a reduction kernel on a GPU).
 
+#include "basis.hpp"
 #include "core.hpp"
 #include "fft.hpp"
 #include "kinetic.hpp"
@@ -139,12 +140,13 @@ inline Obs observe(const Grid& g, const LocalTerm& M, const Field4& psi) {
 //   (current_density below) over the box.
 //
 // The other three belong to the Dirac equation. For the Schroedinger equation
-// they take the values of its limit c -> infinity: p_minus = 0,
-// mean_spin = <sigma>, soc_factor = 1.
+// they take the values of its limit c -> infinity: amp = the weights of the
+// components, mean_spin = <sigma>, soc_factor = 1.
 //
-// p_minus: weight of the negative-energy solutions of the free Dirac equation,
-//   P_minus = <Psi| (1 - K/E) / 2 |Psi> / <Psi|Psi>,   K = c hbar alpha.k + beta m c^2.
-//   While it stays negligible the one-electron reading of Psi is safe.
+// amp: the weights of the four amplitudes in the energy basis (basis.hpp), the
+//   sums of |U Psi|^2: positive energy with spin up and down, then negative
+//   energy; they add up to 1. While the last two stay negligible the
+//   one-electron reading of Psi is safe.
 //
 // mean_spin: the spin in the rest frame of every momentum component,
 //   <Psi| U^+ Sigma U |Psi>,  U(k) = (E + m c^2 + beta alpha.q) / sqrt(2E(E + m c^2)),  q = c hbar k
@@ -160,7 +162,7 @@ inline Obs observe(const Grid& g, const LocalTerm& M, const Field4& psi) {
 //   1 / (4 m^2 c^2) for the momenta present in the state. It is 1 for a slow
 //   electron and 2 / (gamma (gamma + 1)) for speed v.
 struct KObs {
-    double p_minus;
+    double amp[4];
     double mean_spin[3];
     double soc_factor;
     double kinetic;
@@ -178,7 +180,7 @@ inline void to_momentum(const Grid& g, const Fft& fft, const Field4& psi, Field4
 // for every k. work: the Fourier transform of Psi.
 inline KObs observe_k_schroedinger(const Grid& g, const Params& p, const Field4& work) {
     const double mc2 = rest_energy(p);
-    double total = 0.0, kin = 0.0, vel[3] = {}, spin[3] = {};
+    double total = 0.0, kin = 0.0, vel[3] = {}, spin[3] = {}, amp[4] = {};
     for (int iz = 0; iz < g.n[2]; ++iz) {
         for (int iy = 0; iy < g.n[1]; ++iy) {
             for (int ix = 0; ix < g.n[0]; ++ix) {
@@ -189,6 +191,9 @@ inline KObs observe_k_schroedinger(const Grid& g, const Params& p, const Field4&
                 const Local l = local_densities(work.c[0][i], work.c[1][i], work.c[2][i], work.c[3][i]);
                 total += l.rho;
                 kin += l.rho * (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]) / (2.0 * mc2);
+                for (int a = 0; a < 4; ++a) {
+                    amp[a] += norm2(work.c[a][i]);
+                }
                 for (int d = 0; d < 3; ++d) {
                     vel[d] += l.rho * q[d] / (p.m * p.c);
                     spin[d] += l.s[d];
@@ -199,6 +204,9 @@ inline KObs observe_k_schroedinger(const Grid& g, const Params& p, const Field4&
     KObs o{};
     o.soc_factor = 1.0;
     o.kinetic = kin / total;
+    for (int a = 0; a < 4; ++a) {
+        o.amp[a] = amp[a] / total;
+    }
     for (int d = 0; d < 3; ++d) {
         o.vel[d] = vel[d] / total;
         o.mean_spin[d] = spin[d] / total;
@@ -212,7 +220,7 @@ inline KObs observe_k(const Grid& g, const Params& p, const Field4& work) {
         return observe_k_schroedinger(g, p, work);
     }
     const double mc2 = rest_energy(p);
-    double total = 0.0, signed_sum = 0.0, spin[3] = {}, factor = 0.0, kin = 0.0, vel[3] = {};
+    double total = 0.0, amp[4] = {}, spin[3] = {}, factor = 0.0, kin = 0.0, vel[3] = {};
     for (int iz = 0; iz < g.n[2]; ++iz) {
         for (int iy = 0; iy < g.n[1]; ++iy) {
             for (int ix = 0; ix < g.n[0]; ++ix) {
@@ -231,7 +239,6 @@ inline KObs observe_k(const Grid& g, const Params& p, const Field4& work) {
                 const double cross = (conj(a) * su).re + (conj(b) * sv).re;
                 total += up + lo;
                 factor += (up + lo) * 2.0 * mc2 * mc2 / (E * (E + mc2));
-                signed_sum += (mc2 * (up - lo) + 2.0 * cross) / E;
                 // Psi^+ (K - m c^2) Psi: the rest energy is taken off term by term.
                 // Taken off the sum, <K> - m c^2, it costs every digit of <T>
                 // that lies below the rounding of m c^2 (4e-12 in atomic units).
@@ -241,9 +248,12 @@ inline KObs observe_k(const Grid& g, const Params& p, const Field4& work) {
                 for (int d = 0; d < 3; ++d) {
                     vel[d] += l.j[d];
                 }
-                // the spin of U Psi, the amplitudes on the free solutions
+                // U Psi, the amplitudes on the free solutions: their weights and their spin
                 cplx f[4] = {a, b, u, v};
                 free_solutions(q, mc2, false, f);
+                for (int n = 0; n < 4; ++n) {
+                    amp[n] += norm2(f[n]);
+                }
                 const Local lf = local_densities(f[0], f[1], f[2], f[3]);
                 for (int d = 0; d < 3; ++d) {
                     spin[d] += lf.s[d];
@@ -252,7 +262,9 @@ inline KObs observe_k(const Grid& g, const Params& p, const Field4& work) {
         }
     }
     KObs o{};
-    o.p_minus = 0.5 * (1.0 - signed_sum / total);
+    for (int n = 0; n < 4; ++n) {
+        o.amp[n] = amp[n] / total;
+    }
     o.soc_factor = factor / total;
     o.kinetic = kin / total;
     for (int d = 0; d < 3; ++d) {

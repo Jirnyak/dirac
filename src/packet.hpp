@@ -13,7 +13,7 @@
 //        centred at r0, carrying the mean momentum hbar k0, normalised to one
 //        and of phase zero at r0
 // w      the spinor: four complex amplitudes
-// basis  what the four amplitudes are amplitudes of
+// basis  what the four amplitudes are amplitudes of (basis.hpp)
 //        components (0)  the components of Psi themselves, as written above.
 //                        (1, 0, 0, 0) looks like the non-relativistic electron
 //                        with spin up, but with the lower components empty it
@@ -50,10 +50,10 @@
 // w is its phase at its centre; a factor common to all amplitudes does not
 // matter. A run of one packet is the case of a single term.
 
+#include "basis.hpp"
 #include "core.hpp"
 #include "fft.hpp"
 #include "form.hpp"
-#include "kinetic.hpp"
 
 namespace dirac {
 
@@ -67,26 +67,24 @@ struct Envelope {
 
 // ------------------------------------------------------------------- packet
 
-constexpr int kComponents = 0;
-constexpr int kEnergy = 1;
-
 struct Packet {
     const Envelope* shape;
     double p[kMaxPar];
     double r0[3];
     double k0[3];
     cplx spinor[4];
-    int basis;
+    int basis;  // an index into kBases, or kNoBasis
 };
 
-// A packet of the given shape with default parameters, at the origin, at rest:
-// positive energy, spin up.
+// A packet of the given shape with default parameters, at the origin, with the
+// amplitudes 1 0 0 0. Of what they are amplitudes it does not say: four numbers
+// are not a state until a basis is named, and none is the natural one.
 inline Packet packet_of(const Envelope* shape) {
     Packet pk{};
     pk.shape = shape;
     form_defaults(shape->form, pk.p);
     pk.spinor[0] = cplx{1.0, 0.0};
-    pk.basis = kEnergy;
+    pk.basis = kNoBasis;
     return pk;
 }
 
@@ -96,6 +94,10 @@ inline const char* packet_check(const Grid& g, const Params& p, const Packet& pk
     const char* why = pk.shape->check(g, pk.p);
     if (why != nullptr) {
         return why;
+    }
+    if (pk.basis == kNoBasis) {
+        return "the spinor is four numbers; say what they are amplitudes of: basis = components (psi1..psi4 themselves) or "
+               "basis = energy (the free solutions: 1 0 0 0 is an electron with spin up)";
     }
     const cplx* w = pk.spinor;
     if (!(norm2(w[0]) + norm2(w[1]) + norm2(w[2]) + norm2(w[3]) > 0.0)) {
@@ -156,10 +158,10 @@ inline bool packet_add(const Grid& g, const Packet& pk, Field4& psi) {
 // Fills psi with the sum of the packets pk[0 .. npk-1], normalised. Returns
 // nullptr, or the reason it cannot be done (psi is then undefined).
 //
-// U^+(k) is linear, so the packets whose amplitudes are those of the free
-// solutions are summed first and their sum is taken to components in one go,
-//   Psi(k) = U^+(k) sum_n w_n f_n(k);
-// the packets given by components are added to that.
+// The packets are added basis by basis: what is there so far is read in the
+// basis, the packets given in it are added, and the sum is taken to components
+// in one go,
+//   Psi(k) = B^+(k) [ B(k) Psi(k) + sum_n w_n f_n(k) ].
 inline const char* packet_fill(const Grid& g, const Params& p, const Fft& fft, const Packet* pk, int npk,
                                Field4& psi) {
     if (npk < 1) {
@@ -176,37 +178,23 @@ inline const char* packet_fill(const Grid& g, const Params& p, const Fft& fft, c
     }
     const char* zero = "an envelope is zero at every grid point";
 
-    bool energy = false;
-    for (int n = 0; n < npk; ++n) {
-        if (pk[n].basis == kEnergy && p.equation == kDirac) {
-            if (!packet_add(g, pk[n], psi)) return zero;
-            energy = true;
+    bool any = false;  // until then Psi is zero, in every basis
+    for (int b = kNumBases - 1; b >= 0; --b) {
+        bool given = false;
+        for (int n = 0; n < npk; ++n) {
+            given = given || pk[n].basis == b;
         }
-    }
-    if (energy) {
-        const double mc2 = rest_energy(p);
-        fft_field4(g, fft, psi, false);
-        for (int iz = 0; iz < g.n[2]; ++iz) {
-            for (int iy = 0; iy < g.n[1]; ++iy) {
-                for (int ix = 0; ix < g.n[0]; ++ix) {
-                    const long i = ix + g.stride[1] * iy + g.stride[2] * iz;
-                    const int j[3] = {ix, iy, iz};
-                    double q[3];
-                    kinetic_vector(g, p, j, q);
-                    cplx f[4] = {psi.c[0][i], psi.c[1][i], psi.c[2][i], psi.c[3][i]};
-                    free_solutions(q, mc2, true, f);
-                    for (int a = 0; a < 4; ++a) {
-                        psi.c[a][i] = f[a];
-                    }
-                }
-            }
+        if (!given) {
+            continue;
         }
-        fft_field4(g, fft, psi, true);
-    }
-    for (int n = 0; n < npk; ++n) {
-        if (!(pk[n].basis == kEnergy && p.equation == kDirac)) {
-            if (!packet_add(g, pk[n], psi)) return zero;
+        if (any) {
+            basis_turn(g, p, fft, b, false, psi);
         }
+        for (int n = 0; n < npk; ++n) {
+            if (pk[n].basis == b && !packet_add(g, pk[n], psi)) return zero;
+        }
+        basis_turn(g, p, fft, b, true, psi);
+        any = true;
     }
     return normalize(g, psi) ? nullptr : "the packets cancel: the wave function is zero at every grid point";
 }

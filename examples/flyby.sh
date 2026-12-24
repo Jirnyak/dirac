@@ -54,7 +54,7 @@ wait
 report() {   # report C V0
     paste -d, "$OUT/fly_c$1_V$2_up.csv" "$OUT/fly_c$1_V$2_down.csv" | awk -F, -v c="$1" -v V0="$2" '
         NR == 1 { n = NF / 2; for (i = 1; i <= n; i++) col[$i] = i; next }
-        { if ($col["p_minus"] > most) most = $col["p_minus"] }
+        { minus = $col["e3"] + $col["e4"]; if (minus > most) most = minus }
         END { l = $col["probe_norm"]; r = $(n + col["probe_norm"])
               printf "%-8s %-7s %12.6e %12.6e %+12.4e %+10.3e %+11.4e %9.1e\n", c, V0, l, r, l - r, (l - r) / (l + r), (l - r) * c * c, most }'
 }

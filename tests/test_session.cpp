@@ -21,6 +21,7 @@ void check(bool ok, const char* name) {
 
 Config make(const char* const* lines, int count) {
     Config c = config_default();
+    c.packet[0].basis = kEnergy;  // unless the lines say otherwise
     for (int i = 0; i < count; ++i) {
         char line[256];
         std::snprintf(line, sizeof line, "%s", lines[i]);
@@ -63,7 +64,8 @@ long reference(const Config& cfg, double* rows) {
 // A field of the present state of a run, as the window takes it.
 void reduce(const Run& run, int which, const int at[3], double* out) {
     Easel e;
-    if (!easel_alloc(e, run)) {
+    const int basis = field_basis(which);
+    if (!easel_alloc(e, run) || (basis >= 0 && !picture_read(run, run.psi, basis, e))) {
         fail("out of memory");
     }
     picture_reduce(run, run.psi, run.M, which, at, e, out);
@@ -141,7 +143,7 @@ int main() {
 
     std::printf("\nA run on a thread gives the rows of the console loop\n");
     long n = reference(cfg_bound, rows);
-    session_look(s, View{0, {kKeep, kKeep, 0}, kNow, false});
+    session_look(s, View{0, {kKeep, kKeep, 0}, kNow, kNoParts});
     session_start(s, cfg_bound);
     wait_for(s, Stage::Finished);
     check(n == 17 && same_rows(s, rows, n), "2D, filter and detector: all rows identical");
@@ -155,7 +157,7 @@ int main() {
     session_start(s, cfg_bound);
     for (int k = 0; k < 40; ++k) {
         session_pause(s, k % 2 == 0);
-        session_look(s, View{k % kNumFields, {kKeep, (k % 3 == 0) ? kSum : kKeep, 0}, (k % 4 == 0) ? kNow : k % 7, k % 5 == 0});
+        session_look(s, View{k % kNumFields, {kKeep, (k % 3 == 0) ? kSum : kKeep, 0}, (k % 4 == 0) ? kNow : k % 7, k % (kNumBases + 1) + kNoParts});
         std::this_thread::sleep_for(std::chrono::milliseconds(3));
     }
     session_pause(s, false);
@@ -175,7 +177,7 @@ int main() {
     }
     const bool half_way = stage_of(s) != Stage::Finished;
     n = reference(cfg_moving, rows);
-    session_look(s, View{0, {kKeep, kSum, 4}, kNow, false});
+    session_look(s, View{0, {kKeep, kSum, 4}, kNow, kNoParts});
     session_start(s, cfg_moving);
     wait_for(s, Stage::Finished);
     check(half_way && n == 13 && same_rows(s, rows, n), "3D, started over a run in progress: all rows identical");
@@ -203,29 +205,40 @@ int main() {
                   "density along x and the potential under it: identical to picture_reduce");
             check(s.t == run.dt * static_cast<double>(run.steps), "and stamped with the final time");
         }
-        // the same picture with the densities of the four components under it
-        double parts[4][16];
-        for (int a = 0; a < 4; ++a) {
-            reduce(run, kFieldComp + a, at, parts[a]);
-        }
-        int norm = 0, n1 = 0;
+        // the same picture with the squares of the four amplitudes under it, in every basis
+        int norm = 0;
         for (int k = 0; k < kNumColumns; ++k) {
             if (std::strcmp(kColumns[k], "norm") == 0) norm = k;
-            if (std::strcmp(kColumns[k], "n1") == 0) n1 = k;
         }
         const double* last = rows + (n - 1) * kNumColumns;
-        look_and_wait(s, View{0, {kKeep, kSum, 4}, kNow, true});
-        {
-            std::lock_guard<std::mutex> hold(s.lock);
-            check(std::memcmp(s.picture, line, sizeof line) == 0 && std::memcmp(s.parts, parts, sizeof parts) == 0,
-                  "with the components: the same density, and rho1..rho4 along x identical to picture_reduce");
-            // n_a of the row is that sum divided by the sum of the density; the norm, the latter
-            // times the cell. Their product is the weight after three more roundings.
-            bool weights = true;
+        // n_a of the row is the sum of the squares divided by the sum of the density; the norm,
+        // the latter times the cell. Their product is the weight after three more roundings.
+        // In the energy basis the row takes the sum over k and the picture the sum over r of the
+        // transform back: equal by Parseval, up to the rounding of one transform, log2(N) = 12
+        // passes of a few roundings each.
+        const double rounding[kNumBases] = {4.0 * DBL_EPSILON, 12.0 * 4.0 * DBL_EPSILON};
+        for (int b = 0; b < kNumBases; ++b) {
+            double parts[4][16];
             for (int a = 0; a < 4; ++a) {
-                weights = weights && std::fabs(s.weight[a] - last[n1 + a] * last[norm]) <= 4.0 * DBL_EPSILON;
+                reduce(run, kFieldAmp + 4 * b + a, at, parts[a]);
             }
-            check(weights, "and their weights in the box: the columns n1..n4 of the last row, times its norm");
+            char first[8];
+            std::snprintf(first, sizeof first, "%s1", kBases[b].letter);
+            int column = -1;
+            for (int k = 0; k < kNumColumns; ++k) {
+                if (std::strcmp(kColumns[k], first) == 0) column = k;
+            }
+            look_and_wait(s, View{0, {kKeep, kSum, 4}, kNow, b});
+            std::lock_guard<std::mutex> hold(s.lock);
+            std::printf("       basis %s, weights %.6f %.6f %.6f %.6f\n", kBases[b].name, s.weight[0], s.weight[1], s.weight[2],
+                        s.weight[3]);
+            check(std::memcmp(s.picture, line, sizeof line) == 0 && std::memcmp(s.parts, parts, sizeof parts) == 0,
+                  "the same density, and the four squares along x identical to picture_reduce");
+            bool weights = column >= 0;
+            for (int a = 0; a < 4 && column >= 0; ++a) {
+                weights = weights && std::fabs(s.weight[a] - last[column + a] * last[norm]) <= rounding[b];
+            }
+            check(weights, "and their weights in the box: the four columns of that basis in the last row, times its norm");
         }
         run_destroy(run);
     }
@@ -248,7 +261,7 @@ int main() {
         double line[16];
         for (long k = 0; k < frames; ++k) {
             reduce(run, 0, at, line);
-            look_and_wait(s, View{0, {kKeep, kSum, 4}, k, false});
+            look_and_wait(s, View{0, {kKeep, kSum, 4}, k, kNoParts});
             {
                 std::lock_guard<std::mutex> hold(s.lock);
                 same = same && s.ndim == 1 && std::memcmp(s.picture, line, sizeof line) == 0;
@@ -258,12 +271,12 @@ int main() {
         }
         check(same, "every frame: the density the run had at that row, to the last bit");
         check(stamped, "and stamped with the time of that row");
-        look_and_wait(s, View{0, {kKeep, kSum, 4}, kNow, false});
+        look_and_wait(s, View{0, {kKeep, kSum, 4}, kNow, kNoParts});
         {
             std::lock_guard<std::mutex> hold(s.lock);
             check(s.ndim == 1 && std::memcmp(s.picture, line, sizeof line) == 0, "the present state is still the final one");
         }
-        look_and_wait(s, View{0, {kKeep, kSum, 4}, frames, false});
+        look_and_wait(s, View{0, {kKeep, kSum, 4}, frames, kNoParts});
         {
             std::lock_guard<std::mutex> hold(s.lock);
             check(s.ndim == 0, "a frame that is not there gives no picture");
@@ -302,7 +315,7 @@ int main() {
             run_advance(run, kept[k] * run.every - run.step);
             double line[16];
             reduce(run, 0, at, line);
-            look_and_wait(s, View{0, {kKeep, kSum, 4}, k, false});
+            look_and_wait(s, View{0, {kKeep, kSum, 4}, k, kNoParts});
             std::lock_guard<std::mutex> hold(s.lock);
             same = same && s.ndim == 1 && std::memcmp(s.picture, line, sizeof line) == 0
                    && s.t == run.dt * static_cast<double>(run.step);
@@ -413,7 +426,7 @@ int main() {
         double last = 0.0;
         // back through the film, then the present state: the slab stands where it was at each time
         for (long k = 5; k >= 0; --k) {
-            look_and_wait(s, View{kFieldV, {0, 0, kKeep}, k == 5 ? kNow : k, false});
+            look_and_wait(s, View{kFieldV, {0, 0, kKeep}, k == 5 ? kNow : k, kNoParts});
             std::lock_guard<std::mutex> hold(s.lock);
             const double t = (k == 5) ? s.dt * static_cast<double>(s.steps) : s.frame_t[k];
             double V[64] = {};
@@ -433,7 +446,7 @@ int main() {
         session_start(s, busy);
         long looks = 0;
         for (long k = 0; stage_of(s) != Stage::Finished; ++k) {
-            look_and_wait(s, View{(k % 2 == 0) ? kFieldV : kFieldJ, {0, 0, kKeep}, k % 3, true});
+            look_and_wait(s, View{(k % 2 == 0) ? kFieldV : kFieldJ, {0, 0, kKeep}, k % 3, static_cast<int>(k % kNumBases)});
             ++looks;
         }
         std::printf("       %ld pictures of rows 0, 1, 2 while 50000 steps are made\n", looks);

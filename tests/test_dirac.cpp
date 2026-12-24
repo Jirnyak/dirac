@@ -215,9 +215,35 @@ void free_propagate(const Grid& g, const Params& p, const Fft& fft, double t, Fi
     for (int a = 0; a < 4; ++a)
         for (long i = 0; i < g.N; ++i) psi.c[a][i] = rest * psi.c[a][i];
 }
-// The weight of the negative-energy solutions alone.
+// The weight of the negative-energy solutions, <(1 - K/E) / 2> with K written
+// out in the explicit matrices: no use is made of the free solutions.
 double negative_energy_weight(const Grid& g, const Params& p, const Fft& fft, const Field4& psi, Field4& work) {
-    return observe_k(g, p, fft, psi, work).p_minus;
+    field4_copy(g.N, psi, work);
+    fft_field4(g, fft, work, false);
+    const double mc2 = rest_energy(p);
+    double sign = 0.0, total = 0.0;
+    for (int iz = 0; iz < g.n[2]; ++iz)
+        for (int iy = 0; iy < g.n[1]; ++iy)
+            for (int ix = 0; ix < g.n[0]; ++ix) {
+                const long i = ix + g.stride[1] * iy + g.stride[2] * iz;
+                const int j[3] = {ix, iy, iz};
+                double q[3];
+                ref_q(g, p, j, q);
+                const double E = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + mc2 * mc2);
+                const zc f[4] = {Z(work.c[0][i]), Z(work.c[1][i]), Z(work.c[2][i]), Z(work.c[3][i])};
+                double K = mc2 * expect(B, f).real();
+                for (int d = 0; d < 3; ++d) K += q[d] * expect(A[d], f).real();
+                sign += K / E;
+                total += expect(One, f).real();
+            }
+    return 0.5 * (1.0 - sign / total);
+}
+// The largest difference between four weights and |w_a|^2 / |w|^2.
+double weights_off(const double weight[4], const cplx w[4]) {
+    const double w2 = norm2(w[0]) + norm2(w[1]) + norm2(w[2]) + norm2(w[3]);
+    double worst = 0.0;
+    for (int a = 0; a < 4; ++a) worst = std::fmax(worst, std::fabs(weight[a] - norm2(w[a]) / w2));
+    return worst;
 }
 
 PotTerm pot_term(const char* name) {
@@ -1228,12 +1254,18 @@ void test_initial_condition() {
             scale = std::fmax(scale, std::abs(Z(s.psi.c[0][i])));
         }
         const Obs o = observe(s.g, local_of(s.V), s.psi);
-        double part = 0.0;
-        for (int a = 0; a < 4; ++a) part = std::fmax(part, std::fabs(o.comp[a] - std::norm(w[a]) / w2));
+        const double part = weights_off(o.comp, pk.spinor);
         // the weights are sums over N = 32768 points: rounding of at most N eps = 7e-12
         below("components: Psi_a(r) w_1 - Psi_1(r) w_a at every point (relative)", worst / scale, 1e-14);
         below("components: weight of component a - |w_a|^2 / |w|^2", part, 1e-11);
         below("        the four weights add up to 1", o.comp[0] + o.comp[1] + o.comp[2] + o.comp[3] - 1.0, 1e-11);
+        // the same state read in the other basis: a mixture of all four, whose
+        // last two weights are that of the negative energies
+        const KObs k = observe_k(s.g, s.p, s.fft, s.psi, s.work);
+        const double minus = negative_energy_weight(s.g, s.p, s.fft, s.psi, s.work);
+        std::printf("       read in the energy basis: %.6f %.6f %.6f %.6f\n", k.amp[0], k.amp[1], k.amp[2], k.amp[3]);
+        below("        in the energy basis they add up to 1 too", k.amp[0] + k.amp[1] + k.amp[2] + k.amp[3] - 1.0, 1e-13);
+        below("        and the last two are <(1 - K/E) / 2>, explicit matrices", k.amp[2] + k.amp[3] - minus, 1e-13);
     }
     {
         // basis = energy: the same four numbers are amplitudes of the free solutions,
@@ -1248,7 +1280,9 @@ void test_initial_condition() {
         const double e_now = k_average(s.g, s.p, s.fft, s.psi, s.work, [](const double*, double E) { return E; });
         std::printf("       random amplitudes: weight of negative energies %.6f, <E> = %.6f m c^2\n",
                     minus, e_mean / rest_energy(p));
-        below("energy: P_minus - (|w_3|^2 + |w_4|^2) / |w|^2", k.p_minus - minus, 1e-13);
+        below("energy: weight of amplitude a - |w_a|^2 / |w|^2", weights_off(k.amp, pk.spinor), 1e-13);
+        below("energy: <(1 - K/E) / 2>, explicit matrices - (|w_3|^2 + |w_4|^2) / |w|^2",
+              negative_energy_weight(s.g, s.p, s.fft, s.psi, s.work) - minus, 1e-13);
         below("energy: mean spin - w^+ Sigma w / |w|^2", spin, 1e-12);
         below("energy: momentum distribution unchanged, <E> relative", e_now / e_mean - 1.0, 1e-13);
         below("energy: kinetic - ((1 - 2 P_minus) <E> - m c^2), relative",
@@ -1270,10 +1304,10 @@ void test_initial_condition() {
             if (negative) {
                 std::printf("       negative energy: <v> = (%.4f, %.4f, %.4f) for k0 = (2, -1, 1.5)\n",
                             kp.vel[0], kp.vel[1], kp.vel[2]);
-                below("w = (0, 0, a, b): P_minus - 1", kp.p_minus - 1.0, 1e-13);
+                below("w = (0, 0, a, b): weights - (0, 0, 0.36, 0.64)", weights_off(kp.amp, pk.spinor), 1e-13);
                 below("        <v> + <c^2 p / E>", worst, 1e-12);
             } else {
-                below("w = (a, b, 0, 0): P_minus", kp.p_minus, 1e-13);
+                below("w = (a, b, 0, 0): weights - (0.36, 0.64, 0, 0)", weights_off(kp.amp, pk.spinor), 1e-13);
                 below("        <v> - <c^2 p / E>", worst, 1e-12);
             }
             below("        mean spin - (0, 0.96, -0.28)",
@@ -1625,7 +1659,7 @@ void test_sum_of_packets() {
         const double t_a = gauss_average(1.0, sk, [&](double kz) { return E(kz) - mc2; });
         below("weights 1 and 3, energy and components basis: probability at z < 0 - 1/4", left - 0.25, 1e-10);  // tails across z = 0: ~3e-12
         below("        mean spin - (1 - 3) / 4", k.mean_spin[2] + 0.5, 1e-14);
-        below("        P_minus - (3/4) <(E - m c^2) / 2E> of the second", k.p_minus - 0.75 * pm_b, 1e-12);
+        below("        P_minus - (3/4) <(E - m c^2) / 2E> of the second", k.amp[2] + k.amp[3] - 0.75 * pm_b, 1e-12);
         below("        kinetic - (1/4) <E - m c^2> of the first (the second has none)", k.kinetic - 0.25 * t_a, 1e-12);
         sim_free(s);
     }
@@ -1868,6 +1902,7 @@ void test_rounding() {
 
 Config config_of(std::initializer_list<std::initializer_list<const char*>> lines) {
     Config c = config_default();
+    c.packet[0].basis = kEnergy;  // unless the lines say otherwise
     for (const auto& l : lines) {
         const char* tok[16];
         int ntok = 0;
@@ -2263,6 +2298,7 @@ void test_local_term() {
                                                            {"k0", "0", "0", "1"}, {"packet", "gauss", "wz=1"}, {"span", "1"},
                                                            {"rows", "2"}, {"dt", "0.01"}};
         Config ca = config_default(), cb = config_default();
+        ca.packet[0].basis = cb.packet[0].basis = kEnergy;
         for (const auto& l : base) {
             const char* tok[8];
             int ntok = 0;

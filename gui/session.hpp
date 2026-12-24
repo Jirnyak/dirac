@@ -43,15 +43,17 @@ enum class Stage {
 
 // Which picture of the wave function is wanted: one of kFields, for every axis
 // whether it runs (kKeep), is integrated over (kSum) or is cut at an index, and
-// of which state: a frame of the film, or the present one (kNow). With `parts`
-// the densities of the four components are taken on the same points as well.
+// of which state: a frame of the film, or the present one (kNow). `parts` is the
+// basis (an index into kBases) in which the squares of the four amplitudes are
+// taken on the same points as well, or kNoParts.
 constexpr long kNow = -1;
+constexpr int kNoParts = -1;
 
 struct View {
     int field;
     int at[3];
     long frame;
-    bool parts;
+    int parts;
 };
 
 inline bool view_same(const View& a, const View& b) {
@@ -179,8 +181,8 @@ struct Session {
     int axis[2];        // the axes of the box that run in it
     double* picture;    // n[axis[0]] x n[axis[1]] values, axis[0] running fastest
     double* profile;    // a line only: the parts of the local term along it, V first (kNumParts lines)
-    double* parts;      // view.parts only: rho1, rho2, rho3, rho4 on the points of the picture, one after another
-    double weight[4];   // and the weight of each component in the whole box
+    double* parts;      // view.parts only: the squares of the four amplitudes on the points of the picture, one after another
+    double weight[4];   // and the weight of each in the whole box
 };
 
 namespace session_detail {
@@ -215,9 +217,9 @@ inline long plane_points(const Grid& g) {
 
 // Takes the picture `v` of the run into `picture` (if it is a line, V and the
 // other parts of the local term along it into `profile`, one after another;
-// with v.parts the densities of the four components on the same points into
-// `parts`, and their integrals over the box into `weight`); returns the number
-// of axes that run, 0 if there is no such picture.
+// with v.parts the squares of the four amplitudes in that basis on the same
+// points into `parts`, and their integrals over the box into `weight`); returns
+// the number of axes that run, 0 if there is no such picture.
 // The run is read and not written (picture.hpp). For a frame of the film of a
 // potential that varies, the local term of its moment is put into the arrays of
 // `easel`; frame_t holds the times of the frames.
@@ -234,7 +236,8 @@ inline int take_picture(const Run& run, Easel& easel, const Film& film, const do
             return 0;
         }
     }
-    if (ndim == 0 || v.field < 0 || v.field >= kNumFields || v.frame < kNow || v.frame >= film.count) {
+    if (ndim == 0 || v.field < 0 || v.field >= kNumFields || v.frame < kNow || v.frame >= film.count || v.parts < kNoParts
+        || v.parts >= kNumBases) {
         return 0;
     }
     const Field4 psi = (v.frame == kNow) ? run.psi : film_frame(film, run.g.N, v.frame);
@@ -243,19 +246,27 @@ inline int take_picture(const Run& run, Easel& easel, const Film& film, const do
         run_potential(run, frame_t[v.frame], easel.M);
     }
     const LocalTerm& M = earlier ? easel.M : run.M;
+    const int basis = field_basis(v.field);
+    if (basis >= 0 && !picture_read(run, psi, basis, easel)) {
+        fail("out of memory");
+    }
     picture_reduce(run, psi, M, v.field, v.at, easel, picture);
     if (ndim == 1) {
         for (int k = 0; k < kNumParts; ++k) {
             picture_reduce(run, psi, M, kFieldV + k, v.at, easel, profile + k * run.g.n[axis[0]]);
         }
     }
-    if (v.parts) {
+    if (v.parts != kNoParts) {
+        if (v.parts != basis && !picture_read(run, psi, v.parts, easel)) {
+            fail("out of memory");
+        }
+        const Field4& amp = picture_amplitudes(run, psi, v.parts, easel);
         const long count = static_cast<long>(run.g.n[axis[0]]) * (ndim == 2 ? run.g.n[axis[1]] : 1);
         for (int a = 0; a < 4; ++a) {
-            picture_reduce(run, psi, M, kFieldComp + a, v.at, easel, parts + a * count);
+            picture_reduce(run, psi, M, kFieldAmp + 4 * v.parts + a, v.at, easel, parts + a * count);
             double sum = 0.0;
             for (long i = 0; i < run.g.N; ++i) {
-                sum += norm2(psi.c[a][i]);
+                sum += norm2(amp.c[a][i]);
             }
             weight[a] = sum * run.g.dV;
         }
@@ -477,6 +488,10 @@ inline void thread_main(Session* s) {
                         int at[3] = {0, 0, 0};
                         at[line] = kKeep;
                         for (int f = 0; f < kNumFields; ++f) {
+                            const int b = field_basis(f);
+                            if (b >= 0 && b != field_basis(f - 1) && !picture_read(run, run.psi, b, easel)) {
+                                fail("out of memory");
+                            }
                             picture_reduce(run, run.psi, run.M, f, at, easel, back);  // back: scratch until the picture is taken
                             for (int i = 0; i < line_n; ++i) {
                                 trace_row[f * line_n + i] = static_cast<float>(back[i]);

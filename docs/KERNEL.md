@@ -48,6 +48,21 @@ its parameters it gives complex coefficients on the rows it names. An operator i
 Out of the core go the numbers < psi_m | O | psi_n > and nothing else. A column is
 a formula of a few of them.
 
+*Reading.* psi is 2^p complex functions, and which ones is a choice. A *basis* is a
+function of the point k whose matrix B is unitary, with a name for every amplitude
+of B psi. It writes a packet, psi = B^+ w f, and reads a run; the step never sees
+it. The state is one and a basis only a way to write it: a run made wholly in
+another basis and taken back is the same run. *(checked: 1e-13 inside Klein's step,
+1e-12 after 6000 steps in a well)* Numbers alone do not say which way they are
+written, so a packet names its basis, and there is no default. B = 1 names the signs of beta and Sigma_z: |psi_a|^2 is a quarter of the sum of
+the rows 1, beta, Sigma_z and beta Sigma_z, each with its sign. The free solutions
+name the signs of the energy and of the mean spin. "An electron with its spin up"
+is a word of that second basis and no notion of the kernel: where a field acts,
+its weight changes. The weights add up to one in every basis; the squares add up to
+|psi(k)|^2 at every k, and to the density at every r only where B does not depend on
+k. *(built for these two, one table for writing and reading; checked: 4e-16 of the
+peak over k, up to 0.18 over r inside Klein's step)*
+
 **A3. Equation.** One, for every run:
 
     i hbar d(psi_n)/dt = [ eps_n(k) + phi(r, t) + F(r, t) ] psi_n
@@ -152,7 +167,7 @@ Contraction of a product and a sum is off in every compiler.
 
 | kind | what it gives | serves as |
 |---|---|---|
-| function of a point | `(x or k, p) -> up to 4^p complex numbers`; names the rows it fills | field, kinetic operator, region |
+| function of a point | `(x or k, p) -> up to 4^p complex numbers`; names the rows it fills | field, kinetic operator, region, basis |
 | packet | `(x, p) -> 2^p complex numbers` | initial wave function |
 | law | numbers (t, value), a cubic through them; it names the term and the parameter it moves | any parameter in time, a centre too |
 | table | real numbers on the pairs of rows, 136 for p = 2 | G, the force at a point |

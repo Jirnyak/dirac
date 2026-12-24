@@ -126,8 +126,13 @@ inline constexpr char kEquationWords[] = "dirac|schroedinger";
 inline constexpr char kBasisWords[] = "components|energy";
 static_assert(choice_index(kEquationWords, "dirac") == kDirac && choice_index(kEquationWords, "schroedinger") == kSchroedinger,
               "the words of `equation` stand in the order of kDirac, kSchroedinger");
-static_assert(choice_index(kBasisWords, "components") == kComponents && choice_index(kBasisWords, "energy") == kEnergy,
-              "the words of `basis` stand in the order of kComponents, kEnergy");
+constexpr bool basis_words_ok() {
+    for (int b = 0; b < kNumBases; ++b) {
+        if (choice_index(kBasisWords, kBases[b].name) != b) return false;
+    }
+    return true;
+}
+static_assert(basis_words_ok(), "the words of `basis` are the names of kBases, in its order");
 
 struct ParDesc {
     const char* name;
@@ -177,7 +182,7 @@ inline const ParDesc kPacketParams[] = {
      "the four amplitudes w1 w2 w3 w4 of the packet f(r) w, complex (1, -0.5, i, 1+2i). Psi is normalised: "
      "a factor common to all packets does not matter; between packets |w|^2 is the weight, the phase of w the phase"},
     {"basis", "packet", ParKind::Choice, DIRAC_PK(basis), kBasisWords,
-     "what they are amplitudes of. components: psi1..psi4 themselves; "
+     "what they are amplitudes of; there is no default. components: psi1..psi4 themselves; "
      "energy: the free solutions, E>0 spin up, down, then E<0 up, down"},
 };
 #undef DIRAC_PK
@@ -245,7 +250,12 @@ inline bool parse_complex(const char* s, cplx& out) {
     return end[0] == 'i' && end[1] == '\0' && std::isfinite(first) && std::isfinite(second);
 }
 
+// The word of a choice, or ? for one that was not made.
 inline void choice_word(const char* choices, int index, char* out, std::size_t cap) {
+    if (index < 0) {
+        std::snprintf(out, cap, "?");
+        return;
+    }
     const char* p = choices;
     for (int i = 0; i < index; ++i) {
         p = std::strchr(p, '|') + 1;
@@ -368,7 +378,7 @@ inline const char* config_set(Config& c, const char* name, int ntok, const char*
         if (shape == nullptr) {
             return "no packet shape of that name";
         }
-        Packet pk = packet_of(shape);  // at the origin, at rest, positive energy, spin up
+        Packet pk = packet_of(shape);  // at the origin, at rest; it names a basis of its own
         const char* why = set_pairs(ntok - 1, tok + 1, shape->form, pk.p);
         if (why == nullptr) {
             c.packet[c.npacket++] = pk;

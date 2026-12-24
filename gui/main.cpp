@@ -195,10 +195,11 @@ struct App {
     double scale;              // what the colours are scaled to
     Image image;
 
-    // under it, the density of each of the four components on the same points
+    // under it, the squares of the four amplitudes on the same points
     bool parts;
-    double* part;              // 4 x (nu x nv): rho1, rho2, rho3, rho4
-    double weight[4];          // the weight of each component in the whole box
+    int basis;                 // in this basis, an index into kBases
+    double* part;              // 4 x (nu x nv), one after another
+    double weight[4];          // the weight of each in the whole box
     double part_peak[4];
     double part_scale[4];
     Image part_image[4];
@@ -435,6 +436,12 @@ void start_run(App& app) {
     } else {
         std::free(old.rows);
         trace_free(trace);
+    }
+    // the four amplitudes are shown in the basis the first packet is given in,
+    // until another is chosen
+    const int given = app.cfg.packet[0].basis;
+    if (given != kNoBasis && (app.runs == 0 || given != app.ran.packet[0].basis)) {
+        app.basis = given;
     }
     // a run is called by its number and by what it changed
     char diff[72] = "";
@@ -899,7 +906,7 @@ void picture_update(App& app, const Status& st) {
     View want{};
     want.field = app.field;
     want.frame = app.frame;
-    want.parts = app.parts;
+    want.parts = app.parts ? app.basis : kNoParts;
     int active = 0;
     for (int d = 0; d < 3; ++d) {
         want.at[d] = (st.g.n[d] > 1) ? kKeep : 0;
@@ -954,7 +961,7 @@ void picture_update(App& app, const Status& st) {
     for (long i = 0; i < count; ++i) {
         app.peak = std::fmax(app.peak, std::fabs(app.values[i]));
     }
-    if (want.parts) {
+    if (want.parts != kNoParts) {
         std::memcpy(app.part, s.parts, 4 * static_cast<std::size_t>(count) * sizeof(double));
         std::memcpy(app.weight, s.weight, sizeof app.weight);
         for (int a = 0; a < 4; ++a) {
@@ -1149,11 +1156,13 @@ void draw_plane(const App& app, const Status& st, const Image& im, const double*
     }
 }
 
-// Beside the picture (under a line, to the right of a plane), the density of
-// each of the four components on the same points; the four add up to rho. Each
-// has a scale of its own and is named with its weight, the integral of that
-// density over the box - a plane also with the range of its colours, having no
-// axis to read it from. The four are zoomed together.
+// Beside the picture (under a line, to the right of a plane), the squares of
+// the four amplitudes on the same points, in the basis chosen. Each has a scale
+// of its own and is named by its weight, the integral of that square over the
+// box, and by what it is - a plane also with the range of its colours, having no
+// axis to read it from. The four are zoomed together. An amplitude whose square is
+// nowhere above the rounding of the largest of the four is zero as far as a
+// double can tell: it is drawn on the scale of that one, not on its own noise.
 void draw_parts(App& app, const Status& st, const long* at, int overlays, float strip) {
     const bool line = app.ndim == 1;
     const long count = static_cast<long>(app.nu) * app.nv;
@@ -1161,29 +1170,34 @@ void draw_parts(App& app, const Status& st, const long* at, int overlays, float 
                                ImPlotSubplotFlags_NoResize | ImPlotSubplotFlags_LinkAllX | (line ? 0 : ImPlotSubplotFlags_LinkAllY))) {
         return;
     }
+    const Basis& basis = kBases[app.basis];
+    const double top = std::fmax(std::fmax(app.part_peak[0], app.part_peak[1]), std::fmax(app.part_peak[2], app.part_peak[3]));
     for (int a = 0; a < 4; ++a) {
-        const char* const name = kFields[kFieldComp + a];
+        const bool zero = app.part_peak[a] <= DBL_EPSILON * top;
+        const int field = kFieldAmp + 4 * app.basis + a;
         const double* const values = app.part + a * count;
         char title[96];
         if (line) {
-            std::snprintf(title, sizeof title, "%s     n%d = %.4g###part%d", name, a + 1, app.weight[a], a);
+            std::snprintf(title, sizeof title, "%s%d = %.4g     %s###part%d", basis.letter, a + 1, app.weight[a],
+                          basis.amplitude[a], a);
             if (ImPlot::BeginPlot(title, ImVec2(-1.0f, 0.0f), ImPlotFlags_NoLegend)) {
                 const ImPlotAxisFlags fit = app.fit ? ImPlotAxisFlags_AutoFit : 0;
                 ImPlot::SetupAxes(nullptr, nullptr, fit | (a < 2 ? ImPlotAxisFlags_NoTickLabels : 0), fit);
-                draw_lines(app, at, overlays, kFieldComp + a, values);
+                if (zero) ImPlot::SetupAxisZoomConstraints(ImAxis_Y1, top, HUGE_VAL);
+                draw_lines(app, at, overlays, field, values);
                 ImPlot::EndPlot();
             }
         } else {
-            app.part_scale[a] = scale_of(app.part_scale[a], app.part_peak[a], app.fit);
+            app.part_scale[a] = scale_of(app.part_scale[a], zero ? top : app.part_peak[a], app.fit);
             image_paint(app, app.part_image[a], values, app.part_scale[a], false);
-            std::snprintf(title, sizeof title, "%s    n%d = %.4g    0 .. %.3g###part%d", name, a + 1, app.weight[a],
-                          app.part_scale[a], a);
+            std::snprintf(title, sizeof title, "%s%d = %.3g  %s  0..%.2g###part%d", basis.letter, a + 1, app.weight[a],
+                          basis.amplitude[a], app.part_scale[a], a);
             // the edge of the box is drawn: zero has the colour of the surface
             ImPlot::PushStyleVar(ImPlotStyleVar_PlotBorderSize, 1.0f);
             ImPlot::PushStyleColor(ImPlotCol_PlotBorder, rgb(kEdge));
             if (ImPlot::BeginPlot(title, ImVec2(-1.0f, 0.0f), ImPlotFlags_Equal | ImPlotFlags_NoLegend)) {
                 ImPlot::SetupAxes(nullptr, nullptr, ImPlotAxisFlags_NoDecorations, ImPlotAxisFlags_NoDecorations);
-                draw_plane(app, st, app.part_image[a], values, name);
+                draw_plane(app, st, app.part_image[a], values, kFields[field]);
                 ImPlot::EndPlot();
             }
             ImPlot::PopStyleColor();
@@ -1213,13 +1227,30 @@ void panel_picture(App& app, const Status& st, const ImVec2& pos, const ImVec2& 
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5.0f);
     ImGui::Combo("##field", &app.field, kFields, kNumFields);
     help_tip("rho: probability density;  j: probability current density;\ns: spin density, in units of hbar/2;  "
-             "rho1..rho4: the density of each of the four components;\nV, S, W: the parts of the local term");
+             "rho1..rho4: the squares of the four components;  rho_e1..rho_e4: of the four amplitudes\n"
+             "in the energy basis;\nV, S, W: the parts of the local term");
     ImGui::SameLine();
-    ImGui::Checkbox("components", &app.parts);
-    help_tip("beside the picture, the density of each of the four components of the wave function:\n"
-             "rho = rho1 + rho2 + rho3 + rho4. Each has a scale of its own and is named with its weight,\n"
-             "the integral of that density over the box (the columns n1..n4); on a plane, also with\n"
-             "the range of its colours");
+    ImGui::Checkbox("amplitudes", &app.parts);
+    help_tip("beside the picture, the squares of the four amplitudes of the wave function in the basis\n"
+             "chosen. Each has a scale of its own and is named by its weight, the integral over the box\n"
+             "(the columns n1..n4 and e1..e4), and by what it is; on a plane, also with the range of its\n"
+             "colours. The four weights add up to 1 in every basis");
+    if (app.parts) {
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.5f);
+        if (ImGui::BeginCombo("##basis", kBases[app.basis].name)) {
+            for (int b = 0; b < kNumBases; ++b) {
+                if (ImGui::Selectable(kBases[b].name, b == app.basis)) app.basis = b;
+            }
+            ImGui::EndCombo();
+        }
+        help_tip("how the wave function is read; the run knows nothing of it. A run begins with the basis\n"
+                 "its first packet is given in.\n"
+                 "components: psi1..psi4 as they are stored; at every point their squares add up to rho.\n"
+                 "energy: the solutions of the equation without a potential, energy above or below zero.\n"
+                 "Where a potential acts these weights change. Their squares add up to rho at every momentum,\n"
+                 "not at every point: they are moved by about a Compton length");
+    }
     const bool solid = alive && st.g.n[0] > 1 && st.g.n[1] > 1 && st.g.n[2] > 1;
     if (solid) {
         ImGui::SameLine();
@@ -1246,10 +1277,10 @@ void panel_picture(App& app, const Status& st, const ImVec2& pos, const ImVec2& 
         ImGui::TextDisabled("filter in progress");
     }
 
-    // everything but the density, the densities of the components and the detector has a sign
-    const bool polarity = app.field != 0 && app.field != kFieldV + kPartD && !(app.field >= kFieldComp && app.field < kFieldV);
+    // everything but the density, the squares of the amplitudes and the detector has a sign
+    const bool polarity = app.field != 0 && app.field != kFieldV + kPartD && field_basis(app.field) < 0;
     const float strip = ImGui::GetFrameHeightWithSpacing();  // kept free under the picture for the film
-    // the picture takes the room above the film, or shares it with the components:
+    // the picture takes the room above the film, or shares it with the amplitudes:
     // a line has them under it, a plane beside it
     const ImVec2 room = ImGui::GetContentRegionAvail();
     const float tall = (app.parts && app.ndim == 1) ? std::floor(0.42f * (room.y - strip)) : -strip;
@@ -1540,6 +1571,7 @@ int main(int argc, char** argv) {
     static App app{};  // large: it holds configurations
     app.cfg = config_default();
     app.fit = true;
+    app.parts = true;
     app.sum = true;
     app.cut = -1;
     app.frame = kNow;

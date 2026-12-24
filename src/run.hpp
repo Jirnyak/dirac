@@ -40,7 +40,7 @@ namespace dirac {
 //   first_*  time integral of rate_*; turn / first compares the full equation with first order
 //   soc_factor  relativistic reduction of the spin-orbit coefficient for the momenta present
 //   n1..n4   weight of each of the four components; they add up to 1 (n3 + n4: the lower ones)
-//   p_minus  weight of negative-energy solutions
+//   e1..e4   the same in the energy basis (basis.hpp); e3 + e4: the negative-energy solutions
 //   probe_*  the detector D: the probability inside, its spin, the current that comes in (zero without one)
 //   absorbed  the part of the norm taken by the absorbing potential so far: norm + absorbed
 //             stays at the norm of the start (zero without an absorbing part)
@@ -49,28 +49,36 @@ inline const char* const kColumns[] = {
     "step", "t", "norm", "energy", "kinetic", "potential", "x", "y", "z", "wx", "wy", "wz",
     "vx", "vy", "vz", "sx", "sy", "sz", "mx", "my", "mz", "lx", "ly", "lz",
     "rate_x", "rate_y", "rate_z", "turn_x", "turn_y", "turn_z", "first_x", "first_y", "first_z",
-    "soc_factor", "n1", "n2", "n3", "n4", "p_minus",
+    "soc_factor", "n1", "n2", "n3", "n4", "e1", "e2", "e3", "e4",
     "probe_norm", "probe_sx", "probe_sy", "probe_sz", "probe_flux", "absorbed",
 };
 constexpr int kNumColumns = static_cast<int>(sizeof(kColumns) / sizeof(kColumns[0]));
 
 // Local quantities on the grid, in order: probability density, probability
-// current density, spin density (units of hbar/2), the density of each of the
-// four components (rho = rho1 + rho2 + rho3 + rho4), then the parts of the local
+// current density, spin density (units of hbar/2), the square of each of the
+// four amplitudes in every basis in the order of kBases (the components, whose
+// sum is rho, then the energy basis: basis.hpp), then the parts of the local
 // term in the order of kParts: V, S, W, D.
-inline constexpr const char* kFields[] = {"rho", "jx", "jy", "jz", "sx", "sy", "sz", "rho1", "rho2",
-                                        "rho3", "rho4", "V",  "S",  "W",  "D"};
+inline constexpr const char* kFields[] = {"rho", "jx", "jy", "jz", "sx", "sy", "sz",
+                                        "rho1", "rho2", "rho3", "rho4",
+                                        "rho_e1", "rho_e2", "rho_e3", "rho_e4", "V",  "S",  "W",  "D"};
 constexpr int kNumFields = static_cast<int>(sizeof(kFields) / sizeof(kFields[0]));
-constexpr int kFieldJ = 1;     // where jx, sx, rho1 and V stand in kFields
+constexpr int kFieldJ = 1;     // where jx, sx and rho1 stand in kFields
 constexpr int kFieldSpin = 4;
-constexpr int kFieldComp = 7;
-constexpr int kFieldV = 11;    // part k of the local term is the field kFieldV + k
-static_assert(same_text(kFields[kFieldJ], "jx") && same_text(kFields[kFieldSpin], "sx") && same_text(kFields[kFieldComp], "rho1")
-              && same_text(kFields[kFieldV], "V") && kFieldV + kNumParts == kNumFields,
-              "kFieldJ, kFieldSpin, kFieldComp and kFieldV are where jx, sx, rho1 and V stand in kFields");
+constexpr int kFieldAmp = 7;   // amplitude a in the basis b is the field kFieldAmp + 4 b + a
+constexpr int kFieldV = kFieldAmp + 4 * kNumBases;  // part k of the local term is the field kFieldV + k
+static_assert(same_text(kFields[kFieldJ], "jx") && same_text(kFields[kFieldSpin], "sx") && same_text(kFields[kFieldAmp], "rho1")
+              && same_text(kFields[kFieldAmp + 4 * kEnergy], "rho_e1") && same_text(kFields[kFieldV], "V")
+              && kFieldV + kNumParts == kNumFields,
+              "kFieldJ, kFieldSpin, kFieldAmp and kFieldV are where jx, sx, the four of every basis and V stand in kFields");
 static_assert(same_text(kFields[kFieldV + kPartV], kParts[kPartV].symbol) && same_text(kFields[kFieldV + kPartS], kParts[kPartS].symbol)
               && same_text(kFields[kFieldV + kPartW], kParts[kPartW].symbol) && same_text(kFields[kFieldV + kPartD], kParts[kPartD].symbol),
               "the last fields are the parts of the local term, in the order of kParts");
+
+// The basis whose amplitudes the field `which` is one of, or -1.
+constexpr int field_basis(int which) {
+    return (which >= kFieldAmp && which < kFieldV) ? (which - kFieldAmp) / 4 : -1;
+}
 
 struct Run {
     Config cfg;
@@ -476,7 +484,7 @@ inline void run_sample(Run& r, double row[kNumColumns]) {
         k.mean_spin[0], k.mean_spin[1], k.mean_spin[2], L[0], L[1], L[2],
         rate[0], rate[1], rate[2], r.meter.turn[0], r.meter.turn[1], r.meter.turn[2],
         r.meter.first[0], r.meter.first[1], r.meter.first[2], k.soc_factor,
-        o.comp[0], o.comp[1], o.comp[2], o.comp[3], k.p_minus,
+        o.comp[0], o.comp[1], o.comp[2], o.comp[3], k.amp[0], k.amp[1], k.amp[2], k.amp[3],
         q.norm, q.spin[0], q.spin[1], q.spin[2], q.flux, r.absorbed};
     static_assert(sizeof values / sizeof values[0] == kNumColumns, "run_sample gives one value to every name of kColumns");
     for (int i = 0; i < kNumColumns; ++i) {
@@ -504,13 +512,15 @@ inline void run_write_row(std::FILE* f, const double row[kNumColumns]) {
 }
 
 // Field `which` (an index into kFields) at the grid point i, of the wave
-// function psi with the local term M and the current density cur, taken before.
-inline double field_value(const Field4& psi, const LocalTerm& M, const double* const cur[3], int which, long i) {
+// function psi with the local term M; the current density cur and amp, which is
+// psi read in the basis of the field (basis_turn), are taken before.
+inline double field_value(const Field4& psi, const Field4& amp, const LocalTerm& M, const double* const cur[3], int which,
+                          long i) {
     if (which >= kFieldJ && which < kFieldSpin) {
         return cur[which - kFieldJ][i];
     }
-    if (which >= kFieldComp && which < kFieldV) {
-        return norm2(psi.c[which - kFieldComp][i]);
+    if (field_basis(which) >= 0) {
+        return norm2(amp.c[(which - kFieldAmp) % 4][i]);
     }
     if (which >= kFieldV) {
         const double* part = M.part[which - kFieldV];
@@ -529,6 +539,9 @@ inline bool run_snapshot(Run& r, const char* path) {
     for (int d = 0; d < 3; ++d) {
         run_current(r, d);
     }
+    static_assert(kNumBases == 2, "r.work holds Psi in the one basis that is not the components");
+    field4_copy(r.g.N, r.psi, r.work);
+    basis_turn(r.g, r.cfg.par, r.fft, kEnergy, false, r.work);
     const Grid& g = r.g;
     std::fprintf(f, "x,y,z");
     for (int k = 0; k < kNumFields; ++k) {
@@ -541,7 +554,7 @@ inline bool run_snapshot(Run& r, const char* path) {
                 const long i = ix + g.stride[1] * iy + g.stride[2] * iz;
                 std::fprintf(f, "%.10g,%.10g,%.10g", coord(g, 0, ix), coord(g, 1, iy), coord(g, 2, iz));
                 for (int k = 0; k < kNumFields; ++k) {
-                    std::fprintf(f, ",%.10g", field_value(r.psi, r.M, r.cur, k, i));
+                    std::fprintf(f, ",%.10g", field_value(r.psi, field_basis(k) == kEnergy ? r.work : r.psi, r.M, r.cur, k, i));
                 }
                 std::fprintf(f, "\n");
             }
