@@ -70,15 +70,24 @@ make_runs() {
 }
 
 # compare A B COLUMNS: the runs of B against those of A with the same name;
-# the columns named in COLUMNS are expected to be twice those of A
+# the columns named in COLUMNS are expected to be twice those of A. A run that is on
+# one side only is a difference, and so is a number that is none (nan, inf) on one side
+# only: awk itself holds nan equal to every number
 compare() {
     a=$1; b=$2; twice=$3
-    both=0; different=0
+    both=0; different=0; off=0
+    for f in "$a"/*.csv "$a"/*.snap; do
+        [ -f "$f" ] || continue
+        [ -f "$b/$(basename "$f")" ] && continue
+        different=$((different + 1))
+        echo "$(basename "$f"): no longer made"
+    done
     for f in "$b"/*.csv "$b"/*.snap; do
         [ -f "$f" ] || continue
         base=$(basename "$f")
         if [ ! -f "$a/$base" ]; then
-            echo "$base: on one side only"
+            different=$((different + 1))
+            echo "$base: new"
             continue
         fi
         both=$((both + 1))
@@ -90,6 +99,7 @@ compare() {
             { for (i = 1; i <= nb; i++) {
                   key = FNR SUBSEP bn[i]
                   if (!(key in a)) { lone[bn[i]] = 1; continue }
+                  if (a[key] ~ /n/ || $i ~ /n/) { if (a[key] "" != $i "") none[bn[i]]++; continue }
                   x = a[key] * ((bn[i] in two) ? 2 : 1); y = $i + 0
                   if (x != y) {
                       count[bn[i]]++
@@ -102,14 +112,15 @@ compare() {
               rows_b = FNR }
             END { if (rows_b != rows) printf " %d rows against %d;", rows - 1, rows_b - 1
                   for (c in lone) printf " column %s on one side only;", c
+                  for (c in none) printf " %s: %d values that are no number on one side only;", c, none[c]
                   for (c in count) printf " %s: %d values, at most %.1e of the value, %.1e;", c, count[c], rel[c], far[c] }
             ' "$a/$base" "$f")
         if [ -n "$line" ]; then
-            different=$((different + 1))
+            different=$((different + 1)); off=$((off + 1))
             echo "$base:$line"
         fi
     done
-    echo "$both runs compared: $((both - different)) the same, $different different"
+    echo "$both runs compared: $((both - off)) the same, $off different; on one side only: $((different - off))"
     [ "$different" -eq 0 ]
 }
 
