@@ -17,6 +17,7 @@ using namespace kernel;
 
 constexpr int kMaxTakes = 8;          // the present run and seven earlier ones
 constexpr int kMaxPanels = 9;
+constexpr int kMaxAsks = 48;           // of all panels, part by part
 constexpr long kLogLen = 1 << 15;
 constexpr double kFilmMegabytes = 1024.0;  // for all films together; with less a film keeps every second row, every third ..
 
@@ -37,27 +38,40 @@ struct Take {
 
 enum Stage { kIdle, kPreparing, kRunning, kFinished, kStopped, kRefused };
 
-// What a panel asks: a question of the config by its name, the basis it is asked in ("": there is none in it), and over what,
-// the points of r, those of k, or time (kAny). Over points it keeps one axis or two, by their numbers as in x1, x2, the smaller
-// one first; 0, 0 are the first two there are, or the only one.
+// What a panel asks: a question of the config by its name, the basis it is asked in ("": there is none in it), which of its
+// parts (0: all, or it has none), and over what, the points of r, those of k, or time (kAny). Over points it keeps one axis or
+// two, by their numbers as in x1, x2, the smaller one first; 0, 0 are the first two there are, or the only one.
 struct Question {
     char name[kKeyLen], basis[kKeyLen];
+    int part;
     Space over;
     int axis[2];
 };
+inline bool same_basis(const Phrase& f, const char* basis) { return std::strcmp(f.basis != nullptr ? f.basis : "", basis) == 0; }
 inline int see_at(const Setup& s, const Question& q) {
     for (int m = 0; m < s.sees; ++m) {
-        if (std::strcmp(s.see[m].name, q.name) == 0 && std::strcmp(s.see[m].basis != nullptr ? s.see[m].basis : "", q.basis) == 0) {
+        if (s.see[m].part == q.part && std::strcmp(s.see[m].name, q.name) == 0 && same_basis(s.see[m], q.basis)) {
             return m;
         }
     }
     return -1;
 }
-inline bool same_question(const Question& a, const Question& b) {
-    return a.over == b.over && a.axis[0] == b.axis[0] && a.axis[1] == b.axis[1] && std::strcmp(a.name, b.name) == 0 && std::strcmp(a.basis, b.basis) == 0;
+// How many parts it has here: 0 if it is asked as a whole, -1 if there is no such question.
+inline int parts_in(const Setup& s, const Question& q) {
+    int n = -1;
+    for (int m = 0; m < s.sees; ++m) {
+        if (std::strcmp(s.see[m].name, q.name) == 0 && same_basis(s.see[m], q.basis)) {
+            n = s.see[m].part > n ? s.see[m].part : n;
+        }
+    }
+    return n;
 }
-// The question with the axes that it has in this problem: its own if they are all there.
-inline Question with_axes(const Setup& s, Question q) {
+inline bool same_question(const Question& a, const Question& b) {
+    return a.over == b.over && a.part == b.part && a.axis[0] == b.axis[0] && a.axis[1] == b.axis[1] && std::strcmp(a.name, b.name) == 0
+           && std::strcmp(a.basis, b.basis) == 0;
+}
+// The question as it is asked in this problem: with its own axes if they are all there; and a plane shows one part.
+inline Question settled(const Setup& s, Question q) {
     bool there = q.axis[0] > 0 && q.over != kAny;
     for (const int d : q.axis) {
         there = there && (d == 0 || s.box.n[d - 1] > 1);
@@ -70,13 +84,16 @@ inline Question with_axes(const Setup& s, Question q) {
             }
         }
     }
+    const int parts = parts_in(s, q);
+    q.part = q.part > parts ? 0 : q.part;
+    q.part = q.part == 0 && q.axis[1] > 0 && parts > 0 ? 1 : q.part;
     return q;
 }
 
 // What is wanted of the looker: the pictures of some panels, and numbers over time that the run has not given.
 struct View {
-    Question ask[kMaxPanels];     // with their axes
-    int at[kMaxPanels][kAxes];    // along every axis: kKeep, kSum, or a point
+    Question ask[kMaxAsks];       // settled, one part each
+    int at[kMaxAsks][kAxes];      // along every axis: kKeep, kSum, or a point
     int count;
     long serial_of_takes;         // changes when a run is started or forgotten
     int take[kMaxTakes], takes;   // pictures of these runs; a plane is that of the first alone
@@ -88,9 +105,9 @@ inline bool same_view(const View& a, const View& b) { return std::memcmp(&a, &b,
 
 struct Picture {
     View view;
-    int n[kMaxPanels][2];              // points along the axes that are kept; the second is 1 for a line
+    int n[kMaxAsks][2];              // points along the axes that are kept; the second is 1 for a line
     double* value;
-    long from[kMaxTakes][kMaxPanels];  // where the points of an answer begin; -1: there is none
+    long from[kMaxTakes][kMaxAsks];  // where the points of an answer begin; -1: there is none
     long total, room, serial;
 };
 
@@ -296,7 +313,7 @@ inline void picture_take(const Session& s, const View& v, Picture& p) {
     p.view = v;
     p.total = 0;
     const Setup& first = *s.take[v.take[0]].eye;
-    double cell[kMaxPanels];
+    double cell[kMaxAsks];
     for (int q = 0; q < v.count; ++q) {
         cell[q] = 1.0;
         for (int k = 0; k < 2; ++k) {
@@ -446,6 +463,7 @@ inline bool session_see(Session& s, const Config& c, Question& q, char why[kWhyL
     if (first < eye.sees) {
         std::snprintf(q.name, sizeof q.name, "%s", eye.see[first].name);
         std::snprintf(q.basis, sizeof q.basis, "%s", eye.see[first].basis != nullptr ? eye.see[first].basis : "");
+        q.part = 0;
     }
     return true;
 }

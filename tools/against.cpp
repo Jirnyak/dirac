@@ -71,13 +71,12 @@ const struct {
     const char *old, *now;
     int sort;
 } kPairs[] = {{"t", "t", 0}, {"norm", "density", 0}, {"energy", "energy", 1}, {"kinetic", "kinetic", 1}, {"potential", "potential", 1},
-              {"x", "x1", 1}, {"y", "x2", 1}, {"z", "x3", 1}, {"wx", "x1", 2}, {"wy", "x2", 2}, {"wz", "x3", 2},
-              {"vx", "current1", 1}, {"vy", "current2", 1}, {"vz", "current3", 1},
-              {"sx", "spin1 standard", 1}, {"sy", "spin2 standard", 1}, {"sz", "spin3 standard", 1},
-              {"mx", "spin1 free", 1}, {"my", "spin2 free", 1}, {"mz", "spin3 free", 1},
-              {"lx", "orbital1", 1}, {"ly", "orbital2", 1}, {"lz", "orbital3", 1},
-              {"n1", "component1 standard", 1}, {"n2", "component2 standard", 1}, {"n3", "component3 standard", 1}, {"n4", "component4 standard", 1},
-              {"e1", "component1 free", 1}, {"e2", "component2 free", 1}, {"e3", "component3 free", 1}, {"e4", "component4 free", 1},
+              {"x", "x 1", 1}, {"y", "x 2", 1}, {"z", "x 3", 1}, {"wx", "x 1", 2}, {"wy", "x 2", 2}, {"wz", "x 3", 2},
+              {"vx", "current 1", 1}, {"vy", "current 2", 1}, {"vz", "current 3", 1}, {"sx", "spin 1", 1}, {"sy", "spin 2", 1}, {"sz", "spin 3", 1},
+              {"mx", "spin_at_rest 1", 1}, {"my", "spin_at_rest 2", 1}, {"mz", "spin_at_rest 3", 1},
+              {"lx", "orbital 1", 1}, {"ly", "orbital 2", 1}, {"lz", "orbital 3", 1},
+              {"n1", "psi standard 1", 1}, {"n2", "psi standard 2", 1}, {"n3", "psi standard 3", 1}, {"n4", "psi standard 4", 1},
+              {"e1", "psi free 1", 1}, {"e2", "psi free 2", 1}, {"e3", "psi free 3", 1}, {"e4", "psi free 4", 1},
               {"probe_norm", "behind", 0}, {"probe_sz", "behind_s3", 0}, {"probe_flux", "inflow", 0}, {"absorbed", "density", 3}};
 
 }  // namespace
@@ -104,7 +103,7 @@ int main(int argc, char** argv) {
             if (p.sort == 1) {
                 is /= norm;
             } else if (p.sort == 2) {
-                const char twice[4] = {'x', 'x', p.now[1], '\0'};
+                const char twice[5] = {'x', 'x', ' ', p.now[2], '\0'};
                 is = std::sqrt(std::fabs(at(b, twice, r) / norm - is * is / (norm * norm)));
             } else if (p.sort == 3) {
                 is = at(b, "density", 0) - norm;

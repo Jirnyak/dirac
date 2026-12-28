@@ -54,6 +54,13 @@ bool look_at(Setup& s, int n, double t, double* line, Passport& p, cplx& norm, c
 
 }  // namespace
 
+void phrase_name(const Phrase& f, char out[3 * kKeyLen]) {
+    const int n = std::snprintf(out, 3 * kKeyLen, "%s%s%s", f.name, f.basis != nullptr ? " " : "", f.basis != nullptr ? f.basis : "");
+    if (f.part > 0) {
+        std::snprintf(out + n, static_cast<std::size_t>(3 * kKeyLen - n), " %d", f.part);
+    }
+}
+
 bool setup_run(Setup& s, const Watch& w) {
     Runner run{&s, &w, 0};
     char text[512];
@@ -160,7 +167,9 @@ bool maps_write(Setup& s, double t, std::FILE* f) {
         }
     }
     for (int k = 0; k < s.sees; ++k) {
-        std::fprintf(f, ",%s%s%s", s.see[k].name, s.see[k].basis != nullptr ? " " : "", s.see[k].basis != nullptr ? s.see[k].basis : "");
+        char name[3 * kKeyLen];
+        phrase_name(s.see[k], name);
+        std::fprintf(f, ",%s", name);
     }
     for (long i = 0; i < N; ++i) {
         long rest = i;

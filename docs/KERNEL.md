@@ -198,12 +198,18 @@ phrase, the operator of A2, says all the rest:
     H   = electron + hill - 3i edge          the equation; the last one catches what comes to the edge
     see density = 1                          a question: over time the norm, over r or k the density
     see inflow = -2i D eps                   what comes into the shape D, no gradient and no velocity
-    see spin3 = basis B3 basis'              one about numbers: it is asked in each basis of the line
-    bases = free standard weyl               `bases`, in `free` it is the spin in the rest frame
+    see spin = B1, B2, B3                    an arrow, one question of three parts
+    see psi = basis w1 basis', basis w2 ..   the record of the state: its weights in each of `bases`
 
-What is asked is one thing, in which basis another, over what a third, and only the first is a line:
-the window chooses the other two, and asks a run that is over as well, since its film is psi itself.
-*(built; asked later, a question has the bits it has when the run is asked)*
+What is asked is of two kinds. A *quantity* is an operator, and its answer the mean of it: a number or an
+arrow, the eight lines of the table in A2, and no basis is a part of it, for the mean is the same in all.
+The *record* is the numbers psi is written in; their weights are the shares of the vectors of a basis, on
+each of which some quantities have one value for certain. So sum_a (value of Q on a) |psi_a|^2 is < Q >
+for the quantities that name the basis. Sigma and B Sigma B^+ are two quantities, not one in two bases:
+the spin, and with `free` the spin in the frame of the electron.
+Which part, and over what, time, places or wave vectors, is chosen by whoever looks; the window asks a run
+that is over as well, since its film is psi itself. *(built; asked later, a question has the bits it has
+when the run is asked)*
 
 A field, a kinetic operator, a region, an absorber, a basis, an equation are no notions of the
 shell: each is a name in a phrase. The names of the table (V, S, A1, B3) are lines of a file too.

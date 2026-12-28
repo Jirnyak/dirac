@@ -23,7 +23,9 @@ bool row(void* out, Setup& s, long step, double t, const double* value) {
     if (step == 0) {
         std::fprintf(f, "step,t");
         for (int k = 0; k < s.sees; ++k) {
-            std::fprintf(f, ",%s%s%s", s.see[k].name, s.see[k].basis != nullptr ? " " : "", s.see[k].basis != nullptr ? s.see[k].basis : "");
+            char name[3 * kKeyLen];
+            phrase_name(s.see[k], name);
+            std::fprintf(f, ",%s", name);
         }
         std::fprintf(f, "\n");
     }

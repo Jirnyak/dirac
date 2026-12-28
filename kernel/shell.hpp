@@ -26,12 +26,17 @@
 //   H 1 = ..                                of function 1 alone; `H 1 = 0` stands still
 //   psi = free packet                       the state at the start: a packet, and the basis its numbers are written in, which is
 //                                           always named; put to the constant (1, 0, .., 0) and brought to length one
-//   see density = 1                         a question to the state, < psi | O | psi >, the real part. It has a name, and whoever
-//                                           asks takes the answer as one number, at every row, or point by point of r or of k,
-//                                           a density whose sum is that number
+//
+// And what is asked of the state, < psi | O | psi >, the mean of O, the real part. It has a name, and whoever asks takes it as
+// one number, at every row, or point by point of r or of k, a density whose sum is that number.
+//
+//   see density = 1                         a quantity; no basis is a part of it, for it is the same in all
+//   see spin = B1, B2, B3                   one of several parts: an arrow has three
+//   see x = x*                              a part for every axis
+//   see psi = basis w1 basis', basis w2 ..  the record of the state, its numbers in a basis, by their weights: asked in each
+//                                           of `bases`
 //   see amplitude = <1| 1 |0>               between two functions
 //   see field = <standard| phi |standard>   the first vector of a basis in place of psi
-//   see spin3 = basis B3 basis'             a question about numbers, which are of some basis: it is asked in each of `bases`
 //
 // In a phrase the core names H, its part of k `eps` and its part of r `phi`. The other lines:
 //
@@ -86,9 +91,12 @@ struct Word {
 };
 struct Phrase {
     const char *name, *basis;  // of a question, and the basis it is asked in; nullptr: there is none in it
+    int part;                  // 1, 2, ..; 0: it has no parts
     int i, j;
     Operator O;
 };
+// "density", "spin 3", "psi free 1".
+void phrase_name(const Phrase& f, char out[3 * kKeyLen]);
 struct Job {
     const char* name;
     const Program* program;

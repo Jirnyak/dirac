@@ -9,7 +9,7 @@
 //
 //   --and          another problem, run after the first one, which is kept beside it
 //   --see          a panel, in place of those four: density/x, along one axis density/x1, energy/t or its change energy/dt,
-//                  component1/free/k
+//                  spin/3/x1 for one part of an arrow, psi/free/1/k for a number of the state in a basis
 //   --run          run at once          --shot FILE    when the runs are over, write the window to FILE and leave
 
 #include "session.hpp"
@@ -26,6 +26,7 @@
 #include "imgui_impl_sdl2.h"
 #include "implot.h"
 
+#include <algorithm>
 #include <cfloat>
 #include <filesystem>
 
@@ -500,7 +501,7 @@ bool axes_left(const App& app, const Setup& eye, bool left[kAxes]) {
     for (int d = 0; d < kAxes; ++d) {
         left[d] = false;
         for (int k = 0; k < app.panels; ++k) {
-            const Question q = with_axes(eye, app.panel[k].ask);
+            const Question q = settled(eye, app.panel[k].ask);
             left[d] = left[d] || (eye.box.n[d] > 1 && q.over != kAny && q.axis[0] != d + 1 && q.axis[1] != d + 1);
         }
         any = any || left[d];
@@ -569,6 +570,13 @@ void film_strip(App& app, const Status& st, const bool* left, const ImVec2& pos,
 
 // ------------------------------------------------------------- the panels
 
+// The parts that a settled question asks for: from the first to the last.
+void parts_asked(const Setup& eye, const Question& q, int& from, int& to) {
+    const int n = parts_in(eye, q);
+    from = q.part == 0 && n > 0 ? 1 : q.part;
+    to = q.part == 0 && n > 0 ? n : q.part;
+}
+
 // Asks the looker for what the panels want and takes what is ready. The lock is held.
 void panels_ask(App& app) {
     Session& s = app.session;
@@ -583,21 +591,26 @@ void panels_ask(App& app) {
         app.point[d] = app.point[d] < 0 || app.point[d] >= eye.box.n[d] ? eye.box.n[d] / 2 : app.point[d];
     }
     for (int k = 0; k < app.panels; ++k) {
-        const Question q = with_axes(eye, app.panel[k].ask);
-        bool late = false;
-        for (int r = 0; r < s.takes; ++r) {
-            late = late || see_at(*s.take[r].eye, q) >= s.take[r].columns;
-        }
-        if (q.over != kAny || late) {
+        Question q = settled(eye, app.panel[k].ask);
+        int from = 0, to = 0;
+        parts_asked(eye, q, from, to);
+        for (q.part = from; q.part <= to && v.count < kMaxAsks; ++q.part) {
+            bool late = false;
+            for (int r = 0; r < s.takes; ++r) {
+                late = late || see_at(*s.take[r].eye, q) >= s.take[r].columns;
+            }
+            if (q.over == kAny && !late) {
+                continue;  // the runs have told it
+            }
             line = line || (q.over != kAny && q.axis[1] == 0);
             for (int d = 0; d < kAxes; ++d) {
                 const bool kept = q.axis[0] == d + 1 || q.axis[1] == d + 1;
                 v.at[v.count][d] = kept ? kKeep : app.summed || eye.box.n[d] == 1 ? kSum : stored(q.over, app.point[d], eye.box.n[d]);
             }
             v.ask[v.count++] = q;
-        }
-        for (int r = 0; q.over == kAny && late && r < s.takes; ++r) {
-            v.all = s.takes, v.film[r] = s.take[r].frames;
+            for (int r = 0; q.over == kAny && r < s.takes; ++r) {
+                v.all = s.takes, v.film[r] = s.take[r].frames;
+            }
         }
     }
     v.serial_of_takes = s.serial_of_takes;
@@ -650,17 +663,23 @@ const char* words_of(const Setup& eye, const char* name) {
 // What is asked, in which basis if one is a part of it, and over what. False if the panel is to go.
 bool panel_choose(App& app, int which, const Setup& eye) {
     Question& q = app.panel[which].ask;
-    const float room = ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() - 3.0f * ImGui::GetStyle().ItemSpacing.x;
-    const float wide = std::fmin(room, 24.0f * ImGui::GetFontSize());  // of the three lists together
+    bool& change = app.panel[which].change;
     const Question was = q;
-    ImGui::SetNextItemWidth(0.38f * wide);
+    const int parts = parts_in(eye, q);
+    bool based = false;
+    for (int m = 0; m < eye.sees; ++m) based = based || (eye.see[m].basis != nullptr && std::strcmp(eye.see[m].name, q.name) == 0);
+    const float shares = 4.0f + (based ? 3.0f : 0.0f) + (parts > 1 ? 1.8f : 0.0f) + 2.8f;  // of the lists that there are
+    const float room = ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() - 4.0f * ImGui::GetStyle().ItemSpacing.x;
+    const float share = std::fmin(room / shares, 2.4f * ImGui::GetFontSize());
+    ImGui::SetNextItemWidth(4.0f * share);
     if (ImGui::BeginCombo("##what", q.name, ImGuiComboFlags_HeightLarge)) {
         for (int m = 0; m < eye.sees; ++m) {
             const Phrase& see = eye.see[m];
-            if (m > 0 && std::strcmp(see.name, eye.see[m - 1].name) == 0) continue;  // the same one in another basis
+            if (m > 0 && std::strcmp(see.name, eye.see[m - 1].name) == 0) continue;  // another part, or another basis
             if (ImGui::Selectable(see.name, std::strcmp(see.name, q.name) == 0)) {
                 std::snprintf(q.name, sizeof q.name, "%s", see.name);
-                if (see_at(eye, q) < 0) std::snprintf(q.basis, sizeof q.basis, "%s", see.basis != nullptr ? see.basis : "");
+                q.part = 0;
+                if (parts_in(eye, q) < 0) std::snprintf(q.basis, sizeof q.basis, "%s", see.basis != nullptr ? see.basis : "");
             }
             tip(words_of(eye, see.name));
         }
@@ -669,26 +688,36 @@ bool panel_choose(App& app, int which, const Setup& eye) {
         ImGui::EndCombo();
     }
     tip(words_of(eye, q.name));
-    bool based = false;
-    for (int m = 0; m < eye.sees; ++m) based = based || (eye.see[m].basis != nullptr && std::strcmp(eye.see[m].name, q.name) == 0);
     if (based) {
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(0.3f * wide);
+        ImGui::SetNextItemWidth(3.0f * share);
         if (ImGui::BeginCombo("##basis", q.basis)) {
+            const char* last = "";
             for (int m = 0; m < eye.sees; ++m) {
                 const Phrase& see = eye.see[m];
-                if (see.basis != nullptr && std::strcmp(see.name, q.name) == 0 && ImGui::Selectable(see.basis, std::strcmp(see.basis, q.basis) == 0)) {
-                    std::snprintf(q.basis, sizeof q.basis, "%s", see.basis);
-                }
+                if (see.basis == nullptr || std::strcmp(see.name, q.name) != 0 || std::strcmp(see.basis, last) == 0) continue;
+                last = see.basis;
+                if (ImGui::Selectable(see.basis, std::strcmp(see.basis, q.basis) == 0)) std::snprintf(q.basis, sizeof q.basis, "%s", see.basis);
             }
             ImGui::EndCombo();
         }
-        tip("the basis that it is read in");
+        tip("the basis that the state is written in");
+    }
+    if (parts > 1) {
+        const Question here = settled(eye, q);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(1.8f * share);
+        if (ImGui::BeginCombo("##part", here.part == 0 ? "all" : std::to_string(here.part).c_str())) {
+            for (int k = here.axis[1] > 0 ? 1 : 0; k <= parts; ++k) {  // a plane shows one
+                if (ImGui::Selectable(k == 0 ? "all" : std::to_string(k).c_str(), k == here.part)) q.part = k;
+            }
+            ImGui::EndCombo();
+        }
+        tip("which part: of an arrow its direction, of the state its number");
     }
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(0.32f * wide);
-    bool& change = app.panel[which].change;
-    const std::string now = over_name(with_axes(eye, q), change);
+    ImGui::SetNextItemWidth(2.8f * share);
+    const std::string now = over_name(settled(eye, q), change);
     if (ImGui::BeginCombo("##over", now.c_str(), ImGuiComboFlags_HeightLarge)) {
         auto offer = [&](Space over, int a, int b, bool of_start) {
             Question as = q;
@@ -697,7 +726,8 @@ bool panel_choose(App& app, int which, const Setup& eye) {
             if (ImGui::Selectable(name.c_str(), name == now)) {
                 q = as, change = of_start;
                 as.axis[0] = as.axis[1] = 0;
-                if (same_question(with_axes(eye, as), q)) q = as;  // all that there is: so in a problem of more axes too
+                as = settled(eye, as);
+                if (as.axis[0] == a && as.axis[1] == b) q.axis[0] = q.axis[1] = 0;  // all that there is: so in a problem of more axes too
             }
         };
         offer(kAny, 0, 0, false);
@@ -733,61 +763,88 @@ ImPlotPoint curve_point(int i, void* data) {
     const Curve& c = *static_cast<const Curve*>(data);
     return ImPlotPoint(c.t[static_cast<long>(i) * c.stride], c.y[static_cast<long>(i) * c.stride] - c.zero);
 }
+// The curves of a panel are the runs, each in its colour; or, where it shows all parts of a question, the parts, and then the
+// runs before the last are thin. Sets the line up and gives its label.
+std::string curve_of(const Take& t, int run, bool last, int part) {
+    const unsigned colour = kColour[part > 0 ? (part - 1) % kMaxTakes : t.slot];
+    ImPlot::SetNextLineStyle(rgb(colour, last || part == 0 ? 1.0f : 0.5f), last ? 2.0f : part > 0 ? 1.0f : 1.5f);
+    const std::string number = std::to_string(run);
+    return part == 0 ? std::string(t.label) + "##" + number : last ? std::to_string(part) : "##" + std::to_string(part) + " " + number;
+}
 void draw_time(const App& app, const Panel& p) {
     const Session& s = app.session;
-    if (!ImPlot::BeginPlot("##time", ImVec2(-1.0f, -1.0f), s.takes > 1 ? 0 : ImPlotFlags_NoLegend)) {
+    const Take& last = s.take[s.takes - 1];
+    int from = 0, to = 0;
+    Question q = settled(*last.eye, p.ask);
+    parts_asked(*last.eye, q, from, to);
+    if (!ImPlot::BeginPlot("##time", ImVec2(-1.0f, -1.0f), s.takes > 1 || to > from ? 0 : ImPlotFlags_NoLegend)) {
         return;
     }
     ImPlot::SetupAxes("t", nullptr, ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
-    for (int r = 0; r < s.takes; ++r) {
-        const Take& t = s.take[r];
-        const int m = see_at(*t.eye, p.ask);
-        const bool late = m >= t.columns;  // the film was asked, and not the run
-        const long n = m < 0 ? 0 : late ? t.late_n[m] : t.nrows;
-        if (n == 0) {
-            continue;
+    for (int part = from; part <= to; ++part) {
+        q.part = part;
+        for (int r = 0; r < s.takes; ++r) {
+            const Take& t = s.take[r];
+            const int m = see_at(*t.eye, q);
+            const bool late = m >= t.columns;  // the film was asked, and not the run
+            const long n = m < 0 ? 0 : late ? t.late_n[m] : t.nrows;
+            if (n == 0) {
+                continue;
+            }
+            Curve c = late ? Curve{t.film_t, t.late[m], 1, 0.0} : Curve{t.rows + 1, t.rows + 2 + m, 2 + t.columns, 0.0};
+            c.zero = p.change ? c.y[0] : 0.0;
+            const std::string label = curve_of(t, r, r + 1 == s.takes, to > from ? part : 0);
+            ImPlot::PlotLineG(label.c_str(), curve_point, &c, static_cast<int>(n));
         }
-        Curve c = late ? Curve{t.film_t, t.late[m], 1, 0.0} : Curve{t.rows + 1, t.rows + 2 + m, 2 + t.columns, 0.0};
-        c.zero = p.change ? c.y[0] : 0.0;
-        char label[128];
-        std::snprintf(label, sizeof label, "%s##%d", t.label, r);
-        ImPlot::SetNextLineStyle(rgb(kColour[t.slot]), r + 1 == s.takes ? 2.0f : 1.5f);
-        ImPlot::PlotLineG(label, curve_point, &c, static_cast<int>(n));
     }
-    const Take& last = s.take[s.takes - 1];
     if (app.frame >= 0 && app.frame < last.frames) {
         ImPlot::SetNextLineStyle(rgb(kInkSoft), 1.0f);
         ImPlot::PlotInfLines("##moment", last.film_t + app.frame, 1);
     }
     ImPlot::EndPlot();
 }
-// Panel p, the answer q of the picture.
-void draw_line(const App& app, const Take* takes, int q) {
+// Where the picture has the answer to a settled question of one part; -1: not yet.
+int seen_at(const App& app, const Question& q) {
     const Picture& p = app.seen;
-    const Space space = p.view.ask[q].over;
-    const Setup& eye = *takes[p.view.take[0]].eye;
-    const int d = p.view.ask[q].axis[0] - 1, n = p.n[q][0];
+    if (p.value == nullptr || p.view.serial_of_takes != app.session.serial_of_takes) {
+        return -1;
+    }
+    for (int k = 0; k < p.view.count; ++k) {
+        if (same_question(p.view.ask[k], q) && p.from[0][k] >= 0) {
+            return k;
+        }
+    }
+    return -1;
+}
+void draw_line(const App& app, const Take* takes, Question ask) {
+    const Picture& p = app.seen;
+    const Take& now = takes[app.session.takes - 1];
+    const Setup& eye = *now.eye;
+    int from = 0, to = 0;
+    parts_asked(eye, ask, from, to);
+    const int d = ask.axis[0] - 1, n = eye.box.n[d];
     static double x[1 << 16], y[1 << 16];
     const ImPlotAxisFlags fit = app.follow ? ImPlotAxisFlags_AutoFit : 0;
     char axis[8];
-    std::snprintf(axis, sizeof axis, "%s%d", space == kR ? "x" : "k", d + 1);
-    if (n > (1 << 16) || !ImPlot::BeginPlot((std::string("##") + axis).c_str(), ImVec2(-1.0f, -1.0f), p.view.takes > 1 ? 0 : ImPlotFlags_NoLegend)) {
+    std::snprintf(axis, sizeof axis, "%s%d", ask.over == kR ? "x" : "k", d + 1);
+    if (n > (1 << 16) || !ImPlot::BeginPlot((std::string("##") + axis).c_str(), ImVec2(-1.0f, -1.0f), app.session.takes > 1 || to > from ? 0 : ImPlotFlags_NoLegend)) {
         return;
     }
     ImPlot::SetupAxes(axis, nullptr, fit, fit);
-    for (int k = p.view.takes - 1; k >= 0; --k) {
-        const Take& t = takes[p.view.take[k]];
-        if (p.from[k][q] < 0) {
-            continue;
+    for (int part = from; part <= to; ++part) {
+        ask.part = part;
+        const int q = seen_at(app, ask);
+        for (int k = q < 0 ? -1 : p.view.takes - 1; k >= 0; --k) {
+            if (p.from[k][q] < 0) {
+                continue;
+            }
+            for (int i = 0; i < n; ++i) {
+                x[i] = axis_from(eye, ask.over, d) + i * axis_step(eye, ask.over, d);
+                y[i] = p.value[p.from[k][q] + stored(ask.over, i, n)];
+            }
+            const std::string label = curve_of(takes[p.view.take[k]], k, k == 0, to > from ? part : 0);
+            ImPlot::PlotLine(label.c_str(), x, y, n);
         }
-        for (int i = 0; i < n; ++i) {
-            x[i] = axis_from(eye, space, d) + i * axis_step(eye, space, d);
-            y[i] = p.value[p.from[k][q] + stored(space, i, n)];
-        }
-        char label[128];
-        std::snprintf(label, sizeof label, "%s##%d", t.label, k);
-        ImPlot::SetNextLineStyle(rgb(kColour[t.slot]), k == 0 ? 2.0f : 1.5f);
-        ImPlot::PlotLine(label, x, y, n);
     }
     ImPlot::EndPlot();
 }
@@ -869,17 +926,16 @@ bool panel_draw(App& app, int which, const ImVec2& pos, const ImVec2& size) {
     } else {
         const Setup& eye = *s.take[s.takes - 1].eye;
         stays = panel_choose(app, which, eye);
-        const View& v = app.seen.view;
-        int q = v.serial_of_takes == s.serial_of_takes && app.seen.value != nullptr ? v.count - 1 : -1;
-        while (q >= 0 && !(same_question(v.ask[q], with_axes(eye, p.ask)) && app.seen.from[0][q] >= 0)) {
-            --q;
-        }
-        if (see_at(eye, p.ask) < 0) {
+        const Question ask = settled(eye, p.ask);
+        const int q = seen_at(app, ask);
+        if (parts_in(eye, ask) < 0) {
             ImGui::TextDisabled("this problem has no such question");
-        } else if (p.ask.over == kAny) {
+        } else if (ask.over == kAny) {
             draw_time(app, p);
+        } else if (ask.axis[1] == 0) {
+            draw_line(app, s.take, ask);
         } else if (q >= 0) {
-            app.seen.n[q][1] == 1 ? draw_line(app, s.take, q) : draw_plane(app, p, s.take, q);
+            draw_plane(app, p, s.take, q);
         }
     }
     ImGui::End();
@@ -897,7 +953,7 @@ void own_question(App& app) {
     if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         return;
     }
-    ImGui::TextDisabled("< psi | O | psi >, with the names of the config: c A1,  hill,  x1 x1 - 4,  basis B3 basis'");
+    ImGui::TextDisabled("< psi | O | psi >, with the names of the config: hill,  x1 x1 - 4,  or parts: B1, B2, B3");
     const float wide = 28.0f * ImGui::GetFontSize();
     ImGui::SetNextItemWidth(wide);
     ImGui::InputText("name", app.own_name, sizeof app.own_name);
@@ -966,24 +1022,31 @@ void load_font(float pixels) {
     io.Fonts->AddFontDefault(&plain);
 }
 
-// A panel as the command line has it: energy/t, its change energy/dt, density/x over the places there are, density/x1 along one
-// axis of them, component1/free/k12 in a plane of wave vectors.
+// A panel as the command line has it: a question, its basis and its part if it has them, and over what: energy/t, its change
+// energy/dt, density/x over the places there are, spin/3/x1 along one axis of them, psi/free/1/k12 in a plane of wave vectors.
 bool panel_read(App& app, const std::string& text) {
-    const std::size_t a = text.find('/'), b = text.rfind('/');
-    if (a == std::string::npos) {
-        return false;
-    }
-    const std::string over = text.substr(b + 1);
-    const bool time = over == "t" || over == "dt";
     Question q{};
-    std::snprintf(q.name, sizeof q.name, "%s", text.substr(0, a).c_str());
-    std::snprintf(q.basis, sizeof q.basis, "%s", a < b ? text.substr(a + 1, b - a - 1).c_str() : "");
+    std::string over;
+    int words = 0;
+    for (std::size_t from = 0; from <= text.size(); ++words) {
+        const std::size_t to = std::min(text.find('/', from), text.size());
+        over = text.substr(from, to - from);
+        from = to + 1;
+        if (words == 0) {
+            std::snprintf(q.name, sizeof q.name, "%s", over.c_str());
+        } else if (to < text.size() && over.size() == 1 && over[0] >= '1' && over[0] <= '9') {
+            q.part = over[0] - '0';
+        } else if (to < text.size()) {
+            std::snprintf(q.basis, sizeof q.basis, "%s", over.c_str());
+        }
+    }
+    const bool time = over == "t" || over == "dt";
     q.over = time ? kAny : over[0] == 'x' ? kR : kK;
     for (std::size_t k = 1; !time && k < over.size() && k < 3; ++k) {
         q.axis[k - 1] = over[k] - '0';
     }
-    const bool good = time || ((over[0] == 'x' || over[0] == 'k') && over.size() <= 3 && (over.size() < 2 || (q.axis[0] >= 1 && q.axis[0] <= kAxes))
-                               && (over.size() < 3 || (q.axis[1] > q.axis[0] && q.axis[1] <= kAxes)));
+    const bool good = words > 1 && (time || ((over[0] == 'x' || over[0] == 'k') && over.size() <= 3 && (over.size() < 2 || (q.axis[0] >= 1 && q.axis[0] <= kAxes))
+                                             && (over.size() < 3 || (q.axis[1] > q.axis[0] && q.axis[1] <= kAxes))));
     if (good) {
         panel_add(app, q, over == "dt");
     }
@@ -1031,7 +1094,7 @@ int main(int argc, char** argv) {
         } else if (std::strcmp(a, "--and") == 0 && asked + 1 < kMaxTakes) {
             ++asked;
         } else if (std::strcmp(a, "--see") == 0 && i + 1 < argc) {
-            if (!panel_read(app, argv[++i])) fail("--see wants a question, its basis if it has one, and t, dt, x, k or axes of them: --see density/x1 --see component1/free/k");
+            if (!panel_read(app, argv[++i])) fail("--see wants a question, its basis and its part if it has them, and t, dt, x, k or axes of them: --see density/x1 --see psi/free/1/k");
         } else if (std::strncmp(a, "--", 2) == 0) {
             fail("dirac_window [FILE | LINE] .. [--and [FILE | LINE] ..] [--see QUESTION] .. [--run] [--shot FILE.bmp]");
         } else {
