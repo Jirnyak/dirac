@@ -38,10 +38,12 @@ struct Take {
 enum Stage { kIdle, kPreparing, kRunning, kFinished, kStopped, kRefused };
 
 // What a panel asks: a question of the config by its name, the basis it is asked in ("": there is none in it), and over what,
-// the points of r, those of k, or time (kAny).
+// the points of r, those of k, or time (kAny). Over points it keeps one axis or two, by their numbers as in x1, x2, the smaller
+// one first; 0, 0 are the first two there are, or the only one.
 struct Question {
     char name[kKeyLen], basis[kKeyLen];
     Space over;
+    int axis[2];
 };
 inline int see_at(const Setup& s, const Question& q) {
     for (int m = 0; m < s.sees; ++m) {
@@ -51,14 +53,33 @@ inline int see_at(const Setup& s, const Question& q) {
     }
     return -1;
 }
+inline bool same_question(const Question& a, const Question& b) {
+    return a.over == b.over && a.axis[0] == b.axis[0] && a.axis[1] == b.axis[1] && std::strcmp(a.name, b.name) == 0 && std::strcmp(a.basis, b.basis) == 0;
+}
+// The question with the axes that it has in this problem: its own if they are all there.
+inline Question with_axes(const Setup& s, Question q) {
+    bool there = q.axis[0] > 0 && q.over != kAny;
+    for (const int d : q.axis) {
+        there = there && (d == 0 || s.box.n[d - 1] > 1);
+    }
+    if (!there) {
+        q.axis[0] = q.axis[1] = 0;
+        for (int d = 1; d <= kAxes && q.over != kAny && q.axis[1] == 0; ++d) {
+            if (s.box.n[d - 1] > 1) {
+                q.axis[q.axis[0] == 0 ? 0 : 1] = d;
+            }
+        }
+    }
+    return q;
+}
 
 // What is wanted of the looker: the pictures of some panels, and numbers over time that the run has not given.
-// Along an axis: kKeep, kSum, or a point.
 struct View {
-    Question ask[kMaxPanels];
-    int count, at[kAxes];
+    Question ask[kMaxPanels];     // with their axes
+    int at[kMaxPanels][kAxes];    // along every axis: kKeep, kSum, or a point
+    int count;
     long serial_of_takes;         // changes when a run is started or forgotten
-    int take[kMaxTakes], takes;   // pictures of these runs
+    int take[kMaxTakes], takes;   // pictures of these runs; a plane is that of the first alone
     long frame[kMaxTakes];
     int all;                      // numbers of all runs, up to these frames
     long film[kMaxTakes];
@@ -67,10 +88,10 @@ inline bool same_view(const View& a, const View& b) { return std::memcmp(&a, &b,
 
 struct Picture {
     View view;
-    int n[2];           // points along the axes that are kept; n[1] = 1 for a line
-    double* value;      // [take][panel][point]
-    bool there[kMaxTakes][kMaxPanels];
-    long room, serial;
+    int n[kMaxPanels][2];              // points along the axes that are kept; the second is 1 for a line
+    double* value;
+    long from[kMaxTakes][kMaxPanels];  // where the points of an answer begin; -1: there is none
+    long total, room, serial;
 };
 
 struct Session {
@@ -273,42 +294,53 @@ inline void late_take(Session& s, const View& v) {
 // The numbers of a picture, a density: what `look` gives over the spacing of the axes that are kept.
 inline void picture_take(const Session& s, const View& v, Picture& p) {
     p.view = v;
-    long points = 1;
-    int axes = 0;
-    double cell[2] = {1.0, 1.0};  // of r and of k
-    p.n[0] = p.n[1] = 1;
+    p.total = 0;
     const Setup& first = *s.take[v.take[0]].eye;
-    for (int d = 0; d < kAxes; ++d) {
-        if (v.at[d] == kKeep && axes < 2) {
-            p.n[axes++] = first.box.n[d];
-            points *= first.box.n[d];
-            cell[kR] *= first.box.L[d] / first.box.n[d];
-            cell[kK] *= 2.0 * 3.14159265358979323846 / first.box.L[d];
+    double cell[kMaxPanels];
+    for (int q = 0; q < v.count; ++q) {
+        cell[q] = 1.0;
+        for (int k = 0; k < 2; ++k) {
+            const int d = v.ask[q].axis[k] - 1;
+            p.n[q][k] = d < 0 ? 1 : first.box.n[d];
+            cell[q] *= d < 0 ? 1.0 : v.ask[q].over == kR ? first.box.L[d] / first.box.n[d] : 2.0 * 3.14159265358979323846 / first.box.L[d];
         }
     }
-    const long want = points * v.takes * v.count;
-    if (want > p.room) {
+    for (int k = 0; k < v.takes; ++k) {
+        const Setup& eye = *s.take[v.take[k]].eye;
+        for (int q = 0; q < v.count; ++q) {
+            bool there = v.ask[q].over != kAny && (k == 0 || p.n[q][1] == 1) && see_at(eye, v.ask[q]) >= 0;
+            for (int d = 0; there && d < kAxes; ++d) {  // on the same grid along the axes that are seen
+                const int at = v.at[q][d];
+                there = at == kKeep ? eye.box.n[d] == first.box.n[d] && eye.box.L[d] == first.box.L[d] : at < eye.box.n[d];
+            }
+            p.from[k][q] = there ? p.total : -1;
+            p.total += there ? static_cast<long>(p.n[q][0]) * p.n[q][1] : 0;
+        }
+    }
+    if (p.total > p.room) {
         std::free(p.value);
-        p.value = static_cast<double*>(std::malloc(static_cast<std::size_t>(want) * sizeof(double)));
-        p.room = p.value != nullptr ? want : 0;
+        p.value = static_cast<double*>(std::malloc(static_cast<std::size_t>(p.total) * sizeof(double)));
+        p.room = p.value != nullptr ? p.total : 0;
     }
     for (int k = 0; k < v.takes; ++k) {
         const Take& t = s.take[v.take[k]];
-        const Setup& eye = *t.eye;
-        bool alike = p.room > 0;  // on the same grid along the axes that are seen
-        for (int d = 0; d < kAxes; ++d) {
-            alike = alike && (v.at[d] != kKeep || (eye.box.n[d] == first.box.n[d] && eye.box.L[d] == first.box.L[d]))
-                    && (v.at[d] < 0 || v.at[d] < (eye.box.n[d] > 1 ? eye.box.n[d] : 1));
-        }
-        if (alike) {
-            frame_in(t, v.frame[k]);
-        }
+        bool put = false;  // the frame, into the eye
         for (int q = 0; q < v.count; ++q) {
-            const int m = alike && v.ask[q].over != kAny ? see_at(eye, v.ask[q]) : -1;  // by its name: another config may count them otherwise
-            double* const to = p.value + (static_cast<long>(k) * v.count + q) * points;
-            p.there[k][q] = m >= 0 && look(*eye.core, eye.see[m].O, eye.see[m].i, eye.see[m].j, t.film_t[v.frame[k]], v.ask[q].over, v.at, to);
-            for (long i = 0; p.there[k][q] && i < points; ++i) {
-                to[i] /= cell[v.ask[q].over];
+            if (p.from[k][q] < 0) {
+                continue;
+            }
+            if (!put && p.room > 0) {
+                frame_in(t, v.frame[k]);
+                put = true;
+            }
+            const Phrase& see = t.eye->see[see_at(*t.eye, v.ask[q])];  // by its name: another config may count them otherwise
+            double* const to = p.value + p.from[k][q];
+            if (!put || !look(*t.eye->core, see.O, see.i, see.j, t.film_t[v.frame[k]], v.ask[q].over, v.at[q], to)) {
+                p.from[k][q] = -1;
+                continue;
+            }
+            for (long i = 0; i < static_cast<long>(p.n[q][0]) * p.n[q][1]; ++i) {
+                to[i] /= cell[q];
             }
         }
     }
