@@ -1,4 +1,4 @@
-ring_current.cfg; program still = filter tau=1.5 passes=2 dt=DT |# The runs of tools/suite.txt in the language of the kernel, for tools/against.sh: name | files and lines, one after another | 1e-9 | rounding
+# The runs of tools/suite.txt in the language of the kernel, for tools/against.sh: name | files and lines, one after another
 # with ; between them | the most a column may differ from src/ | why it does.
 #
 # against.sh writes LINE, a file of lines that several runs share, and LAWS, a folder with the laws of time that
@@ -39,7 +39,7 @@ ring_in_a_well_filtered | ring_current.cfg; n = 32; c=5; packet.w = 0.5656854249
 well_schroedinger_2d | dirac.cfg; orbital.cfg; schroedinger.cfg; n = 32 32 1; L = 16 16 1; packet = gauss w=2.1213203435596424 k1=1 on=V,B1:i; well = gauss height=-9 w=1; psi = packet; H = electron + well; D = slab w=1 len=4 n1=1 x1=4; detector.cfg; span=0.05; rows=2 | 2e-6 | wave, seam
 four_amplitudes | dirac.cfg; c=10; n = 1 1 64; L = 1 1 40; packet = gauss w3=2.1213203435596424 on=V:1,B1:-0.5i,B0:0.25+0.5i; hill = gauss w3=1; psi = packet; H = electron + hill; span=0.1; rows=2 | 1e-9 | wave
 scalar_that_moves_and_absorber | dirac.cfg; LINE; hill = gauss height=2 w3=1 on=S; hill.x3 = 0:3 0.2:2.8; edge = slab w=2 len=6 n3=1 x3=20; H = electron + hill - i edge; span=0.2; rows=2 | 1e-7 | wave, seam
-slab_that_moves_and_rises | dirac.cfg; LINE; hill = slab w=1 len=4 n3=1; hill.x3 = 0:5 0.2:4.8; hill.height = @LAWS/ramp; H = electron + hill; span=0.2; rows=2 | 2e-7 | wave, seam, law
+slab_that_moves_and_rises | dirac.cfg; LINE; hill = slab w=1 len=4 n3=1; hill.x3 = 0:5 0.2:4.8; hill.height = @LAWS/ramp; H = electron + hill; span=0.2; rows=2 | 2e-7 | wave, seam
 tube_3d_with_a_scalar_hill | dirac.cfg; orbital3.cfg; c=10; n = 16 16 32; L = 8 8 16; packet = gauss w=1.1313708498984762 w3=1.4142135623730951 k2=0.3 k3=1 x1=1 on=V,B1; tube = gauss height=-3 w=1,1 x=1,0; hill = gauss height=0.5 w=1 on=S; psi = free packet; H = electron + tube + hill; D = slab w=1 len=4 n3=1 x3=4; detector.cfg; span=0.5; rows=5 | 2e-2 | wave, seam
 pulse_and_breathing_width | dirac.cfg; LINE; n = 1 1 256; hill = gauss; hill.height = @LAWS/pulse; hill.w3 = @LAWS/breath; H = electron + hill; span=0.2; rows=40 | 1e-9 | rounding
 pulse_between_two_rows | dirac.cfg; LINE; n = 1 1 256; hill = gauss w3=1; hill.height = @LAWS/short_pulse; H = electron + hill; span=0.2; rows=2 | 1e-9 | rounding
