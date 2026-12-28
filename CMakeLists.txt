@@ -42,7 +42,7 @@ add_custom_command(OUTPUT ${kernel_print}/modules_print.hpp DEPENDS ${kernel_fil
     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/print.sh ${kernel_print}/modules_print.hpp ${kernel_files})
 # No contraction of a product and a sum by the compiler: the numbers of a run are then those of the text, whatever the
 # compiler.
-add_library(dirac_kernel STATIC kernel/core.cpp kernel/config.cpp kernel/pose.cpp kernel/run.cpp ${kernel_print}/modules_print.hpp)
+add_library(dirac_kernel STATIC kernel/core.cpp kernel/config.cpp kernel/pose.cpp kernel/keep.cpp kernel/run.cpp ${kernel_print}/modules_print.hpp)
 target_include_directories(dirac_kernel PRIVATE ${kernel_print})
 add_executable(dirac kernel/main.cpp)
 add_executable(dirac_kernel_test tests/test_kernel.cpp)
@@ -75,6 +75,13 @@ endforeach()
 add_executable(dirac_config_test tests/test_config.cpp)
 target_link_libraries(dirac_config_test PRIVATE dirac_flags dirac_kernel)
 add_test(NAME kernel_saved WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/written COMMAND dirac_config_test ${kernel_configs})
+# A run that is stopped and goes on, and what is no run to go on with.
+add_executable(dirac_keep_test tests/test_keep.cpp)
+target_link_libraries(dirac_keep_test PRIVATE dirac_flags dirac_kernel)
+foreach(part barrier moving_barrier absorber pair_on_a_line well ring_current refusals)
+    add_test(NAME kernel_keep_${part} WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/written
+        COMMAND dirac_keep_test ${CMAKE_CURRENT_SOURCE_DIR}/kernel/configs ${part})
+endforeach()
 add_test(NAME kernel_refuses_numbers_of_nothing COMMAND dirac ${CMAKE_CURRENT_SOURCE_DIR}/kernel/configs/free.cfg "psi = packet")
 set_tests_properties(kernel_refuses_numbers_of_nothing PROPERTIES PASS_REGULAR_EXPRESSION "psi: numbers of what")
 

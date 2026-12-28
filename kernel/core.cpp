@@ -26,7 +26,6 @@ struct Core {
     int p, set;
     double hbar;
     Table table;
-    long step;  // steps made since the beginning: with the psi it holds the run
     bool over;  // a step was broken off: a function stands at no moment
     int parts;
     Part part[kMaxTerms];
@@ -562,7 +561,7 @@ bool advance(Core& c, const int* which, int count, long first, double dt, long n
     }
     Moment s;
     for (long q = 0; q < n; ++q) {
-        const double m = static_cast<double>(++c.step), turn = std::remainder(m * m, 2.0 * kPi);
+        const double m = static_cast<double>(first + q + 1), turn = std::remainder(m * m, 2.0 * kPi);
         const double from = static_cast<double>(first + q) * dt;
         double local = 0.0, free = 0.0;
         for (int k = 0; k <= c.table.n; ++k) {

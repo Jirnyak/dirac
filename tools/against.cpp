@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 
 namespace {
 
@@ -103,8 +104,8 @@ int main(int argc, char** argv) {
             if (p.sort == 1) {
                 is /= norm;
             } else if (p.sort == 2) {
-                const char twice[5] = {'x', 'x', ' ', p.now[2], '\0'};
-                is = std::sqrt(std::fabs(at(b, twice, r) / norm - is * is / (norm * norm)));
+                const std::string twice = std::string("x_squared ") + p.now[2];
+                is = std::sqrt(std::fabs(at(b, twice.c_str(), r) / norm - is * is / (norm * norm)));
             } else if (p.sort == 3) {
                 is = at(b, "density", 0) - norm;
             }

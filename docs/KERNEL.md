@@ -154,10 +154,10 @@ core prints the bound; `dt` is set by hand.
 | `apply(i, a, b, O, j, t)` | psi_i <- a psi_i + b O psi_j; H is such an O |
 | `measure(O, i, j, t)` | < psi_i \| O \| psi_j >, a complex number |
 | `claim(n, P, i hbar dP/dt, t)` | the length of i hbar dP/dt - H_n P over that of P, the core's own judgement of an answer |
-| `keep(file)` | the state to a file; a run begins from a file as from any initial state |
+| `keep(file)` | the run to a file, from which it goes on |
 
 A program calls these five and nothing else, and leaves a state and the energy it claims for
-it; whoever ran it calls `claim`. *(built but for `keep`)* Only the first two change psi. Beside
+it; whoever ran it calls `claim`. *(built; `keep` for the shell, a line of the config)* Only the first two change psi. Beside
 them stand two doors that only read, for the shell: a picture, psi_m^+ O psi_n kept along some
 axes, and all psi as numbers. The window looks at a second core, into which those numbers are
 put: it cannot touch the run. *(built)* The core computes what is written, physical or not;
@@ -229,6 +229,10 @@ norm, and a mean, a width, an angle belong to whoever reads it. Where the number
 from is not the kernel's business. A function of a point that is given by numbers on the grid,
 from a file, comes with rung 3: the answer point by point, the field in and the state kept are one format.
 
+A run is psi, the number of its step and what it has told; the core holds nothing else from step to step. The line
+`keep = FILE` keeps it at every row and where it is told to stop, and the same command goes on with it. A run
+of another problem is refused, with the line that differs.
+
 What a region has caught in all is a sum over time, and a program keeps it: the rate at
 every step, right to dt^2. *(checked: 3e-6 at the step of the run, 5 % of its time)* A shape D that
 catches with the rate gamma takes away 2 gamma < D > / hbar, on its edge as well: what is in it
@@ -287,7 +291,7 @@ reason named. Good solutions stay.
 |---|---|---|
 | 1 | the table of 4^p in r and k, complex; the step as a table; N functions; the doors; the level *(built)* | the factor against its series in extended precision for p = 0 to 3; no drift; five runs of src/ to rounding; orders 2 and 4; two levels found by a program and judged by the core; five spoilt cores seen |
 | 2 | the shell: configs, questions, the passport; the window on it *(built)* | every line of tools/suite.txt agrees with src/, each difference with its reason named and tried (kernel/configs/suite.txt); the pair and the three on a line posed by a config alone |
-| 3 | the state in a file | n + n steps equal 2n bit for bit |
+| 3 | the state in a file *(built: `keep = FILE`; a function of a point given by numbers from a file is not)* | n + n steps equal 2n bit for bit, stopped anywhere, with a law, a program before the run and an absorber (tests/test_keep.cpp) |
 | 4 | the second checker | both checkers judge a level alike, and see a spoilt core |
 | 5 | src/ goes, its window with it | each of its good solutions is carried over or let go by name; its last commit stays the judge of the later rungs |
 | 6 | the bound on a run | it is nowhere below the error where the answer is known (a resonance, a pulse, Klein's step); halving the step divides it by 2 to the order of the table, down to a floor that is printed |

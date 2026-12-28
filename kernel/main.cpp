@@ -8,6 +8,7 @@
 
 #include "shell.hpp"
 
+#include <csignal>
 #include <cstdlib>
 
 using namespace kernel;
@@ -37,6 +38,9 @@ bool row(void* out, Setup& s, long step, double t, const double* value) {
     return true;
 }
 void say(void*, const char* text) { std::fprintf(stderr, "## %s\n", text); }
+volatile std::sig_atomic_t told_to_stop = 0;
+void on_signal(int) { told_to_stop = 1; }
+bool going(void*, long, long) { return told_to_stop == 0; }
 std::FILE* open_for(const Config& c, const char* key) {
     const Line* const l = config_find(c, key);
     std::FILE* const f = l != nullptr ? std::fopen(l->body, "w") : nullptr;
@@ -67,10 +71,14 @@ int main(int argc, char** argv) {
         stop(why);
     }
     std::FILE *const series = open_for(cfg, "series"), *const maps = open_for(cfg, "maps");
-    const Watch watch = {series != nullptr ? series : stdout, row, nullptr, say};
+    const Watch watch = {series != nullptr ? series : stdout, row, going, say};
+    if (config_find(cfg, "keep") != nullptr) {  // Ctrl-C, or the end of the time that a cluster gives: the run is kept
+        std::signal(SIGINT, on_signal);
+        std::signal(SIGTERM, on_signal);
+    }
     if (!setup_run(*s, watch) || (maps != nullptr && !maps_write(*s, s->span, maps))) {
         std::fflush(stdout);
-        stop(s->why);
+        stop(s->why[0] != '\0' ? s->why : "told to stop; the run is kept, and the same command goes on with it");
     }
     if ((series != nullptr && std::fclose(series) != 0) || (maps != nullptr && std::fclose(maps) != 0) || std::fflush(stdout) != 0) {
         stop("the output could not be written");

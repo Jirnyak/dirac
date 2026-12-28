@@ -3,8 +3,6 @@
 #include "modules.hpp"
 #include "text.hpp"
 
-#include <filesystem>
-
 namespace kernel {
 
 namespace {
@@ -97,13 +95,6 @@ bool config_line_at(Config& c, const char* text, const char* dir, bool from_use,
     if (same(l.key, "use")) {
         char full[2 * kBodyLen];
         std::snprintf(full, sizeof full, "%s%s%s", l.body[0] == '/' ? "" : dir, l.body[0] == '/' || dir[0] == '\0' ? "" : "/", l.body);
-        if (depth == 0) {  // remembered, for whoever writes the config down as it was given
-            if (c.n == kMaxLines || std::strlen(full) >= kBodyLen) {
-                return fail(why, "too many lines, or too long a name: ", l.body);
-            }
-            std::memcpy(l.body, full, std::strlen(full) + 1);
-            c.line[c.n++] = l;
-        }
         return config_read_at(c, full, true, depth + 1, why);
     }
     if (same(l.key, "psi 0")) {
@@ -166,20 +157,9 @@ bool config_read_at(Config& c, const char* path, bool from_use, int depth, char 
 
 bool config_line(Config& c, const char* text, const char* dir, char why[kWhyLen]) { return config_line_at(c, text, dir, false, 0, why); }
 bool config_read(Config& c, const char* path, char why[kWhyLen]) { return config_read_at(c, path, false, 0, why); }
-void config_write(const Config& c, std::FILE* f, const char* before, const char* dir) {
-    for (int pass = dir != nullptr ? 0 : 1; pass < 2; ++pass) {  // the files first: what stands beside them wins over them
-        for (int i = 0; i < c.n; ++i) {
-            const Line& l = c.line[i];
-            const bool use = same(l.key, "use"), law = l.body[0] == '@';
-            if (use != (pass == 0) || (dir != nullptr && l.from_use)) {
-                continue;
-            }
-            if ((use || law) && dir != nullptr && dir[0] != '\0') {  // a file is named from the folder of whoever names it
-                std::fprintf(f, "%s%s = %s%s\n", before, l.key, law ? "@" : "", std::filesystem::proximate(l.body + (law ? 1 : 0), dir).string().c_str());
-            } else {
-                std::fprintf(f, "%s%s = %s\n", before, l.key, l.body);
-            }
-        }
+void config_write(const Config& c, std::FILE* f, const char* before) {
+    for (int i = 0; i < c.n; ++i) {
+        std::fprintf(f, "%s%s = %s\n", before, c.line[i].key, c.line[i].body);
     }
 }
 

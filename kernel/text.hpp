@@ -100,9 +100,19 @@ inline bool literal(const char* s, cplx& out) {
 }
 
 inline constexpr char kNumbers[] = "axes p hbar span rows dt";                            // lines that are one number
-inline constexpr char kLines[] = "n L bases step series maps H psi";                 // and those that are none
+inline constexpr char kLines[] = "n L bases step series maps keep H psi";                 // and those that are none
 inline constexpr char kNamed[] = "see program";                                      // words that a name follows
 inline constexpr char kTaken[] = "eps phi basis k use none inf nan i see program";  // no names
+
+// FNV-1a: a number that tells one text, or one row of bytes, from another.
+constexpr unsigned long long kPrintStart = 14695981039346656037ULL;
+inline unsigned long long print_on(unsigned long long print, const void* at, std::size_t bytes) {
+    const unsigned char* const q = static_cast<const unsigned char*>(at);
+    for (std::size_t i = 0; i < bytes; ++i) {
+        print = (print ^ q[i]) * 1099511628211ULL;
+    }
+    return print;
+}
 
 inline bool has_space(const char* s) { return std::strchr(s, ' ') != nullptr; }
 

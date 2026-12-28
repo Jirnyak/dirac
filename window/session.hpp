@@ -191,7 +191,7 @@ inline bool row(void* who, Setup& run, long step, double t, const double* value)
         std::memcpy(to + 2, value, static_cast<std::size_t>(k.columns) * sizeof(double));
     }
     const bool last = k.nrows + 1 == k.cap_rows;
-    const bool frame = k.frames < k.cap_frames && (k.nrows % k.every == 0 || last);
+    const bool frame = k.frames < k.cap_frames && (k.nrows % k.every == 0 || last) && step >= run.from;  // psi is that of this row
     if (frame) {
         state_out(*run.core, k.film + k.frames * (k.frame_bytes / static_cast<long>(sizeof(cplx))));
         k.film_t[k.frames] = t;

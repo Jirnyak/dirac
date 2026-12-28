@@ -56,6 +56,7 @@ The simulator needs nothing but a C++17 compiler. The window is optional:
     ./build/dirac kernel/configs/barrier.cfg kernel/configs/schroedinger.cfg   # the same by the Schroedinger equation
     ./build/dirac kernel/configs/well.cfg axes=3                           # a plane problem in space
     ./build/dirac kernel/configs/pair_on_a_line.cfg                        # two electrons on a line, exactly
+    ./build/dirac kernel/configs/helix_spin.cfg keep=helix.kept            # kept as it goes; stopped, it goes on by the same command
     ./build/dirac --help                                                   # the functions and programs there are
 
 A config is the equation in words: names for numbers and for functions of a point, and phrases made

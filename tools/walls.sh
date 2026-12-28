@@ -33,11 +33,14 @@ sees kernel/core.cpp core.hpp machine.hpp
 sees kernel/shell.hpp core.hpp
 sees kernel/text.hpp shell.hpp
 sees kernel/config.cpp modules.hpp text.hpp
-sees kernel/pose.cpp text.hpp modules_print.hpp
-sees kernel/run.cpp text.hpp
+sees kernel/keep.hpp text.hpp
+sees kernel/keep.cpp keep.hpp modules_print.hpp
+sees kernel/pose.cpp keep.hpp modules_print.hpp
+sees kernel/run.cpp keep.hpp
 sees kernel/main.cpp shell.hpp
 sees window/session.hpp ../kernel/shell.hpp
-sees window/main.cpp session.hpp imgui.h imgui_impl_opengl3.h imgui_impl_sdl2.h implot.h
+sees window/sheet.hpp ../kernel/shell.hpp
+sees window/main.cpp session.hpp sheet.hpp imgui.h imgui_impl_opengl3.h imgui_impl_sdl2.h implot.h
 # the core knows no equation and no module by name
 grep -niE 'dirac|schroed|gauss|spin[^o]' kernel/core.cpp kernel/core.hpp kernel/machine.hpp | sed 's|^|the core names physics: |' | grep . && bad=1
 exit $bad

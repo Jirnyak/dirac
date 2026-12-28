@@ -13,6 +13,7 @@
 //   --run          run at once          --shot FILE    when the runs are over, write the window to FILE and leave
 
 #include "session.hpp"
+#include "sheet.hpp"
 
 #include <SDL.h>
 #if defined(__APPLE__)
@@ -125,11 +126,12 @@ struct Panel {
     Image image;
 };
 struct App {
-    Config cfg;
-    char text[kTextRoom];  // the same as lines, being edited
-    bool text_stale;       // the numbers have changed since
+    Sheet sheet;           // the problem
+    char text[kTextRoom];  // the same, for the field it is edited in
+    Config cfg;            // read from it, the last one that could be read
     char path[256], note[kWhyLen];
-    bool bad;
+    bool bad;              // the text cannot be read as it stands
+    bool trouble, save;    // the note is of something gone wrong; the button has been pressed
     std::string* found;    // config files beside the present one
     int nfound;
 
@@ -175,28 +177,12 @@ void tip(const char* text) {
 
 // ------------------------------------------------------------- the problem
 
-void text_from_config(App& app) {
-    std::FILE* const f = std::tmpfile();
-    app.text[0] = '\0';
-    if (f != nullptr) {
-        config_write(app.cfg, f, "", "");
-        std::rewind(f);
-        app.text[std::fread(app.text, 1, kTextRoom - 1, f)] = '\0';
-        std::fclose(f);
-    }
-    app.text_stale = false;
-}
-bool config_from_text(App& app) {
+// The text is the problem. Shows it as it stands now and reads it.
+bool sheet_shown(App& app) {
     static Config fresh;
-    fresh = Config{};
-    static char line[2 * kBodyLen];
-    app.bad = false;
-    for (const char* s = app.text; !app.bad && *s != '\0';) {
-        const std::size_t n = std::strcspn(s, "\n");
-        std::snprintf(line, sizeof line, "%.*s", static_cast<int>(n), s);
-        app.bad = n >= sizeof line || !config_line(fresh, line, "", app.note);
-        s += n + (s[n] == '\n' ? 1 : 0);
-    }
+    std::snprintf(app.text, sizeof app.text, "%s", app.sheet.text.c_str());
+    app.bad = !sheet_read(app.sheet, fresh, app.note);
+    app.trouble = app.bad;
     if (!app.bad) {
         app.cfg = fresh;
         app.note[0] = '\0';
@@ -216,22 +202,49 @@ void scan(App& app) {
 }
 // A file in place of the problem, or laid over it.
 void open_file(App& app, const char* path, bool over) {
-    static Config fresh;
-    char text[300];
+    Sheet fresh = app.sheet;
+    if (over) {
+        sheet_use(fresh, path);
+    } else if (!sheet_open(fresh, path) || fresh.text.size() >= kTextRoom) {
+        std::snprintf(app.note, sizeof app.note, "cannot open %.200s", path);
+        app.trouble = true;
+        return;
+    }
+    app.sheet = fresh;
     if (!over) {
-        fresh = Config{};
-        app.bad = !config_read(fresh, path, app.note);
         std::snprintf(app.path, sizeof app.path, "%s", path);
         scan(app);
-    } else {
-        fresh = app.cfg;
-        std::snprintf(text, sizeof text, "use = %s", path);
-        app.bad = !config_line(fresh, text, "", app.note);
     }
-    if (!app.bad) {
-        app.cfg = fresh;
-        std::snprintf(app.note, sizeof app.note, "%.200s %s", path, over ? "laid over it" : "opened");
-        text_from_config(app);
+    if (sheet_shown(app)) std::snprintf(app.note, sizeof app.note, "%.200s %s", path, over ? "laid over it" : "opened");
+}
+void save_file(App& app) {
+    app.trouble = !sheet_save(app.sheet, app.path);
+    const bool good = !app.trouble && sheet_shown(app);
+    if (good || app.trouble) std::snprintf(app.note, sizeof app.note, app.trouble ? "cannot write %.200s" : "written to %.200s", app.path);
+    scan(app);
+}
+// A file that is there and says something else is written over only when that is said once more.
+void save_ask(App& app) {
+    const char* const title = "write over it?";
+    if (app.save) {
+        app.save = false;
+        if (sheet_over(app.sheet, app.path)) {
+            ImGui::OpenPopup(title);
+        } else {
+            save_file(app);
+        }
+    }
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    if (ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::Text("%s is there already, and says something else.", app.path);
+        ImGui::TextDisabled("Another name beside the button Save keeps both.");
+        if (ImGui::Button("Write over it")) {
+            save_file(app);
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
     }
 }
 
@@ -247,9 +260,10 @@ void numbers(App& app) {
     }
     ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthStretch, 0.42f);
     ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch, 0.58f);
+    std::string key, body;  // of the line that is changed
     for (int i = 0; i < app.cfg.n; ++i) {
-        Line& l = app.cfg.line[i];
-        if (l.from_use || std::strcmp(l.key, "use") == 0) {
+        const Line& l = app.cfg.line[i];
+        if (l.from_use) {
             continue;
         }
         ImGui::PushID(i);
@@ -315,12 +329,15 @@ void numbers(App& app) {
             ImGui::PopTextWrapPos();
         }
         if (changed) {
-            std::memcpy(l.body, fresh, sizeof fresh);
-            app.text_stale = true;
+            key = l.key, body = fresh;
         }
         ImGui::PopID();
     }
     ImGui::EndTable();
+    if (!key.empty()) {
+        sheet_set(app.sheet, key, body);
+        sheet_shown(app);
+    }
 }
 
 int free_slot(const Session& s) {
@@ -388,7 +405,7 @@ void panel_problem(App& app, const Status& st, const ImVec2& pos, const ImVec2& 
         ImGui::EndCombo();
     }
     tip("a file in place of the problem; `over it` lays its lines over the problem: schroedinger.cfg makes of a problem of the\nDirac equation the same one of the Schroedinger equation");
-    ImGui::BeginDisabled(st.busy);
+    ImGui::BeginDisabled(st.busy || app.bad);
     if (ImGui::Button("Run", ImVec2(wide * 0.3f, 0.0f))) {
         char label[96];
         label_of(app, label);
@@ -416,9 +433,9 @@ void panel_problem(App& app, const Status& st, const ImVec2& pos, const ImVec2& 
     else if (st.stage == kFinished) std::snprintf(bar, sizeof bar, "done");
     else if (st.stage == kStopped) std::snprintf(bar, sizeof bar, "stopped");
     ImGui::ProgressBar(part, ImVec2(-FLT_MIN, 0.0f), bar);
-    if (app.bad || st.stage == kRefused) {
+    if (app.trouble || st.stage == kRefused) {
         ImGui::PushStyleColor(ImGuiCol_Text, rgb(kCritical));
-        ImGui::TextWrapped("%s", app.bad ? app.note : st.why);
+        ImGui::TextWrapped("%s", app.trouble ? app.note : st.why);
         ImGui::PopStyleColor();
     } else if (app.note[0] != '\0') {
         ImGui::TextDisabled("%s", app.note);
@@ -431,26 +448,16 @@ void panel_problem(App& app, const Status& st, const ImVec2& pos, const ImVec2& 
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("lines")) {
-            if (app.text_stale) {
-                text_from_config(app);
-            }
             const float below = 2.0f * ImGui::GetFrameHeightWithSpacing();
             if (ImGui::InputTextMultiline("##text", app.text, kTextRoom, ImVec2(-FLT_MIN, -below), ImGuiInputTextFlags_AllowTabInput)) {
-                config_from_text(app);
+                app.sheet.text = app.text;
+                sheet_shown(app);
             }
             ImGui::SetNextItemWidth(-ImGui::GetFontSize() * 4.0f);
             ImGui::InputText("##path", app.path, sizeof app.path);
             ImGui::SameLine();
-            if (ImGui::Button("Save", ImVec2(-FLT_MIN, 0.0f))) {
-                std::FILE* const f = std::fopen(app.path, "w");
-                app.bad = f == nullptr;
-                std::snprintf(app.note, sizeof app.note, app.bad ? "cannot write %.200s" : "written to %.200s", app.path);
-                if (f != nullptr) {
-                    config_write(app.cfg, f, "", std::filesystem::path(app.path).parent_path().string().c_str());
-                    std::fclose(f);
-                }
-            }
-            tip("the lines as they stand here; the files they use are named and not copied, comments are not kept");
+            app.save = ImGui::Button("Save", ImVec2(-FLT_MIN, 0.0f)) || app.save;
+            tip("the text as it stands here, remarks and all");
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("what it says")) {
@@ -969,13 +976,14 @@ void own_question(App& app) {
     bool done = false;
     if (ImGui::Button("Ask") || enter) {
         static Config more;
-        more = app.cfg;
-        const std::string key = std::string("see ") + app.own_name, text = key + " = " + app.own_body;
-        if (config_find(more, key.c_str()) != nullptr) {
+        const std::string key = std::string("see ") + app.own_name;
+        Sheet sheet = app.sheet;
+        sheet_add(sheet, key + " = " + app.own_body);
+        if (config_find(app.cfg, key.c_str()) != nullptr) {
             std::snprintf(app.own_note, sizeof app.own_note, "there is a question of that name already");
-        } else if (config_line(more, text.c_str(), "", app.own_note) && session_see(app.session, more, app.panel[app.own].ask, app.own_note)) {
-            app.cfg = more;
-            app.text_stale = done = true;
+        } else if (sheet_read(sheet, more, app.own_note) && session_see(app.session, more, app.panel[app.own].ask, app.own_note)) {
+            app.sheet = sheet;
+            done = sheet_shown(app);
         }
     }
     ImGui::SameLine();
@@ -1073,7 +1081,7 @@ void panels_draw(App& app, const ImVec2& at, const ImVec2& size, float gap) {
 int main(int argc, char** argv) {
     static App app{};
     static std::string found[kMaxFound];
-    static Config queue[kMaxTakes];
+    static Sheet queue[kMaxTakes];
     static char labels[kMaxTakes][96];
     app.found = found;
     app.follow = app.loop = app.summed = true;
@@ -1084,7 +1092,6 @@ int main(int argc, char** argv) {
     bool at_once = false;
     const char* shot = nullptr;
     int asked = 0, next = 1;
-    char why[kWhyLen];
     for (int i = 1; i < argc; ++i) {
         const char* const a = argv[i];
         if (std::strcmp(a, "--run") == 0) {
@@ -1098,8 +1105,15 @@ int main(int argc, char** argv) {
         } else if (std::strncmp(a, "--", 2) == 0) {
             fail("dirac_window [FILE | LINE] .. [--and [FILE | LINE] ..] [--see QUESTION] .. [--run] [--shot FILE.bmp]");
         } else {
+            Sheet& sheet = queue[asked];
             const bool line = std::strchr(a, '=') != nullptr;
-            if (!(line ? config_line(queue[asked], a, "", why) : config_read(queue[asked], a, why))) fail(why);
+            if (line) {
+                sheet_add(sheet, a);
+            } else if (!sheet.text.empty()) {
+                sheet_use(sheet, a);
+            } else if (!sheet_open(sheet, a)) {
+                fail((std::string("cannot open ") + a).c_str());
+            }
             if (!line) {
                 std::strncat(labels[asked], labels[asked][0] != '\0' ? ", " : "", 3);
                 std::strncat(labels[asked], std::filesystem::path(a).stem().string().c_str(), 40);
@@ -1109,15 +1123,15 @@ int main(int argc, char** argv) {
     }
     if (app.path[0] == '\0' && std::filesystem::exists("kernel/configs")) {
         std::snprintf(app.path, sizeof app.path, "kernel/configs/barrier.cfg");
-        if (!config_read(queue[0], app.path, why)) fail(why);
+        if (!sheet_open(queue[0], app.path)) fail("cannot open kernel/configs/barrier.cfg");
         std::snprintf(labels[0], sizeof labels[0], "barrier");
     }
     if (app.panels == 0) {
         for (const char* q : {"density/x", "field/x", "density/dt", "energy/dt"}) panel_read(app, q);
     }
-    app.cfg = queue[0];
     app.keep = asked > 0;
-    text_from_config(app);
+    app.sheet = queue[0];
+    if (!sheet_shown(app)) fail(app.note);
     scan(app);
 
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) fail(SDL_GetError());
@@ -1186,6 +1200,7 @@ int main(int argc, char** argv) {
         panels_draw(app, ImVec2(at.x + left + gap, at.y), ImVec2(right, height - strip - gap), gap);
         film_strip(app, st, some ? left_out : nullptr, ImVec2(at.x + left + gap, at.y + height - strip), ImVec2(right, strip));
         own_question(app);
+        save_ask(app);
 
         ImGui::Render();
         SDL_GL_GetDrawableSize(screen, &pw, &ph);
@@ -1196,8 +1211,8 @@ int main(int argc, char** argv) {
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
         const bool over = !st.busy && st.stage != kIdle;
         if (at_once && over && next <= asked) {
-            app.cfg = queue[next];
-            text_from_config(app);
+            app.sheet = queue[next];
+            if (!sheet_shown(app)) fail(app.note);
             run(app, labels[next++]);
         } else if (shot != nullptr && over && ++quiet == 30) {  // the last picture has had its time
             if (!write_bmp(shot, pw, ph)) std::fprintf(stderr, "dirac_window: cannot write %s\n", shot);

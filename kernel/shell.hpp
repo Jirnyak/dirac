@@ -48,6 +48,8 @@
 //   step = 0.5 1 0.5                        the order of the factors, b a b ..: local and free parts of dt
 //   program NAME = level guess=-3 of=0      a program (programs/) that works on a function before the run
 //   series, maps                            files for what is seen: as numbers at every row, and point by point at the end
+//   keep = FILE                             where the run is kept, at every row and when it is told to stop; a run that is there
+//                                           goes on, to the bit as if it had not stopped, and span may be longer by then
 
 #include "core.hpp"
 
@@ -70,9 +72,8 @@ struct Config {
 // One line of text, or a file of them. Relative names of files are taken from `dir`. False with the reason in `why`.
 bool config_line(Config& c, const char* text, const char* dir, char why[kWhyLen]);
 bool config_read(Config& c, const char* path, char why[kWhyLen]);
-// Every line there is, with `before` in front of it; or, for a reader in the folder `dir` ("" is the present one), as it was
-// given: the files that it uses and the lines beside them.
-void config_write(const Config& c, std::FILE* f, const char* before, const char* dir = nullptr);
+// Every line there is, with `before` in front of it.
+void config_write(const Config& c, std::FILE* f, const char* before);
 const Line* config_find(const Config& c, const char* key);
 
 const Function* function_find(const char* name);
@@ -123,7 +124,8 @@ struct Setup {
     int depth;
     const Word* basis;  // while a question is posed: what `basis` stands for, and whether the question has that word
     bool reads;
-    char why[kWhyLen];
+    long from;  // the step at which `keep` has this run; -1: it begins
+    char note[kWhyLen], why[kWhyLen];
 };
 // nullptr with the reason in `why`. Notes for the reader go to `notes`, which may be nullptr.
 Setup* setup_make(const Config& c, std::FILE* notes, char why[kWhyLen]);
@@ -136,7 +138,8 @@ bool setup_see(Setup& s, const Config& c, char why[kWhyLen]);
 // Whoever runs a problem. All but `row` may be nullptr.
 struct Watch {
     void* who;
-    bool (*row)(void* who, Setup& s, long step, double t, const double* value);  // what is seen; false: stop
+    // What is seen; false: stop. A run that goes on tells its earlier rows again: before the step s.from psi is not theirs.
+    bool (*row)(void* who, Setup& s, long step, double t, const double* value);
     bool (*going)(void* who, long step, long steps);                             // before every step; false: stop
     void (*say)(void* who, const char* text);                                    // a line for the reader
 };

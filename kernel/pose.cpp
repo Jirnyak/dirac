@@ -1,7 +1,7 @@
 // A config into a problem posed to the core: names into numbers, laws and terms, phrases into operators.
 
 #include "modules_print.hpp"  // made by the build: kPrint, a number made of every file of kernel/
-#include "text.hpp"
+#include "keep.hpp"
 
 #include <initializer_list>
 
@@ -608,9 +608,6 @@ bool axes_of(Setup& s, const Config& c, Config& to) {
     for (int i = 0; i < c.n; ++i) {
         const Line& l = c.line[i];
         const bool many = std::strchr(l.key, '*') != nullptr;
-        if (same(l.key, "use")) {
-            continue;
-        }
         const bool see = std::strncmp(l.key, "see ", 4) == 0;  // there a * is a part for every axis: parts_of
         if (!many && !see && std::strchr(l.body, '*') != nullptr) {
             return wrong(s, l.key, "a * in the body, a line for every axis, wants one in the name");
@@ -860,12 +857,10 @@ double law_doubt(const Law& l) {
     return most;
 }
 void notes_of(const Setup& s, std::FILE* f) {
-    unsigned long long print = 14695981039346656037ULL;  // FNV-1a of the lines as they were run
+    unsigned long long print = kPrintStart;  // of the lines as they were run
     for (int i = 0; i < s.cfg.n; ++i) {
         for (const char* const text : {s.cfg.line[i].key, "=", s.cfg.line[i].body, "\n"}) {
-            for (const char* q = text; *q != '\0'; ++q) {
-                print = (print ^ static_cast<unsigned char>(*q)) * 1099511628211ULL;
-            }
+            print = print_on(print, text, std::strlen(text));
         }
     }
     std::fprintf(f, "## fingerprints: the problem %016llx, the kernel and its modules %s\n", print, kPrint);
@@ -967,7 +962,7 @@ Setup* setup_make(const Config& c, std::FILE* notes, char why[kWhyLen]) {
         s->core = core_make(s->box, &reason);
         ok = s->core != nullptr || wrong(*s, "the box", reason);
     }
-    ok = ok && step_of(*s) && equation_of(*s) && states_of(*s) && phrases_of(*s);
+    ok = ok && step_of(*s) && equation_of(*s) && states_of(*s) && phrases_of(*s) && kept_look(*s);
     for (int i = 0; ok && i < s->cfg.n; ++i) {  // a number for a function that is not there
         const char *const key = s->cfg.line[i].key, *const dot = std::strchr(key, '.');
         char name[kKeyLen];
