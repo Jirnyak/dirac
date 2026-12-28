@@ -200,22 +200,22 @@ void scan(App& app) {
     }
     std::sort(app.found, app.found + app.nfound);
 }
-// A file in place of the problem, or laid over it.
-void open_file(App& app, const char* path, bool over) {
+// A file in place of the problem, or laid over it. The name is a copy: `scan` makes the list anew that it may stand in.
+void open_file(App& app, const std::string path, bool over) {
     Sheet fresh = app.sheet;
     if (over) {
         sheet_use(fresh, path);
     } else if (!sheet_open(fresh, path) || fresh.text.size() >= kTextRoom) {
-        std::snprintf(app.note, sizeof app.note, "cannot open %.200s", path);
+        std::snprintf(app.note, sizeof app.note, "cannot open %.200s", path.c_str());
         app.trouble = true;
         return;
     }
     app.sheet = fresh;
     if (!over) {
-        std::snprintf(app.path, sizeof app.path, "%s", path);
+        std::snprintf(app.path, sizeof app.path, "%s", path.c_str());
         scan(app);
     }
-    if (sheet_shown(app)) std::snprintf(app.note, sizeof app.note, "%.200s %s", path, over ? "laid over it" : "opened");
+    if (sheet_shown(app)) std::snprintf(app.note, sizeof app.note, "%.200s %s", path.c_str(), over ? "laid over it" : "opened");
 }
 void save_file(App& app) {
     app.trouble = !sheet_save(app.sheet, app.path);
@@ -393,11 +393,11 @@ void panel_problem(App& app, const Status& st, const ImVec2& pos, const ImVec2& 
             const std::string name = std::filesystem::path(app.found[k]).filename().string();
             ImGui::PushID(k);
             if (ImGui::Selectable(name.c_str(), false, 0, ImVec2(wide * 0.6f, 0.0f))) {
-                open_file(app, app.found[k].c_str(), false);
+                open_file(app, app.found[k], false);
             }
             ImGui::SameLine(wide * 0.7f);
             if (ImGui::SmallButton("over it")) {
-                open_file(app, app.found[k].c_str(), true);
+                open_file(app, app.found[k], true);
                 ImGui::CloseCurrentPopup();
             }
             ImGui::PopID();
