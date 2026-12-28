@@ -2,7 +2,7 @@
 //
 //   dirac_against OLD.csv NEW.csv LIMIT
 //
-// The columns of the kernel are < psi | O | psi > themselves; a mean, a width and the share taken by an absorber are made of
+// What the kernel answers is < psi | O | psi > itself; a mean, a width and the share taken by an absorber are made of
 // them here. A difference is measured against the largest value of its column, or against one if that is less. Printed are
 // the largest one and the columns that are over the limit. Exit code: 0 within the limit, 1 over it, 2 trouble.
 
@@ -70,12 +70,15 @@ double at(const Table& t, const char* name, long row) {
 const struct {
     const char *old, *now;
     int sort;
-} kPairs[] = {{"t", "t", 0}, {"norm", "norm", 0}, {"energy", "energy", 1}, {"kinetic", "kinetic", 1}, {"potential", "potential", 1},
+} kPairs[] = {{"t", "t", 0}, {"norm", "density", 0}, {"energy", "energy", 1}, {"kinetic", "kinetic", 1}, {"potential", "potential", 1},
               {"x", "x1", 1}, {"y", "x2", 1}, {"z", "x3", 1}, {"wx", "x1", 2}, {"wy", "x2", 2}, {"wz", "x3", 2},
-              {"vx", "v1", 1}, {"vy", "v2", 1}, {"vz", "v3", 1}, {"sx", "s1", 1}, {"sy", "s2", 1}, {"sz", "s3", 1},
-              {"mx", "m1", 1}, {"my", "m2", 1}, {"mz", "m3", 1}, {"lx", "l1", 1}, {"ly", "l2", 1}, {"lz", "l3", 1},
-              {"n1", "n1", 1}, {"n2", "n2", 1}, {"n3", "n3", 1}, {"n4", "n4", 1}, {"e1", "e1", 1}, {"e2", "e2", 1}, {"e3", "e3", 1}, {"e4", "e4", 1},
-              {"probe_norm", "behind", 0}, {"probe_sz", "behind_s3", 0}, {"probe_flux", "inflow", 0}, {"absorbed", "norm", 3}};
+              {"vx", "current1", 1}, {"vy", "current2", 1}, {"vz", "current3", 1},
+              {"sx", "spin1 standard", 1}, {"sy", "spin2 standard", 1}, {"sz", "spin3 standard", 1},
+              {"mx", "spin1 free", 1}, {"my", "spin2 free", 1}, {"mz", "spin3 free", 1},
+              {"lx", "orbital1", 1}, {"ly", "orbital2", 1}, {"lz", "orbital3", 1},
+              {"n1", "component1 standard", 1}, {"n2", "component2 standard", 1}, {"n3", "component3 standard", 1}, {"n4", "component4 standard", 1},
+              {"e1", "component1 free", 1}, {"e2", "component2 free", 1}, {"e3", "component3 free", 1}, {"e4", "component4 free", 1},
+              {"probe_norm", "behind", 0}, {"probe_sz", "behind_s3", 0}, {"probe_flux", "inflow", 0}, {"absorbed", "density", 3}};
 
 }  // namespace
 
@@ -96,7 +99,7 @@ int main(int argc, char** argv) {
     for (const auto& p : kPairs) {
         double off = 0.0, size = 1.0;
         for (long r = 0; r < a.rows; ++r) {
-            const double was = at(a, p.old, r), norm = at(b, "norm", r);
+            const double was = at(a, p.old, r), norm = at(b, "density", r);
             double is = at(b, p.now, r);
             if (p.sort == 1) {
                 is /= norm;
@@ -104,7 +107,7 @@ int main(int argc, char** argv) {
                 const char twice[4] = {'x', 'x', p.now[1], '\0'};
                 is = std::sqrt(std::fabs(at(b, twice, r) / norm - is * is / (norm * norm)));
             } else if (p.sort == 3) {
-                is = at(b, "norm", 0) - norm;
+                is = at(b, "density", 0) - norm;
             }
             is = std::isnan(is) ? 0.0 : is;
             size = std::fmax(size, std::fabs(was));

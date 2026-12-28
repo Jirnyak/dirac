@@ -381,7 +381,8 @@ bool times(Setup& s, const char* about, Operator& O, int first, const Product* b
     return true;
 }
 
-// The sum of products that `text` says; H, eps and phi are those of function j (-1: they have no meaning yet).
+// The sum of products that `text` says; H, eps and phi are those of function j (-1: they have no meaning yet), `basis` is
+// s.basis (nullptr: it has none).
 bool operator_of(Setup& s, const char* about, const char* text, int j, Operator& O) {
     char one[kBodyLen];
     int first = 0;        // of the products that are being multiplied
@@ -434,7 +435,12 @@ bool operator_of(Setup& s, const char* about, const char* text, int j, Operator&
                 }
             }
         } else {
-            const Word* const w = is_name(one) ? word_of(s, one) : nullptr;
+            const bool basis = same(one, "basis");  // the one the question is being asked in
+            if (basis && s.basis == nullptr) {
+                return wrong(s, about, "the word `basis` stands in a question, and the line bases = free standard says which there are");
+            }
+            s.reads = s.reads || basis;
+            const Word* const w = basis ? s.basis : is_name(one) ? word_of(s, one) : nullptr;
             if (w == nullptr) {
                 return s.why[0] != '\0' ? false : wrong(s, about, "neither a number nor a name: ", one);
             }
@@ -515,11 +521,33 @@ bool phrase_of(Setup& s, const Line& l, const char* name, Phrase& f) {
     return true;
 }
 
+// One more question to the state. One that holds the word `basis` is asked in each of `bases`.
+bool see_of(Setup& s, const Line& l) {
+    char one[kBodyLen] = "";
+    const Line* const all = config_find(s.cfg, "bases");
+    const char* rest = all != nullptr ? piece(all->body, " ", one) : nullptr;
+    bool ok = true;
+    do {
+        s.basis = rest != nullptr ? word_of(s, one) : nullptr;
+        s.reads = false;
+        if (rest != nullptr && (s.basis == nullptr || s.basis->kind != kPoint)) {
+            return s.why[0] != '\0' ? false : wrong(s, "bases", "a basis is a function of a point: ", one);
+        }
+        ok = (s.sees < kMaxSees || wrong(s, l.key, "too many questions")) && phrase_of(s, l, l.key + 4, s.see[s.sees]);
+        if (ok) {
+            s.see[s.sees++].basis = s.reads ? s.basis->name : nullptr;
+        }
+        rest = rest != nullptr ? piece(rest, " ", one) : nullptr;
+    } while (ok && s.reads && rest != nullptr);
+    s.basis = nullptr;
+    return ok;
+}
+
 // ------------------------------------------------------------- the problem
 
 // The number of axes: the line `axes`, or as many as `n` has numbers. A line with a * in it is a line for every axis, "x* =
 // linear a*=1" is x1 = linear a1=1 and so on, unless the config has that line itself.
-bool axes_of(Setup& s, const Config& c) {
+bool axes_of(Setup& s, const Config& c, Config& to) {
     char one[kBodyLen];
     s.axes = 0;
     if (const Line* const l = config_find(c, "n")) {
@@ -537,7 +565,7 @@ bool axes_of(Setup& s, const Config& c) {
     if (s.axes < 1 || s.axes > kAxes) {
         return wrong(s, "axes", "a run has 1 to 6 axes: axes = 2, or a list for n");
     }
-    s.cfg.n = 0;
+    to.n = 0;
     for (int i = 0; i < c.n; ++i) {
         const Line& l = c.line[i];
         const bool many = std::strchr(l.key, '*') != nullptr;
@@ -558,10 +586,10 @@ bool axes_of(Setup& s, const Config& c) {
             if (many && config_find(c, now.key) != nullptr) {
                 continue;
             }
-            if (s.cfg.n == kMaxLines) {
+            if (to.n == kMaxLines) {
                 return wrong(s, l.key, "too many lines");
             }
-            s.cfg.line[s.cfg.n++] = now;
+            to.line[to.n++] = now;
         }
     }
     return true;
@@ -763,22 +791,9 @@ bool jobs_of(Setup& s) {
 bool phrases_of(Setup& s) {
     for (int i = 0; i < s.cfg.n; ++i) {
         const Line& l = s.cfg.line[i];
-        const bool column = std::strncmp(l.key, "column ", 7) == 0, map = std::strncmp(l.key, "map ", 4) == 0;
-        if (!column && !map) {
-            continue;
-        }
-        int& n = column ? s.columns : s.maps;
-        if (n == kMaxColumns) {
-            return wrong(s, l.key, "too many of them");
-        }
-        Phrase& f = column ? s.column[n] : s.map[n];
-        if (!phrase_of(s, l, l.key + (column ? 7 : 4), f)) {
+        if (std::strncmp(l.key, "see ", 4) == 0 && !see_of(s, l)) {
             return false;
         }
-        if (column && (f.i == kConstant || f.j == kConstant)) {
-            return wrong(s, l.key, "a column stands between two functions of the run, a basis in their place is for maps");
-        }
-        ++n;
     }
     return true;
 }
@@ -844,6 +859,31 @@ void notes_of(const Setup& s, std::FILE* f) {
 
 }  // namespace
 
+bool setup_see(Setup& s, const Config& c, char why[kWhyLen]) {
+    const int axes = s.axes, lines = s.cfg.n, words = s.words, sees = s.sees;
+    Config* const all = static_cast<Config*>(std::malloc(sizeof(Config)));
+    bool ok = all != nullptr || wrong(s, "see", "out of memory");
+    ok = ok && axes_of(s, c, *all) && (s.axes == axes || wrong(s, "axes", "the run has another number of them"));
+    s.axes = axes;
+    for (int i = 0; ok && i < all->n; ++i) {
+        if (config_find(s.cfg, all->line[i].key) == nullptr) {
+            ok = s.cfg.n < kMaxLines || wrong(s, all->line[i].key, "too many lines");
+            if (ok) {
+                s.cfg.line[s.cfg.n++] = all->line[i];
+            }
+        }
+    }
+    for (int i = lines; ok && i < s.cfg.n; ++i) {
+        ok = std::strncmp(s.cfg.line[i].key, "see ", 4) != 0 || see_of(s, s.cfg.line[i]);
+    }
+    if (!ok) {
+        s.cfg.n = lines, s.words = words, s.sees = sees;
+        std::memcpy(why, s.why, kWhyLen);
+        s.why[0] = '\0';
+    }
+    std::free(all);
+    return ok;
+}
 double setup_megabytes(const Setup& s) {
     double points = 1.0;
     for (int d = 0; d < kAxes; ++d) {
@@ -868,7 +908,7 @@ Setup* setup_make(const Config& c, std::FILE* notes, char why[kWhyLen]) {
         std::snprintf(why, kWhyLen, "out of memory");
         return nullptr;
     }
-    bool ok = axes_of(*s, c);
+    bool ok = axes_of(*s, c, s->cfg);
     s->functions = 1;
     for (int i = 0; i < c.n; ++i) {  // the functions are those that have a state at the start
         if (std::strncmp(c.line[i].key, "psi ", 4) == 0) {

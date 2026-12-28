@@ -2,7 +2,7 @@
 //
 //   dirac barrier.cfg span=2 "hill.height = 0.7"
 //
-// Every argument is a file of lines or, if it holds the sign =, a line; later ones win over earlier ones. The columns go to
+// Every argument is a file of lines or, if it holds the sign =, a line; later ones win over earlier ones. What is seen goes to
 // standard output (or to the file named by `series`) as a table with commas, everything else to standard error: the
 // problem as it was run, notes about it, what the programs found, the passport.
 
@@ -22,13 +22,13 @@ bool row(void* out, Setup& s, long step, double t, const double* value) {
     std::FILE* const f = static_cast<std::FILE*>(out);
     if (step == 0) {
         std::fprintf(f, "step,t");
-        for (int k = 0; k < s.columns; ++k) {
-            std::fprintf(f, ",%s", s.column[k].name);
+        for (int k = 0; k < s.sees; ++k) {
+            std::fprintf(f, ",%s%s%s", s.see[k].name, s.see[k].basis != nullptr ? " " : "", s.see[k].basis != nullptr ? s.see[k].basis : "");
         }
         std::fprintf(f, "\n");
     }
     std::fprintf(f, "%ld,%.17g", step, t);  // 17 digits hold the number itself
-    for (int k = 0; k < s.columns; ++k) {
+    for (int k = 0; k < s.sees; ++k) {
         std::fprintf(f, ",%.17g", value[k]);
     }
     std::fprintf(f, "\n");

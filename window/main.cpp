@@ -1,12 +1,14 @@
 // dirac_window: the window.
 //
-//   dirac_window [FILE | LINE] .. [--and [FILE | LINE] ..] [--run] [--shot FILE.bmp]
+//   dirac_window [FILE | LINE] .. [--and [FILE | LINE] ..] [--see QUESTION] .. [--run] [--shot FILE.bmp]
 //
-// On the left the problem, as the lines it is written in and as the numbers that stand in them; on the right the maps of the
-// config at any moment of the run, and its columns against time. No field, column or number is known here by name: all of it
-// is read from the config and from the list of modules.
+// On the left the problem, as the lines it is written in and as the numbers that stand in them. On the right panels, all alike:
+// each is one question to the state, taken from the config, the basis it is read in if it has one, and over what it is asked,
+// time, places or wave vectors. A question can be asked after the run as well: the film keeps psi itself. No column or number
+// is known here by name, but for the four questions that the window opens with.
 //
 //   --and          another problem, run after the first one, which is kept beside it
+//   --see          a panel, in place of those four: density/x, energy/t or its change energy/dt, component1/free/k
 //   --run          run at once          --shot FILE    when the runs are over, write the window to FILE and leave
 
 #include "session.hpp"
@@ -109,13 +111,16 @@ Ramp ramp_make(const char* name, const unsigned* stops, int count) {
 
 constexpr int kMaxFound = 64;
 constexpr long kTextRoom = 1 << 15;
-struct Panel {
-    bool shown[kMaxColumns];
-    bool change;  // y(t) - y(0)
-};
 struct Image {
     unsigned texture;
     long serial;
+};
+// A question and its answer. All panels are alike.
+struct Panel {
+    Question ask;
+    bool change;   // over time: y(t) - y(0)
+    double scale;  // of a plane
+    Image image;
 };
 struct App {
     Config cfg;
@@ -128,8 +133,10 @@ struct App {
 
     Session session;
     bool keep, follow;
-    bool shown[kMaxColumns];  // maps
-    Space space;
+    Panel panel[kMaxPanels];
+    int panels;
+    int own;                  // the panel that waits for a question of the reader's own; -1: none does
+    char own_name[kKeyLen - 4], own_body[kBodyLen - kKeyLen], own_note[kWhyLen];
     int kept_axis[2];         // of a box of more than two axes, those that are seen
     bool summed;              // over the others, or at one point of them
     int point[kAxes];
@@ -138,15 +145,38 @@ struct App {
     float seconds;
     double play_began;
     long play_from;
-    long asked_serial;
     View asked;
     Picture seen;
-    double scale[kMaxShown];
-    Image image[kMaxShown];
     unsigned char* pixels;
-    Panel panel[2];
     Ramp magnitude, polarity;
 };
+// Over what a question is asked, and the letters for it on the command line.
+constexpr struct {
+    Space over;
+    bool change;
+    const char *name, *key;
+} kOvers[] = {{kAny, false, "over t", "t"}, {kAny, true, "change", "dt"}, {kR, false, "over x", "x"}, {kK, false, "over k", "k"}};
+
+void panel_add(App& app, const char* name, const char* basis, Space over, bool change) {
+    if (app.panels < kMaxPanels) {
+        Panel& p = app.panel[app.panels++];
+        const Image image = p.image;  // a texture is used again
+        p = Panel{};
+        p.image = {image.texture, -1};
+        p.change = change;
+        std::snprintf(p.ask.name, sizeof p.ask.name, "%s", name);
+        std::snprintf(p.ask.basis, sizeof p.ask.basis, "%s", basis);
+        p.ask.over = over;
+    }
+}
+void panel_drop(App& app, int which) {
+    const Image image = app.panel[which].image;
+    for (int k = which; k + 1 < app.panels; ++k) {
+        app.panel[k] = app.panel[k + 1];
+    }
+    app.panel[--app.panels] = Panel{};
+    app.panel[app.panels].image = image;
+}
 
 void tip(const char* text) {
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
@@ -260,7 +290,8 @@ void numbers(App& app) {
                 more = *end == ',';
                 q = end + (more ? 1 : 0);
             }
-            const bool rows = std::strncmp(from, "on=", 3) == 0 || std::strcmp(l.key + std::strcspn(l.key, "."), ".on") == 0;  // digits, no number
+            const bool rows = std::strncmp(from, "on=", 3) == 0 || std::strcmp(l.key + std::strcspn(l.key, "."), ".on") == 0  // digits, no number
+                              || std::strncmp(l.key, "see ", 4) == 0;                                                          // a phrase
             if (count > 0 && q == from + word && !rows) {
                 ImGui::PushID(at++);
                 if (number != from) {
@@ -469,33 +500,101 @@ void film_advance(App& app, long frames) {
     }
     app.frame = app.playing ? at : -1;
 }
-void film_strip(App& app, const Status& st, double t) {
-    ImGui::BeginDisabled(st.frames < 2);
+
+double axis_from(const Setup& eye, Space space, int d) { return space == kR ? -0.5 * eye.box.L[d] : -3.14159265358979323846 * eye.box.n[d] / eye.box.L[d]; }
+double axis_step(const Setup& eye, Space space, int d) { return space == kR ? eye.box.L[d] / eye.box.n[d] : 2.0 * 3.14159265358979323846 / eye.box.L[d]; }
+// The wave vectors are stored from zero up and then from below: point i of the axis stands there.
+int stored(Space space, int i, int n) { return space == kR ? i : (i + n / 2) % n; }
+
+int axes_on(const Setup& eye) {
+    int n = 0;
+    for (int d = 0; d < kAxes; ++d) {
+        n += eye.box.n[d] > 1 ? 1 : 0;
+    }
+    return n;
+}
+// Of a box of more than two axes: which two are seen, and what becomes of the others.
+void axes_choose(App& app, const Setup& eye) {
+    for (int k = 0; k < 2; ++k) {
+        ImGui::PushID(k);
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5.0f);
+        char now[16];
+        std::snprintf(now, sizeof now, "axis %d", app.kept_axis[k] + 1);
+        if (ImGui::BeginCombo("##axis", now)) {
+            for (int d = 0; d < kAxes; ++d) {
+                std::snprintf(now, sizeof now, "axis %d", d + 1);
+                if (eye.box.n[d] > 1 && d != app.kept_axis[1 - k] && ImGui::Selectable(now, d == app.kept_axis[k])) app.kept_axis[k] = d;
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::SameLine();
+        ImGui::PopID();
+    }
+    ImGui::Checkbox("summed over the others", &app.summed);
+    for (int d = 0; d < kAxes && !app.summed; ++d) {
+        if (eye.box.n[d] > 1 && d != app.kept_axis[0] && d != app.kept_axis[1]) {
+            char label[48];
+            std::snprintf(label, sizeof label, "x%d = %.4g", d + 1, axis_from(eye, kR, d) + app.point[d] * axis_step(eye, kR, d));
+            ImGui::SameLine();
+            ImGui::PushID(d);
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.0f);
+            ImGui::SliderInt("##cut", &app.point[d], 0, eye.box.n[d] - 1, label);
+            ImGui::PopID();
+        }
+    }
+}
+// What all panels have in common: the moment, the scale, the axes.
+void film_strip(App& app, const Status& st, bool many_axes, const ImVec2& pos, const ImVec2& size) {
+    ImGui::SetNextWindowPos(pos);
+    ImGui::SetNextWindowSize(size);
+    ImGui::Begin("film", nullptr, kFixed);
+    std::lock_guard<std::mutex> hold(app.session.lock);
+    const Session& s = app.session;
+    const long last = st.frames - 1, now = app.frame < 0 || app.frame > last ? last : app.frame;
+    ImGui::BeginDisabled(st.frames < 2 || s.takes == 0);
     if (ImGui::Button(app.playing ? "Stop##film" : "Play##film", ImVec2(ImGui::GetFontSize() * 3.4f, 0.0f))) {
         film_play(app, st.frames, !app.playing);
     }
     ImGui::SameLine();
-    int at = static_cast<int>(app.frame < 0 ? st.frames - 1 : app.frame);
+    int at = static_cast<int>(now);
     char label[48];
-    std::snprintf(label, sizeof label, "t = %.6g", t);
-    ImGui::SetNextItemWidth(-ImGui::GetFontSize() * 10.5f);
-    if (ImGui::SliderInt("##moment", &at, 0, static_cast<int>(st.frames > 1 ? st.frames - 1 : 1), label, ImGuiSliderFlags_NoInput)) {
+    std::snprintf(label, sizeof label, "t = %.6g", s.takes > 0 && now >= 0 ? s.take[s.takes - 1].film_t[now] : 0.0);
+    ImGui::SetNextItemWidth(-ImGui::GetFontSize() * 24.0f);
+    if (ImGui::SliderInt("##moment", &at, 0, static_cast<int>(last > 0 ? last : 1), label, ImGuiSliderFlags_NoInput)) {
         app.playing = false;
-        app.frame = at >= st.frames - 1 ? -1 : at;
+        app.frame = at >= last ? -1 : at;
     }
     ImGui::SameLine();
     ImGui::Checkbox("loop", &app.loop);
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 4.5f);
     ImGui::DragFloat("##seconds", &app.seconds, 0.1f, 1.0f, 120.0f, "in %.0f s", ImGuiSliderFlags_AlwaysClamp);
     ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::Checkbox("follow the scale", &app.follow);
+    ImGui::SameLine();
+    ImGui::BeginDisabled(app.panels == kMaxPanels);
+    if (ImGui::Button("+ panel", ImVec2(-FLT_MIN, 0.0f))) {
+        const Panel like = app.panel[app.panels - 1];
+        panel_add(app, like.ask.name, like.ask.basis, like.ask.over, like.change);
+    }
+    ImGui::EndDisabled();
+    tip("one more question");
+    if (many_axes && s.takes > 0) {
+        axes_choose(app, *s.take[s.takes - 1].eye);
+    }
+    ImGui::End();
 }
 
-// ------------------------------------------------------------- the picture
+// ------------------------------------------------------------- the panels
 
-// Asks for the picture that the panel is set to and takes the one that is ready. The lock is held: `t` stays.
-void picture_ask(App& app, const Take& t) {
+// Asks the looker for what the panels want and takes what is ready. The lock is held.
+void panels_ask(App& app) {
     Session& s = app.session;
+    if (s.takes == 0) {
+        return;
+    }
+    const Take& t = s.take[s.takes - 1];
     const Setup& eye = *t.eye;
     View v{};
     int on[kAxes], axes = 0;
@@ -514,10 +613,17 @@ void picture_ask(App& app, const Take& t) {
         app.point[d] = app.point[d] < eye.box.n[d] ? app.point[d] : 0;
         v.at[d] = !is_on(d) ? 0 : kept ? kKeep : app.summed ? kSum : app.point[d];
     }
-    v.space = app.space;
-    for (int m = 0; m < eye.maps && v.count < kMaxShown; ++m) {
-        if (app.shown[m]) {
-            v.shown[v.count++] = m;
+    for (int k = 0; k < app.panels; ++k) {
+        const Question& q = app.panel[k].ask;
+        bool late = false;
+        for (int r = 0; r < s.takes; ++r) {
+            late = late || see_at(*s.take[r].eye, q) >= s.take[r].columns;
+        }
+        if (q.over != kAny || late) {
+            v.ask[v.count++] = q;
+        }
+        for (int r = 0; q.over == kAny && late && r < s.takes; ++r) {
+            v.all = s.takes, v.film[r] = s.take[r].frames;
         }
     }
     v.serial_of_takes = s.serial_of_takes;
@@ -554,31 +660,131 @@ void picture_ask(App& app, const Take& t) {
     }
 }
 
-double axis_from(const Setup& eye, Space space, int d) { return space == kR ? -0.5 * eye.box.L[d] : -3.14159265358979323846 * eye.box.n[d] / eye.box.L[d]; }
-double axis_step(const Setup& eye, Space space, int d) { return space == kR ? eye.box.L[d] / eye.box.n[d] : 2.0 * 3.14159265358979323846 / eye.box.L[d]; }
-// The wave vectors are stored from zero up and then from below: point i of the axis stands there.
-int stored(Space space, int i, int n) { return space == kR ? i : (i + n / 2) % n; }
+// The words of a question as the config has them.
+const char* words_of(const Setup& eye, const char* name) {
+    const Line* const l = config_find(eye.cfg, (std::string("see ") + name).c_str());
+    return l != nullptr ? l->body : "";
+}
+// What is asked, in which basis if one is a part of it, and over what. False if the panel is to go.
+bool panel_choose(App& app, int which, const Setup& eye) {
+    Question& q = app.panel[which].ask;
+    const float room = ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() - 3.0f * ImGui::GetStyle().ItemSpacing.x;
+    const float wide = std::fmin(room, 24.0f * ImGui::GetFontSize());  // of the three lists together
+    const Question was = q;
+    ImGui::SetNextItemWidth(0.38f * wide);
+    if (ImGui::BeginCombo("##what", q.name, ImGuiComboFlags_HeightLarge)) {
+        for (int m = 0; m < eye.sees; ++m) {
+            const Phrase& see = eye.see[m];
+            if (m > 0 && std::strcmp(see.name, eye.see[m - 1].name) == 0) continue;  // the same one in another basis
+            if (ImGui::Selectable(see.name, std::strcmp(see.name, q.name) == 0)) {
+                std::snprintf(q.name, sizeof q.name, "%s", see.name);
+                if (see_at(eye, q) < 0) std::snprintf(q.basis, sizeof q.basis, "%s", see.basis != nullptr ? see.basis : "");
+            }
+            tip(words_of(eye, see.name));
+        }
+        ImGui::Separator();
+        if (ImGui::Selectable("your own ..")) app.own = which;
+        ImGui::EndCombo();
+    }
+    tip(words_of(eye, q.name));
+    bool based = false;
+    for (int m = 0; m < eye.sees; ++m) based = based || (eye.see[m].basis != nullptr && std::strcmp(eye.see[m].name, q.name) == 0);
+    if (based) {
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(0.3f * wide);
+        if (ImGui::BeginCombo("##basis", q.basis)) {
+            for (int m = 0; m < eye.sees; ++m) {
+                const Phrase& see = eye.see[m];
+                if (see.basis != nullptr && std::strcmp(see.name, q.name) == 0 && ImGui::Selectable(see.basis, std::strcmp(see.basis, q.basis) == 0)) {
+                    std::snprintf(q.basis, sizeof q.basis, "%s", see.basis);
+                }
+            }
+            ImGui::EndCombo();
+        }
+        tip("the basis that it is read in");
+    }
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(0.32f * wide);
+    bool& change = app.panel[which].change;
+    const char* now = "";
+    for (const auto& o : kOvers) now = o.over == q.over && o.change == change ? o.name : now;
+    if (ImGui::BeginCombo("##over", now)) {
+        for (const auto& o : kOvers) {
+            if (ImGui::Selectable(o.name, o.name == now)) q.over = o.over, change = o.change;
+        }
+        ImGui::EndCombo();
+    }
+    tip("one number against time, itself or its change since t = 0; or point by point, over the places or over the wave vectors");
+    if (std::strcmp(was.name, q.name) != 0 || std::strcmp(was.basis, q.basis) != 0 || was.over != q.over) {
+        app.panel[which].scale = 0.0;
+        app.panel[which].image.serial = -1;
+    }
+    ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - ImGui::GetFrameHeight());
+    ImGui::BeginDisabled(app.panels == 1);
+    const bool gone = ImGui::Button("x", ImVec2(ImGui::GetFrameHeight(), 0.0f));
+    ImGui::EndDisabled();
+    return !gone;
+}
 
-void draw_line(App& app, const Take* takes, int q, const char* name) {
+struct Curve {
+    const double *t, *y;
+    int stride;
+    double zero;
+};
+ImPlotPoint curve_point(int i, void* data) {
+    const Curve& c = *static_cast<const Curve*>(data);
+    return ImPlotPoint(c.t[static_cast<long>(i) * c.stride], c.y[static_cast<long>(i) * c.stride] - c.zero);
+}
+void draw_time(const App& app, const Panel& p) {
+    const Session& s = app.session;
+    if (!ImPlot::BeginPlot("##time", ImVec2(-1.0f, -1.0f), s.takes > 1 ? 0 : ImPlotFlags_NoLegend)) {
+        return;
+    }
+    ImPlot::SetupAxes("t", nullptr, ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
+    for (int r = 0; r < s.takes; ++r) {
+        const Take& t = s.take[r];
+        const int m = see_at(*t.eye, p.ask);
+        const bool late = m >= t.columns;  // the film was asked, and not the run
+        const long n = m < 0 ? 0 : late ? t.late_n[m] : t.nrows;
+        if (n == 0) {
+            continue;
+        }
+        Curve c = late ? Curve{t.film_t, t.late[m], 1, 0.0} : Curve{t.rows + 1, t.rows + 2 + m, 2 + t.columns, 0.0};
+        c.zero = p.change ? c.y[0] : 0.0;
+        char label[128];
+        std::snprintf(label, sizeof label, "%s##%d", t.label, r);
+        ImPlot::SetNextLineStyle(rgb(kColour[t.slot]), r + 1 == s.takes ? 2.0f : 1.5f);
+        ImPlot::PlotLineG(label, curve_point, &c, static_cast<int>(n));
+    }
+    const Take& last = s.take[s.takes - 1];
+    if (app.frame >= 0 && app.frame < last.frames) {
+        ImPlot::SetNextLineStyle(rgb(kInkSoft), 1.0f);
+        ImPlot::PlotInfLines("##moment", last.film_t + app.frame, 1);
+    }
+    ImPlot::EndPlot();
+}
+// Panel p, the answer q of the picture.
+void draw_line(const App& app, const Take* takes, int q) {
     const Picture& p = app.seen;
+    const Space space = p.view.ask[q].over;
     const Setup& eye = *takes[p.view.take[0]].eye;
     const int d = app.kept_axis[0], n = p.n[0];
     static double x[1 << 16], y[1 << 16];
     const ImPlotAxisFlags fit = app.follow ? ImPlotAxisFlags_AutoFit : 0;
     char axis[8];
-    std::snprintf(axis, sizeof axis, "%s%d", p.view.space == kR ? "x" : "k", d + 1);
-    if (n > (1 << 16) || !ImPlot::BeginPlot(name, ImVec2(-1.0f, 0.0f), p.view.takes > 1 && q == 0 ? 0 : ImPlotFlags_NoLegend)) {
+    std::snprintf(axis, sizeof axis, "%s%d", space == kR ? "x" : "k", d + 1);
+    if (n > (1 << 16) || !ImPlot::BeginPlot(space == kR ? "##x" : "##k", ImVec2(-1.0f, -1.0f), p.view.takes > 1 ? 0 : ImPlotFlags_NoLegend)) {
         return;
     }
-    ImPlot::SetupAxes(q + 1 == p.view.count ? axis : nullptr, nullptr, fit, fit);
+    ImPlot::SetupAxes(axis, nullptr, fit, fit);
     for (int k = p.view.takes - 1; k >= 0; --k) {
         const Take& t = takes[p.view.take[k]];
         if (!p.there[k][q]) {
             continue;
         }
         for (int i = 0; i < n; ++i) {
-            x[i] = axis_from(eye, p.view.space, d) + i * axis_step(eye, p.view.space, d);
-            y[i] = p.value[(static_cast<long>(k) * p.view.count + q) * n + stored(p.view.space, i, n)];
+            x[i] = axis_from(eye, space, d) + i * axis_step(eye, space, d);
+            y[i] = p.value[(static_cast<long>(k) * p.view.count + q) * n + stored(space, i, n)];
         }
         char label[128];
         std::snprintf(label, sizeof label, "%s##%d", t.label, k);
@@ -587,8 +793,9 @@ void draw_line(App& app, const Take* takes, int q, const char* name) {
     }
     ImPlot::EndPlot();
 }
-void draw_plane(App& app, const Take* takes, int q, const char* name) {
+void draw_plane(App& app, Panel& panel, const Take* takes, int q) {
     const Picture& p = app.seen;
+    const Space space = p.view.ask[q].over;
     const Setup& eye = *takes[p.view.take[0]].eye;
     const int a = app.kept_axis[0] < app.kept_axis[1] ? app.kept_axis[0] : app.kept_axis[1], b = app.kept_axis[0] + app.kept_axis[1] - a;
     const long count = static_cast<long>(p.n[0]) * p.n[1];
@@ -599,8 +806,8 @@ void draw_plane(App& app, const Take* takes, int q, const char* name) {
     }
     const bool sign = -least > 1e-9 * most;
     const double size = std::fmax(most, -least);
-    app.scale[q] = app.follow || app.scale[q] <= 0.0 ? (size > 0.0 ? size : 1.0) : app.scale[q];
-    Image& im = app.image[q];
+    panel.scale = app.follow || panel.scale <= 0.0 ? (size > 0.0 ? size : 1.0) : panel.scale;
+    Image& im = panel.image;
     if (im.texture == 0) {
         glGenTextures(1, &im.texture);
         glBindTexture(GL_TEXTURE_2D, im.texture);
@@ -613,7 +820,7 @@ void draw_plane(App& app, const Take* takes, int q, const char* name) {
         const Ramp& ramp = sign ? app.polarity : app.magnitude;
         for (int j = 0; j < p.n[1]; ++j) {
             for (int i = 0; i < p.n[0]; ++i) {
-                const double z = v[stored(p.view.space, i, p.n[0]) + static_cast<long>(p.n[0]) * stored(p.view.space, j, p.n[1])] / app.scale[q];
+                const double z = v[stored(space, i, p.n[0]) + static_cast<long>(p.n[0]) * stored(space, j, p.n[1])] / panel.scale;
                 const double c = sign ? 0.5 + 0.5 * z : z;
                 std::memcpy(app.pixels + 4 * (i + static_cast<long>(p.n[0]) * j), ramp.rgba[c <= 0.0 ? 0 : c >= 1.0 ? 255 : static_cast<int>(c * 255.0 + 0.5)], 4);
             }
@@ -624,15 +831,15 @@ void draw_plane(App& app, const Take* takes, int q, const char* name) {
         im.serial = p.serial;
     }
     char title[96], axis[2][8];
-    std::snprintf(title, sizeof title, "%s   %s%.3g###%d", name, sign ? "+-" : "0 .. ", app.scale[q], q);
-    std::snprintf(axis[0], 8, "%s%d", p.view.space == kR ? "x" : "k", a + 1);
-    std::snprintf(axis[1], 8, "%s%d", p.view.space == kR ? "x" : "k", b + 1);
-    if (!ImPlot::BeginPlot(title, ImVec2(-1.0f, 0.0f), ImPlotFlags_Equal | ImPlotFlags_NoLegend)) {
+    std::snprintf(title, sizeof title, "%s%.3g###plane%d", sign ? "+-" : "0 .. ", panel.scale, space);
+    std::snprintf(axis[0], 8, "%s%d", space == kR ? "x" : "k", a + 1);
+    std::snprintf(axis[1], 8, "%s%d", space == kR ? "x" : "k", b + 1);
+    if (!ImPlot::BeginPlot(title, ImVec2(-1.0f, -1.0f), ImPlotFlags_Equal | ImPlotFlags_NoLegend)) {
         return;
     }
     ImPlot::SetupAxes(axis[0], axis[1], ImPlotAxisFlags_NoGridLines, ImPlotAxisFlags_NoGridLines);
-    const double hu = axis_step(eye, p.view.space, a), hv = axis_step(eye, p.view.space, b);  // a point is the middle of its cell
-    const ImPlotPoint lo(axis_from(eye, p.view.space, a) - 0.5 * hu, axis_from(eye, p.view.space, b) - 0.5 * hv);
+    const double hu = axis_step(eye, space, a), hv = axis_step(eye, space, b);  // a point is the middle of its cell
+    const ImPlotPoint lo(axis_from(eye, space, a) - 0.5 * hu, axis_from(eye, space, b) - 0.5 * hv);
     const ImPlotPoint hi(lo.x + hu * p.n[0], lo.y + hv * p.n[1]);
     ImPlot::SetupAxesLimits(lo.x, hi.x, lo.y, hi.y, app.follow ? ImPlotCond_Always : ImPlotCond_Once);
     ImPlot::PlotImage("##map", static_cast<ImTextureID>(im.texture), lo, hi, ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f));
@@ -640,168 +847,89 @@ void draw_plane(App& app, const Take* takes, int q, const char* name) {
         const ImPlotPoint m = ImPlot::GetPlotMousePos();
         const int i = static_cast<int>(std::floor((m.x - lo.x) / hu)), j = static_cast<int>(std::floor((m.y - lo.y) / hv));
         if (i >= 0 && i < p.n[0] && j >= 0 && j < p.n[1]) {
-            ImGui::SetTooltip("%s = %.4g   %s = %.4g\n%s = %.6g", axis[0], lo.x + (i + 0.5) * hu, axis[1], lo.y + (j + 0.5) * hv, name,
-                              v[stored(p.view.space, i, p.n[0]) + static_cast<long>(p.n[0]) * stored(p.view.space, j, p.n[1])]);
+            ImGui::SetTooltip("%s = %.4g   %s = %.4g\n%s = %.6g", axis[0], lo.x + (i + 0.5) * hu, axis[1], lo.y + (j + 0.5) * hv, panel.ask.name,
+                              v[stored(space, i, p.n[0]) + static_cast<long>(p.n[0]) * stored(space, j, p.n[1])]);
         }
     }
     ImPlot::EndPlot();
 }
 
-void panel_picture(App& app, const Status& st, const ImVec2& pos, const ImVec2& size) {
-    ImGui::SetNextWindowPos(pos);
-    ImGui::SetNextWindowSize(size);
-    ImGui::Begin("picture", nullptr, kFixed);
-    Session& s = app.session;
-    std::unique_lock<std::mutex> hold(s.lock);
-    if (s.takes == 0) {
-        ImGui::TextDisabled("the maps of the run appear here");
-        ImGui::End();
-        return;
-    }
-    const Take& t = s.take[s.takes - 1];
-    const Setup& eye = *t.eye;
-    if (app.asked_serial != s.serial_of_takes) {  // a new run: the first map, and the one named `field` if it has one
-        app.asked_serial = s.serial_of_takes;
-        bool any = false;
-        for (int m = 0; m < eye.maps; ++m) any = any || app.shown[m];
-        for (int m = 0; !any && m < eye.maps; ++m) app.shown[m] = m == 0 || std::strcmp(eye.map[m].name, "field") == 0;
-    }
-    for (int m = 0; m < eye.maps; ++m) {
-        if (m > 0) ImGui::SameLine();
-        if (ImGui::GetContentRegionAvail().x < ImGui::CalcTextSize(eye.map[m].name).x + 24.0f * ImGui::GetFontSize()) ImGui::NewLine();
-        ImGui::Checkbox(eye.map[m].name, &app.shown[m]);
-        if (const Line* const l = config_find(eye.cfg, (std::string("map ") + eye.map[m].name).c_str())) tip(l->body);
-    }
-    ImGui::SameLine(0.0f, 24.0f);
-    bool of_k = app.space == kK;
-    ImGui::Checkbox("over k", &of_k);
-    app.space = of_k ? kK : kR;
-    tip("the same maps over the wave vectors in place of the places");
-    ImGui::SameLine();
-    ImGui::Checkbox("follow the scale", &app.follow);
-    int axes = 0;
-    for (int d = 0; d < kAxes; ++d) axes += eye.box.n[d] > 1 ? 1 : 0;
-    if (axes > 2) {
-        for (int k = 0; k < 2; ++k) {
-            ImGui::PushID(k);
-            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 4.0f);
-            char now[16];
-            std::snprintf(now, sizeof now, "axis %d", app.kept_axis[k] + 1);
-            if (ImGui::BeginCombo("##axis", now)) {
-                for (int d = 0; d < kAxes; ++d) {
-                    std::snprintf(now, sizeof now, "axis %d", d + 1);
-                    if (eye.box.n[d] > 1 && d != app.kept_axis[1 - k] && ImGui::Selectable(now, d == app.kept_axis[k])) app.kept_axis[k] = d;
-                }
-                ImGui::EndCombo();
-            }
-            ImGui::SameLine();
-            ImGui::PopID();
-        }
-        ImGui::Checkbox("summed over the others", &app.summed);
-        for (int d = 0; d < kAxes && !app.summed; ++d) {
-            if (eye.box.n[d] > 1 && d != app.kept_axis[0] && d != app.kept_axis[1]) {
-                char label[48];
-                std::snprintf(label, sizeof label, "x%d = %.4g", d + 1, axis_from(eye, kR, d) + app.point[d] * axis_step(eye, kR, d));
-                ImGui::SameLine();
-                ImGui::PushID(d);
-                ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.0f);
-                ImGui::SliderInt("##cut", &app.point[d], 0, eye.box.n[d] - 1, label);
-                ImGui::PopID();
-            }
-        }
-    }
-    picture_ask(app, t);
-    const Picture& p = app.seen;
-    const bool fits = p.value != nullptr && p.view.serial_of_takes == s.serial_of_takes && p.view.takes > 0 && p.view.space == app.space;
-    const double time = fits ? t.film_t[p.view.frame[0]] : 0.0;
-    const float strip = ImGui::GetFrameHeightWithSpacing();
-    if (fits) {
-        const bool line = p.n[1] == 1;
-        const int wide = line || p.view.count == 1 ? 1 : p.view.count <= 4 ? 2 : 4, tall = (p.view.count + wide - 1) / wide;
-        if (ImPlot::BeginSubplots("##maps", tall, line ? 1 : wide, ImVec2(-1.0f, -strip), ImPlotSubplotFlags_LinkAllX | ImPlotSubplotFlags_NoResize | (line ? 0 : ImPlotSubplotFlags_LinkAllY))) {
-            for (int q = 0; q < p.view.count; ++q) {
-                const char* const name = eye.map[p.view.shown[q]].name;
-                line ? draw_line(app, s.take, q, name) : draw_plane(app, s.take, q, name);
-            }
-            ImPlot::EndSubplots();
-        }
-    }
-    hold.unlock();
-    ImGui::SetCursorPosY(ImGui::GetWindowHeight() - ImGui::GetStyle().WindowPadding.y - ImGui::GetFrameHeight());
-    film_strip(app, st, time);
-    ImGui::End();
-}
-
-// ------------------------------------------------------------- the columns
-
-struct Curve {
-    const double* rows;
-    int stride, column;
-    double zero;
-};
-ImPlotPoint curve_point(int i, void* data) {
-    const Curve& c = *static_cast<const Curve*>(data);
-    const double* const row = c.rows + static_cast<long>(i) * c.stride;
-    return ImPlotPoint(row[1], row[c.column] - c.zero);
-}
-void panel_columns(App& app, int which, const ImVec2& pos, const ImVec2& size) {
-    Panel& p = app.panel[which];
+bool same_question(const Question& a, const Question& b) { return a.over == b.over && std::strcmp(a.name, b.name) == 0 && std::strcmp(a.basis, b.basis) == 0; }
+// False if the panel is to go.
+bool panel_draw(App& app, int which, const ImVec2& pos, const ImVec2& size) {
     char title[16];
-    std::snprintf(title, sizeof title, "columns %d", which);
+    std::snprintf(title, sizeof title, "panel %d", which);
     ImGui::SetNextWindowPos(pos);
     ImGui::SetNextWindowSize(size);
     ImGui::Begin(title, nullptr, kFixed);
     Session& s = app.session;
+    Panel& p = app.panel[which];
     std::lock_guard<std::mutex> hold(s.lock);
+    bool stays = true;
     if (s.takes == 0) {
-        ImGui::TextDisabled("the columns of the run appear here");
-        ImGui::End();
-        return;
-    }
-    const Setup& eye = *s.take[s.takes - 1].eye;
-    if (ImGui::Button("columns")) ImGui::OpenPopup("choose");
-    if (ImGui::BeginPopup("choose")) {
-        if (ImGui::BeginTable("all", 6)) {
-            for (int k = 0; k < eye.columns; ++k) {
-                ImGui::TableNextColumn();
-                ImGui::Checkbox(eye.column[k].name, &p.shown[k]);
-                if (const Line* const l = config_find(eye.cfg, (std::string("column ") + eye.column[k].name).c_str())) tip(l->body);
-            }
-            ImGui::EndTable();
+        ImGui::TextDisabled("press Run: the answer appears here");
+    } else {
+        const Setup& eye = *s.take[s.takes - 1].eye;
+        stays = panel_choose(app, which, eye);
+        const View& v = app.seen.view;
+        int q = v.serial_of_takes == s.serial_of_takes && app.seen.value != nullptr ? v.count - 1 : -1;
+        while (q >= 0 && !same_question(v.ask[q], p.ask)) {
+            --q;
         }
-        ImGui::EndPopup();
-    }
-    ImGui::SameLine();
-    ImGui::Checkbox("change since t = 0", &p.change);
-    int shown = 0;
-    for (int k = 0; k < eye.columns; ++k) shown += p.shown[k] ? 1 : 0;
-    const bool by_run = shown == 1;  // one column: a colour a run; several: a colour a column, earlier runs thin
-    if (ImPlot::BeginPlot("##columns", ImVec2(-1.0f, -1.0f))) {
-        ImPlot::SetupAxes("t", nullptr, ImPlotAxisFlags_AutoFit, ImPlotAxisFlags_AutoFit);
-        for (int r = 0; r < s.takes; ++r) {
-            const Take& t = s.take[r];
-            for (int k = 0, colour = 0; k < eye.columns && t.nrows > 0; ++k) {
-                if (!p.shown[k]) continue;
-                const int slot = by_run ? t.slot : colour++ % kMaxTakes;
-                int mine = -1;
-                for (int q = 0; q < t.eye->columns; ++q) mine = std::strcmp(t.eye->column[q].name, eye.column[k].name) == 0 ? q : mine;
-                if (mine < 0) continue;
-                Curve c = {t.rows, 2 + t.columns, 2 + mine, p.change ? t.rows[2 + mine] : 0.0};
-                char label[160];
-                const bool now = r + 1 == s.takes;
-                std::snprintf(label, sizeof label, by_run ? "%s: %s##%d" : now ? "%.0s%s" : "##%.0s%s %d", t.label, eye.column[k].name, r);
-                ImPlot::SetNextLineStyle(rgb(kColour[slot], now || by_run ? 1.0f : 0.5f), now ? 2.0f : 1.2f);
-                ImPlot::PlotLineG(label, curve_point, &c, static_cast<int>(t.nrows));
-            }
+        if (see_at(eye, p.ask) < 0) {
+            ImGui::TextDisabled("this problem has no such question");
+        } else if (p.ask.over == kAny) {
+            draw_time(app, p);
+        } else if (q >= 0) {
+            app.seen.n[1] == 1 ? draw_line(app, s.take, q) : draw_plane(app, p, s.take, q);
         }
-        if (app.frame >= 0 && app.seen.value != nullptr && app.seen.view.serial_of_takes == s.serial_of_takes) {
-            const double t = s.take[s.takes - 1].film_t[app.seen.view.frame[0]];
-            ImPlot::SetNextLineStyle(rgb(kInkSoft), 1.0f);
-            ImPlot::PlotInfLines("##moment", &t, 1);
-        }
-        ImPlot::EndPlot();
     }
     ImGui::End();
+    return stays;
+}
+
+// A question that no list has. It becomes a line of the config, and the runs that are there are asked it as well.
+void own_question(App& app) {
+    const char* const title = "a question of your own";
+    if (app.own >= 0 && !ImGui::IsPopupOpen(title)) {
+        app.own_note[0] = '\0';
+        ImGui::OpenPopup(title);
+    }
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        return;
+    }
+    ImGui::TextDisabled("< psi | O | psi >, with the names of the config: c A1,  hill,  x1 x1 - 4,  basis B3 basis'");
+    const float wide = 28.0f * ImGui::GetFontSize();
+    ImGui::SetNextItemWidth(wide);
+    ImGui::InputText("name", app.own_name, sizeof app.own_name);
+    ImGui::SetNextItemWidth(wide);
+    const bool enter = ImGui::InputText("O", app.own_body, sizeof app.own_body, ImGuiInputTextFlags_EnterReturnsTrue);
+    if (app.own_note[0] != '\0') {
+        ImGui::PushStyleColor(ImGuiCol_Text, rgb(kCritical));
+        ImGui::PushTextWrapPos(wide);
+        ImGui::TextUnformatted(app.own_note);
+        ImGui::PopTextWrapPos();
+        ImGui::PopStyleColor();
+    }
+    bool done = false;
+    if (ImGui::Button("Ask") || enter) {
+        static Config more;
+        more = app.cfg;
+        const std::string key = std::string("see ") + app.own_name, text = key + " = " + app.own_body;
+        if (config_find(more, key.c_str()) != nullptr) {
+            std::snprintf(app.own_note, sizeof app.own_note, "there is a question of that name already");
+        } else if (config_line(more, text.c_str(), "", app.own_note) && session_see(app.session, more, app.panel[app.own].ask, app.own_note)) {
+            app.cfg = more;
+            app.text_stale = done = true;
+        }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel") || done) {
+        app.own = -1;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
 }
 
 // ------------------------------------------------------------- the window
@@ -840,6 +968,33 @@ void load_font(float pixels) {
     io.Fonts->AddFontDefault(&plain);
 }
 
+// A panel as the command line has it: density/x, energy/dt, component1/free/k.
+bool panel_read(App& app, const std::string& text) {
+    const std::size_t a = text.find('/'), b = text.rfind('/');
+    for (const auto& o : kOvers) {
+        if (a != std::string::npos && text.substr(b + 1) == o.key) {
+            panel_add(app, text.substr(0, a).c_str(), a < b ? text.substr(a + 1, b - a - 1).c_str() : "", o.over, o.change);
+            return true;
+        }
+    }
+    return false;
+}
+// The panels stand in rows, side by side in columns; the last row is as wide as the others.
+void panels_draw(App& app, const ImVec2& at, const ImVec2& size, float gap) {
+    const int n = app.panels, wide = n == 1 ? 1 : n <= 4 ? 2 : 3, tall = (n + wide - 1) / wide;
+    const float high = std::floor((size.y - gap * static_cast<float>(tall - 1)) / static_cast<float>(tall));
+    int gone = -1;
+    for (int k = 0; k < n; ++k) {
+        const int row = k / wide, column = k % wide, here = row + 1 < tall ? wide : n - row * wide;
+        const float w = std::floor((size.x - gap * static_cast<float>(here - 1)) / static_cast<float>(here));
+        const ImVec2 corner(at.x + static_cast<float>(column) * (w + gap), at.y + static_cast<float>(row) * (high + gap));
+        gone = panel_draw(app, k, corner, ImVec2(w, high)) ? gone : k;
+    }
+    if (gone >= 0) {
+        panel_drop(app, gone);
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -852,8 +1007,7 @@ int main(int argc, char** argv) {
     app.kept_axis[0] = 0, app.kept_axis[1] = 1;
     app.frame = -1;
     app.seconds = 6.0f;
-    app.panel[0].shown[0] = app.panel[1].shown[1] = true;
-    app.panel[0].change = app.panel[1].change = true;
+    app.own = -1;
     bool at_once = false;
     const char* shot = nullptr;
     int asked = 0, next = 1;
@@ -866,8 +1020,10 @@ int main(int argc, char** argv) {
             shot = argv[++i];
         } else if (std::strcmp(a, "--and") == 0 && asked + 1 < kMaxTakes) {
             ++asked;
+        } else if (std::strcmp(a, "--see") == 0 && i + 1 < argc) {
+            if (!panel_read(app, argv[++i])) fail("--see wants a question, its basis if it has one, and t, dt, x or k: --see density/x --see component1/free/k");
         } else if (std::strncmp(a, "--", 2) == 0) {
-            fail("dirac_window [FILE | LINE] .. [--and [FILE | LINE] ..] [--run] [--shot FILE.bmp]");
+            fail("dirac_window [FILE | LINE] .. [--and [FILE | LINE] ..] [--see QUESTION] .. [--run] [--shot FILE.bmp]");
         } else {
             const bool line = std::strchr(a, '=') != nullptr;
             if (!(line ? config_line(queue[asked], a, "", why) : config_read(queue[asked], a, why))) fail(why);
@@ -882,6 +1038,9 @@ int main(int argc, char** argv) {
         std::snprintf(app.path, sizeof app.path, "kernel/configs/barrier.cfg");
         if (!config_read(queue[0], app.path, why)) fail(why);
         std::snprintf(labels[0], sizeof labels[0], "barrier");
+    }
+    if (app.panels == 0) {
+        for (const char* q : {"density/x", "field/x", "density/dt", "energy/dt"}) panel_read(app, q);
     }
     app.cfg = queue[0];
     app.keep = asked > 0;
@@ -941,12 +1100,19 @@ int main(int argc, char** argv) {
 
         const ImGuiViewport* const view = ImGui::GetMainViewport();
         const float gap = 6.0f, left = std::fmin(400.0f, 0.4f * view->WorkSize.x), height = view->WorkSize.y - 2.0f * gap;
-        const float right = view->WorkSize.x - left - 3.0f * gap, upper = std::floor(0.6f * height), half = std::floor(0.5f * (right - gap));
+        const float right = view->WorkSize.x - left - 3.0f * gap;
         const ImVec2 at(view->WorkPos.x + gap, view->WorkPos.y + gap);
         panel_problem(app, st, at, ImVec2(left, height));
-        panel_picture(app, st, ImVec2(at.x + left + gap, at.y), ImVec2(right, upper));
-        panel_columns(app, 0, ImVec2(at.x + left + gap, at.y + upper + gap), ImVec2(half, height - upper - gap));
-        panel_columns(app, 1, ImVec2(at.x + left + 2.0f * gap + half, at.y + upper + gap), ImVec2(right - half - gap, height - upper - gap));
+        bool many_axes = false;
+        {
+            std::lock_guard<std::mutex> hold(app.session.lock);
+            many_axes = app.session.takes > 0 && axes_on(*app.session.take[app.session.takes - 1].eye) > 2;
+            panels_ask(app);
+        }
+        const float strip = 2.0f * ImGui::GetStyle().WindowPadding.y + ImGui::GetFrameHeight() + (many_axes ? ImGui::GetFrameHeightWithSpacing() : 0.0f);
+        panels_draw(app, ImVec2(at.x + left + gap, at.y), ImVec2(right, height - strip - gap), gap);
+        film_strip(app, st, many_axes, ImVec2(at.x + left + gap, at.y + height - strip), ImVec2(right, strip));
+        own_question(app);
 
         ImGui::Render();
         SDL_GL_GetDrawableSize(screen, &pw, &ph);

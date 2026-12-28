@@ -392,6 +392,14 @@ bool there(Core& c, int n, bool read_only) {
     return (n >= 0 && n < c.set) || (read_only && n == kConstant) || refuse(c, "there is no function of that number");
 }
 
+// Function i as it stands on the left; the constant is written into c.more, which no operator is using by then.
+const cplx* left(Core& c, int i) {
+    for (long q = 0; i == kConstant && q < size(c); ++q) {
+        c.more[q] = {q < c.g.N ? 1.0 : 0.0, 0.0};
+    }
+    return i == kConstant ? c.more : function(c, i);
+}
+
 }  // namespace
 
 // ------------------------------------------------------------- how a run is posed
@@ -600,10 +608,10 @@ bool apply(Core& c, int i, cplx a, cplx b, const Operator& O, int j, double t) {
 
 cplx measure(Core& c, const Operator& O, int i, int j, double t) {
     clear(c);
-    if (!there(c, i, false) || !there(c, j, true) || !add_operator(c, {1.0, 0.0}, O, j, t)) {
+    if (!there(c, i, true) || !there(c, j, true) || !add_operator(c, {1.0, 0.0}, O, j, t)) {
         return {NAN, NAN};
     }
-    const cplx z = overlap(c, function(c, i), c.work);
+    const cplx z = overlap(c, left(c, i), c.work);
     if (!std::isfinite(z.re) || !std::isfinite(z.im)) {
         refuse(c, kNone);
     }
@@ -631,9 +639,7 @@ bool look(Core& c, const Operator& O, int i, int j, double t, Space space, const
         return false;
     }
     const long n = size(c);
-    for (long q = 0; q < n; ++q) {
-        c.more[q] = i != kConstant ? function(c, i)[q] : cplx{q < c.g.N ? 1.0 : 0.0, 0.0};
-    }
+    std::memmove(c.more, left(c, i), static_cast<std::size_t>(n) * sizeof(cplx));
     if (space == kK) {
         transform_all(c, c.work, false);
         transform_all(c, c.more, false);

@@ -26,20 +26,23 @@
 //   H 1 = ..                                of function 1 alone; `H 1 = 0` stands still
 //   psi = free packet                       the state at the start: a packet, and the basis its numbers are written in, which is
 //                                           always named; put to the constant (1, 0, .., 0) and brought to length one
-//   column s = free B3 free'                < psi | O | psi >, the real part, at every row
-//   column amplitude = <1| 1 |0>            between two functions
-//   map rho = 1                             the same with its point left free
-//   map V = <standard| phi |standard>       the first vector of a basis in place of psi
+//   see density = 1                         a question to the state, < psi | O | psi >, the real part. It has a name, and whoever
+//                                           asks takes the answer as one number, at every row, or point by point of r or of k,
+//                                           a density whose sum is that number
+//   see amplitude = <1| 1 |0>               between two functions
+//   see field = <standard| phi |standard>   the first vector of a basis in place of psi
+//   see spin3 = basis B3 basis'             a question about numbers, which are of some basis: it is asked in each of `bases`
 //
 // In a phrase the core names H, its part of k `eps` and its part of r `phi`. The other lines:
 //
 //   use = FILE                              the lines of that file, in this place
+//   bases = free standard weyl              what the word `basis` of a question stands for, one after another
 //   p, hbar, axes, n, L                     2^p components; the axes, their points (a power of two, or 1: off) and lengths
 //   span, rows, dt                          the time of the run, rows after the first, the step (the nearest that fits
 //                                           between two rows)
 //   step = 0.5 1 0.5                        the order of the factors, b a b ..: local and free parts of dt
 //   program NAME = level guess=-3 of=0      a program (programs/) that works on a function before the run
-//   series, maps                            files for the columns and for the maps of the last state
+//   series, maps                            files for what is seen: as numbers at every row, and point by point at the end
 
 #include "core.hpp"
 
@@ -48,7 +51,7 @@
 namespace kernel {
 
 constexpr int kKeyLen = 48, kBodyLen = 463, kMaxLines = 256, kWhyLen = 320;
-constexpr int kMaxWords = 192, kMaxParts = 256, kMaxColumns = 64, kMaxPrograms = 8, kMaxTables = 64;
+constexpr int kMaxWords = 192, kMaxParts = 256, kMaxSees = 64, kMaxPrograms = 8, kMaxTables = 64;
 
 struct Line {
     char key[kKeyLen], body[kBodyLen];
@@ -82,7 +85,7 @@ struct Word {
     Term term;  // of a function
 };
 struct Phrase {
-    const char* name;
+    const char *name, *basis;  // of a question, and the basis it is asked in; nullptr: there is none in it
     int i, j;
     Operator O;
 };
@@ -100,34 +103,39 @@ struct Setup {
     Box box;
     int axes;
     int functions;  // of the config; those of the programs come after them
-    int words, parts, laws, columns, maps, jobs;
+    int words, parts, laws, sees, jobs;
     Word word[kMaxWords];
     Term part[kMaxParts];  // adjoints
     Law law[kMaxTables];
     Operator H[kMaxSet];
-    Phrase column[kMaxColumns], map[kMaxColumns];
+    Phrase see[kMaxSees];
     Job job[kMaxPrograms];
     double span, dt;
     long rows, steps;  // steps between two rows
     int depth;
+    const Word* basis;  // while a question is posed: what `basis` stands for, and whether the question has that word
+    bool reads;
     char why[kWhyLen];
 };
 // nullptr with the reason in `why`. Notes for the reader go to `notes`, which may be nullptr.
 Setup* setup_make(const Config& c, std::FILE* notes, char why[kWhyLen]);
 void setup_free(Setup* s);
 double setup_megabytes(const Setup& s);
+// The questions of c that the problem has not got, with the names they need, are added to it: the state can be asked later than
+// it was run. What it has already stays. False with the reason in `why`, and then nothing is added.
+bool setup_see(Setup& s, const Config& c, char why[kWhyLen]);
 
 // Whoever runs a problem. All but `row` may be nullptr.
 struct Watch {
     void* who;
-    bool (*row)(void* who, Setup& s, long step, double t, const double* value);  // the columns; false: stop
+    bool (*row)(void* who, Setup& s, long step, double t, const double* value);  // what is seen; false: stop
     bool (*going)(void* who, long step, long steps);                             // before every step; false: stop
     void (*say)(void* who, const char* text);                                    // a line for the reader
 };
 // The programs, then the run with its rows, then the passport. False with the reason in s.why, an empty one if it was
 // told to stop.
 bool setup_run(Setup& s, const Watch& w);
-// The maps of the present state, a density a point, as a table with commas.
+// What is seen of the present state, point by point: densities, as a table with commas.
 bool maps_write(Setup& s, double t, std::FILE* f);
 
 }  // namespace kernel

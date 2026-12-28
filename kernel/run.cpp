@@ -1,4 +1,4 @@
-// The run of a problem: its programs, the steps, the rows, the passport, the maps.
+// The run of a problem: its programs, the steps, the rows, the passport, what is seen point by point.
 
 #include "text.hpp"
 
@@ -100,10 +100,10 @@ bool setup_run(Setup& s, const Watch& w) {
             ++run.step;
         }
         const double t = static_cast<double>(run.step) * s.dt;
-        double value[kMaxColumns];
-        for (int k = 0; ok && k < s.columns; ++k) {
-            value[k] = measure(*s.core, s.column[k].O, s.column[k].i, s.column[k].j, t).re;
-            ok = std::isfinite(value[k]) || refused(s.column[k].name);
+        double value[kMaxSees];
+        for (int k = 0; ok && k < s.sees; ++k) {
+            value[k] = measure(*s.core, s.see[k].O, s.see[k].i, s.see[k].j, t).re;
+            ok = std::isfinite(value[k]) || refused(s.see[k].name);
         }
         for (int k = 0; ok && k < count; ++k) {
             ok = look_at(s, moves[k], t, line, pass[k], norm[k], energy[k]) || refused("the run");
@@ -142,14 +142,14 @@ bool maps_write(Setup& s, double t, std::FILE* f) {
         N *= on ? s.box.n[d] : 1;
         cell *= on ? s.box.L[d] / s.box.n[d] : 1.0;
     }
-    double* const all = static_cast<double*>(std::malloc(static_cast<std::size_t>(N) * static_cast<std::size_t>(s.maps + 1) * sizeof(double)));
+    double* const all = static_cast<double*>(std::malloc(static_cast<std::size_t>(N) * static_cast<std::size_t>(s.sees + 1) * sizeof(double)));
     if (all == nullptr) {
         return wrong(s, "maps", "out of memory");
     }
-    for (int k = 0; k < s.maps; ++k) {
-        if (!look(*s.core, s.map[k].O, s.map[k].i, s.map[k].j, t, kR, at, all + k * N)) {
+    for (int k = 0; k < s.sees; ++k) {
+        if (!look(*s.core, s.see[k].O, s.see[k].i, s.see[k].j, t, kR, at, all + k * N)) {
             std::free(all);
-            return wrong(s, s.map[k].name, refusal(*s.core));
+            return wrong(s, s.see[k].name, refusal(*s.core));
         }
     }
     const char* comma = "";
@@ -159,8 +159,8 @@ bool maps_write(Setup& s, double t, std::FILE* f) {
             comma = ",";
         }
     }
-    for (int k = 0; k < s.maps; ++k) {
-        std::fprintf(f, ",%s", s.map[k].name);
+    for (int k = 0; k < s.sees; ++k) {
+        std::fprintf(f, ",%s%s%s", s.see[k].name, s.see[k].basis != nullptr ? " " : "", s.see[k].basis != nullptr ? s.see[k].basis : "");
     }
     for (long i = 0; i < N; ++i) {
         long rest = i;
@@ -172,7 +172,7 @@ bool maps_write(Setup& s, double t, std::FILE* f) {
                 comma = ",";
             }
         }
-        for (int k = 0; k < s.maps; ++k) {
+        for (int k = 0; k < s.sees; ++k) {
             std::fprintf(f, ",%.10g", all[k * N + i] / cell);
         }
     }

@@ -51,7 +51,7 @@ The simulator needs nothing but a C++17 compiler. The window is optional:
 `kernel/` is the core that is to take the place of `src/`, built beside it and judged by it
 (`docs/KERNEL.md` says what it is and how far it is). It is run by a program of its own:
 
-    ./build/dirac kernel/configs/barrier.cfg                               # the columns go to standard output
+    ./build/dirac kernel/configs/barrier.cfg                               # the answers go to standard output
     ./build/dirac kernel/configs/barrier.cfg span=2 hill.height=0.7        # a line after a file wins over it
     ./build/dirac kernel/configs/barrier.cfg kernel/configs/schroedinger.cfg   # the same by the Schroedinger equation
     ./build/dirac kernel/configs/well.cfg axes=3                           # a plane problem in space
@@ -59,13 +59,15 @@ The simulator needs nothing but a C++17 compiler. The window is optional:
     ./build/dirac --help                                                   # the functions and programs there are
 
 A config is the equation in words: names for numbers and for functions of a point, and phrases made
-of them, `H = electron + hill`, `psi = free packet`, `column m3 = free B3 free'`. The four
-numbers of a packet are coordinates, and the packet always names their basis: `free`, `standard`, `weyl`, or a
-line of your own. The language stands at the head of `kernel/shell.hpp`, the names of the Dirac equation in `kernel/configs/dirac.cfg`.
+of them, `H = electron + hill`, `psi = free packet`, `see density = 1`. The four numbers of a packet are
+coordinates, and the packet always names their basis: `free`, `standard`, `weyl`, or a line of your own. A line
+`see` is a question to the state; its answer is one number at every row, or a density over places or wave vectors.
+The language stands at the head of `kernel/shell.hpp`, the names of the Dirac equation in `kernel/configs/dirac.cfg`.
 What a run says of itself (norm, energy, the share at the seam of the box and on the shortest wave of
 the grid) goes to standard error.
 
-    ./build/dirac_window kernel/configs/barrier.cfg     # the window, built with -DDIRAC_GUI=ON
+    ./build/dirac_window kernel/configs/barrier.cfg     # the window, built with -DDIRAC_GUI=ON: a panel is a question,
+                                                        # the basis it is read in and over what it is asked
     sh tools/against.sh                                 # every run of tools/suite.txt by both cores, column by column
     sh tools/walls.sh                                   # who may include what
 

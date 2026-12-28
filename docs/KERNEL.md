@@ -47,8 +47,8 @@ its parameters it gives complex coefficients on the rows it names. An operator i
 sum of products of them, of r and of k in any order, the last one acting first, each
 as it is or its adjoint: P(r) Q(k), or B(k) Sigma B(k)^+. *(built)*
 
-Out of the core go the numbers < psi_m | O | psi_n > and nothing else: a column is one
-of them; summed along some of the axes only it is a line or a map. *(built)*
+Out of the core go the numbers < psi_m | O | psi_n > and nothing else. Such a number is a
+question O put to the state, and the answer is taken whole, or point by point of r or of k. *(built)*
 
 *Reading.* psi is 2^p complex functions, and which ones is a choice. A *basis* is no
 notion of the kernel: it is a function of a point whose matrix B is unitary, a factor in a
@@ -196,9 +196,14 @@ phrase, the operator of A2, says all the rest:
 
     psi = free packet                        the state at the start, in the basis of the free solutions
     H   = electron + hill - 3i edge          the equation; the last one catches what comes to the edge
-    column m3 = free B3 free'                the spin in the rest frame, at every row
-    column inflow = -2i D eps                what comes into the shape D, no gradient and no velocity
-    map rho = 1                              the same with its point left free
+    see density = 1                          a question: over time the norm, over r or k the density
+    see inflow = -2i D eps                   what comes into the shape D, no gradient and no velocity
+    see spin3 = basis B3 basis'              one about numbers: it is asked in each basis of the line
+    bases = free standard weyl               `bases`, in `free` it is the spin in the rest frame
+
+What is asked is one thing, in which basis another, over what a third, and only the first is a line:
+the window chooses the other two, and asks a run that is over as well, since its film is psi itself.
+*(built; asked later, a question has the bits it has when the run is asked)*
 
 A field, a kinetic operator, a region, an absorber, a basis, an equation are no notions of the
 shell: each is a name in a phrase. The names of the table (V, S, A1, B3) are lines of a file too.
@@ -213,10 +218,10 @@ and two particles are written as they are on paper, with no word of the kernel f
 The number of axes is a number. What every axis has, a width, a centre, the points of the box, is
 given once for all of them or as a list: `dirac well.cfg axes=3` is the round well in space.
 
-There is no arithmetic on measured numbers in a line: a column is < O > itself, not divided by the
+There is no arithmetic on measured numbers in a line: an answer is < O > itself, not divided by the
 norm, and a mean, a width, an angle belong to whoever reads it. Where the numbers of a law come
 from is not the kernel's business. A function of a point that is given by numbers on the grid,
-from a file, comes with rung 3: the map out, the field in and the state kept are one format.
+from a file, comes with rung 3: the answer point by point, the field in and the state kept are one format.
 
 What a region has caught in all is a sum over time, and a program keeps it: the rate at
 every step, right to dt^2. *(checked: 3e-6 at the step of the run, 5 % of its time)* A shape D that
@@ -229,7 +234,7 @@ the centre of the term, in r the shortest way round the box, in k the plain
 difference. The author writes it for one point; the core calls it for a block of them. A narrow
 optimisation is a second body of a door, chosen by the rows in use and never by
 the name of an equation; it is admitted when it agrees with the first body, which
-stays as the reference. Columns nobody asked for are not computed.
+stays as the reference. What nobody asked is not computed.
 
 **What it reaches.** Of 72 papers drawn by a rule fixed beforehand the code of
 c90ae69 posed 6 and this draft poses 36, a 37th with the energy density that is
@@ -246,7 +251,7 @@ put off (one reader). Five of them need a force, each at a point.
 | the core does not change under a module | `tools/against.sh`, run by run against src/ *(built)* |
 | the core is right | a turned problem gives the turned run; exact laws and closed forms, the asks of its own rows; the second checker |
 
-An **ask** is one line, written before the module by somebody else: a column, its
+An **ask** is one line, written before the module by somebody else: a question, its
 closed form, the ranges of the parameters, the printed source. A tool picks the
 numbers, refines the grid to find its own error, and then spoils the module: twice
 as large, the other sign. The ask has to turn red each time. A commit holds asks or
@@ -275,7 +280,7 @@ reason named. Good solutions stay.
 | # | rung | closed when |
 |---|---|---|
 | 1 | the table of 4^p in r and k, complex; the step as a table; N functions; the doors; the level *(built)* | the factor against its series in extended precision for p = 0 to 3; no drift; five runs of src/ to rounding; orders 2 and 4; two levels found by a program and judged by the core; five spoilt cores seen |
-| 2 | the shell: configs, columns and maps, the passport; the window on it *(built)* | every line of tools/suite.txt agrees with src/, each difference with its reason named and tried (kernel/configs/suite.txt); the pair and the three on a line posed by a config alone |
+| 2 | the shell: configs, questions, the passport; the window on it *(built)* | every line of tools/suite.txt agrees with src/, each difference with its reason named and tried (kernel/configs/suite.txt); the pair and the three on a line posed by a config alone |
 | 3 | the state in a file | n + n steps equal 2n bit for bit |
 | 4 | the second checker | both checkers judge a level alike, and see a spoilt core |
 | 5 | src/ goes, its window with it | each of its good solutions is carried over or let go by name; its last commit stays the judge of the later rungs |
