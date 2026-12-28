@@ -32,6 +32,20 @@ add_executable(dirac_session_test tests/test_session.cpp)
 target_link_libraries(dirac_session_test PRIVATE dirac_flags Threads::Threads)
 add_test(NAME dirac_session_test COMMAND dirac_session_test)
 
+# The kernel (kernel/), built beside the core in src/ that judges it. No contraction of a product and a sum by the
+# compiler: the numbers of a run are then those of the text, whatever the compiler.
+add_library(dirac_kernel STATIC kernel/core.cpp)
+add_executable(dirac_kernel_test tests/test_kernel.cpp)
+target_link_libraries(dirac_kernel PRIVATE dirac_flags)
+target_link_libraries(dirac_kernel_test PRIVATE dirac_flags)
+if(NOT MSVC)
+    target_compile_options(dirac_kernel PRIVATE -ffp-contract=off)
+    target_compile_options(dirac_kernel_test PRIVATE -ffp-contract=off)
+endif()
+foreach(part factor norm barrier klein well parts moving turned pair order level named doors)
+    add_test(NAME kernel_${part} COMMAND dirac_kernel_test ${part})
+endforeach()
+
 # Where the norm of a run goes, summed without rounding (tools/norm.cpp).
 add_executable(dirac_norm tools/norm.cpp)
 target_link_libraries(dirac_norm PRIVATE dirac_flags)
@@ -149,7 +163,7 @@ dirac_refuses(the_filter_with_an_absorber "absorbs nothing" --absorb gauss heigh
 # then runs the tests. ctest alone builds nothing, and would test the programs of
 # an earlier build.
 add_custom_target(check COMMAND ${CMAKE_CTEST_COMMAND} --output-on-failure
-    DEPENDS dirac_sim dirac_test dirac_session_test dirac_norm)
+    DEPENDS dirac_sim dirac_test dirac_session_test dirac_norm dirac_kernel dirac_kernel_test)
 
 # The window (gui/): off unless asked for, so that the simulator itself needs
 # nothing but a C++ compiler.   cmake -S . -B build -DDIRAC_GUI=ON
