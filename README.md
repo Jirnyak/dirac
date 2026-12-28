@@ -59,8 +59,9 @@ The simulator needs nothing but a C++17 compiler. The window is optional:
     ./build/dirac --help                                                   # the functions and programs there are
 
 A config is the equation in words: names for numbers and for functions of a point, and phrases made
-of them, `H = electron + hill`, `psi = free packet`, `column m3 = free B3 free'`. The language stands at the
-head of `kernel/shell.hpp`, the names of the Dirac equation in `kernel/configs/dirac.cfg`.
+of them, `H = electron + hill`, `psi = free packet`, `column m3 = free B3 free'`. The four
+numbers of a packet are coordinates, and the packet always names their basis: `free`, `standard`, `weyl`, or a
+line of your own. The language stands at the head of `kernel/shell.hpp`, the names of the Dirac equation in `kernel/configs/dirac.cfg`.
 What a run says of itself (norm, energy, the share at the seam of the box and on the shortest wave of
 the grid) goes to standard error.
 

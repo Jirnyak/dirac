@@ -71,6 +71,12 @@ foreach(cfg ${kernel_configs})
     add_test(NAME kernel_config_${name} WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/written
         COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/readback.sh $<TARGET_FILE:dirac> ${cfg})
 endforeach()
+# What the window saves is the problem that was in it; and four numbers are of some basis, which has to be named.
+add_executable(dirac_config_test tests/test_config.cpp)
+target_link_libraries(dirac_config_test PRIVATE dirac_flags dirac_kernel)
+add_test(NAME kernel_saved WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/written COMMAND dirac_config_test ${kernel_configs})
+add_test(NAME kernel_refuses_numbers_of_nothing COMMAND dirac ${CMAKE_CURRENT_SOURCE_DIR}/kernel/configs/free.cfg "psi = packet")
+set_tests_properties(kernel_refuses_numbers_of_nothing PROPERTIES PASS_REGULAR_EXPRESSION "psi: numbers of what")
 
 # Where the norm of a run goes, summed without rounding (tools/norm.cpp).
 add_executable(dirac_norm tools/norm.cpp)

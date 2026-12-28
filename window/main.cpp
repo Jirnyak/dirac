@@ -160,7 +160,7 @@ void text_from_config(App& app) {
     std::FILE* const f = std::tmpfile();
     app.text[0] = '\0';
     if (f != nullptr) {
-        config_write(app.cfg, f, "", true);
+        config_write(app.cfg, f, "", "");
         std::rewind(f);
         app.text[std::fread(app.text, 1, kTextRoom - 1, f)] = '\0';
         std::fclose(f);
@@ -426,7 +426,7 @@ void panel_problem(App& app, const Status& st, const ImVec2& pos, const ImVec2& 
                 app.bad = f == nullptr;
                 std::snprintf(app.note, sizeof app.note, app.bad ? "cannot write %.200s" : "written to %.200s", app.path);
                 if (f != nullptr) {
-                    config_write(app.cfg, f, "", true);
+                    config_write(app.cfg, f, "", std::filesystem::path(app.path).parent_path().string().c_str());
                     std::fclose(f);
                 }
             }

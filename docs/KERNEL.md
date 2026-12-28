@@ -56,13 +56,15 @@ product like any other. It writes a packet, psi = B^+ w f, and reads a run, B^+ 
 step never sees it. The state is one and a basis only a way to write it: a run made wholly in
 another basis and taken back is the same run. *(checked: 1e-13 inside Klein's step,
 1e-12 after 6000 steps in a well)* Numbers alone do not say which way they are
-written, so a packet names its basis, and there is no default. B = 1 names the signs of beta and Sigma_z: |psi_a|^2 is a quarter of the sum of
-the rows 1, beta, Sigma_z and beta Sigma_z, each with its sign. The free solutions
-name the signs of the energy and of the mean spin. "An electron with its spin up"
-is a word of that second basis and no notion of the kernel: where a field acts,
-its weight changes. The weights add up to one in every basis; the squares add up to
-|psi(k)|^2 at every k, and to the density at every r only where B does not depend on
-k. *(built, for any B; a run made wholly in the chiral basis is the same run to 1e-15)*
+written, so a packet names its basis, and there is no default: `free`, `standard`,
+`weyl` are three lines of `dirac.cfg`, and none is special. `standard`, B = 1, names
+the signs of beta and Sigma_z: |psi_a|^2 is a quarter of the sum of the rows 1, beta,
+Sigma_z and beta Sigma_z, each with its sign. `free` names the signs of the energy
+and of the mean spin. "An electron with its spin up" is a word of that
+basis and no notion of the kernel: where a field acts, its weight changes. The
+weights add up to one in every basis; the squares add up to |psi(k)|^2 at every k,
+and to the density at every r only where B does not depend on k.
+*(built, for any B; a run made wholly in the chiral basis is the same run to 1e-15)*
 
 **A3. Equation.** One, for every run:
 

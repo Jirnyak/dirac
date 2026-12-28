@@ -3,6 +3,8 @@
 #include "modules.hpp"
 #include "text.hpp"
 
+#include <filesystem>
+
 namespace kernel {
 
 namespace {
@@ -129,7 +131,7 @@ bool config_line_at(Config& c, const char* text, const char* dir, bool from_use,
     if (at < 0 && c.n == kMaxLines) {
         return fail(why, "too many lines");
     }
-    l.from_use = from_use || (at >= 0 && c.line[at].from_use);  // another meaning of a name that is there is no new name
+    l.known = from_use || (at >= 0 && c.line[at].known);
     c.line[at < 0 ? c.n++ : at] = l;
     return true;
 }
@@ -164,12 +166,18 @@ bool config_read_at(Config& c, const char* path, bool from_use, int depth, char 
 
 bool config_line(Config& c, const char* text, const char* dir, char why[kWhyLen]) { return config_line_at(c, text, dir, false, 0, why); }
 bool config_read(Config& c, const char* path, char why[kWhyLen]) { return config_read_at(c, path, false, 0, why); }
-void config_write(const Config& c, std::FILE* f, const char* before, bool as_given) {
-    for (int pass = as_given ? 0 : 1; pass < 2; ++pass) {  // the files first: what stands beside them wins over them
+void config_write(const Config& c, std::FILE* f, const char* before, const char* dir) {
+    for (int pass = dir != nullptr ? 0 : 1; pass < 2; ++pass) {  // the files first: what stands beside them wins over them
         for (int i = 0; i < c.n; ++i) {
-            const bool use = same(c.line[i].key, "use");
-            if (use == (pass == 0) && !(as_given && c.line[i].from_use)) {
-                std::fprintf(f, "%s%s = %s\n", before, c.line[i].key, c.line[i].body);
+            const Line& l = c.line[i];
+            const bool use = same(l.key, "use"), law = l.body[0] == '@';
+            if (use != (pass == 0) || (dir != nullptr && l.from_use)) {
+                continue;
+            }
+            if ((use || law) && dir != nullptr && dir[0] != '\0') {  // a file is named from the folder of whoever names it
+                std::fprintf(f, "%s%s = %s%s\n", before, l.key, law ? "@" : "", std::filesystem::proximate(l.body + (law ? 1 : 0), dir).string().c_str());
+            } else {
+                std::fprintf(f, "%s%s = %s\n", before, l.key, l.body);
             }
         }
     }

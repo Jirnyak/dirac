@@ -461,18 +461,20 @@ bool operator_of(Setup& s, const char* about, const char* text, int j, Operator&
     return !fresh || wrong(s, about, "a name or a number is wanted at the end");
 }
 
-// <i| O |j>, or O alone between function 0 and itself.
+// <i| O |j>, or O alone between function 0 and itself. The constant (1, 0, .., 0) has no name of its own: numbers are
+// coordinates, so it is met as the first vector of a basis, <standard| O |standard>, here, and in states_of behind one.
 bool phrase_of(Setup& s, const Line& l, const char* name, Phrase& f) {
     f = Phrase{};
     f.name = name;
     char inside[kBodyLen];
+    const Term* basis[2] = {nullptr, nullptr};
     std::snprintf(inside, sizeof inside, "%s", l.body);
     if (l.body[0] == '<') {
         const char* const a = std::strchr(l.body, '|');
         const char* const b = std::strrchr(l.body, '|');
         const std::size_t n = std::strlen(l.body);
         if (a == nullptr || b == a || l.body[n - 1] != '>') {
-            return wrong(s, l.key, "written <1| O |0>, with numbers of functions or the word `one`");
+            return wrong(s, l.key, "written <1| O |0>, with numbers of functions, or names of bases");
         }
         const char *const from[2] = {l.body + 1, b + 1}, *const to[2] = {a, l.body + n - 1};
         for (int k = 0; k < 2; ++k) {
@@ -480,17 +482,37 @@ bool phrase_of(Setup& s, const Line& l, const char* name, Phrase& f) {
             long number = 0;
             double v = 0.0;
             copy_words(from[k], to[k], who, sizeof who);
-            if (!same(who, "one") && !(real_of(s, l.key, who, v) && whole(s, l.key, v, 0, kMaxSet - 1, number))) {
+            const Word* const w = is_name(who) ? word_of(s, who) : nullptr;
+            if (w != nullptr && w->kind == kPoint) {
+                basis[k] = &w->term;
+                number = kConstant;
+            } else if ((is_name(who) && w == nullptr) || !real_of(s, l.key, who, v) || !whole(s, l.key, v, 0, kMaxSet - 1, number)) {
                 return false;
             }
-            (k == 0 ? f.i : f.j) = same(who, "one") ? kConstant : static_cast<int>(number);
+            (k == 0 ? f.i : f.j) = static_cast<int>(number);
         }
         copy_words(a + 1, b, inside, sizeof inside);
     }
     if (f.i >= s.functions || f.j >= s.functions) {
         return wrong(s, l.key, "there is no function of that number");
     }
-    return operator_of(s, l.key, inside, f.j == kConstant ? (f.i == kConstant ? 0 : f.i) : f.j, f.O);
+    if (!operator_of(s, l.key, inside, f.j == kConstant ? (f.i == kConstant ? 0 : f.i) : f.j, f.O)) {
+        return false;
+    }
+    if (basis[1] != nullptr) {
+        const Product right = {{1.0, 0.0}, 1, {basis[1]}};
+        if (!times(s, l.key, f.O, 0, &right, 1)) {
+            return false;
+        }
+    }
+    if (basis[0] != nullptr) {
+        Term t = *basis[0];
+        t.adjoint = !t.adjoint;
+        const Operator O = f.O;
+        f.O = Operator{1, {{{1.0, 0.0}, 1, {part_keep(s, l.key, t)}}}};
+        return f.O.s[0].f[0] != nullptr && times(s, l.key, f.O, 0, O.s, O.n);
+    }
+    return true;
 }
 
 // ------------------------------------------------------------- the problem
@@ -689,6 +711,11 @@ bool states_of(Setup& s) {
         if (!operator_of(s, l->key, l->body, n, O)) {
             return false;
         }
+        for (int k = 0; k < O.n; ++k) {
+            if (O.s[k].n < 2) {
+                return wrong(s, key, "numbers of what? a packet names the basis that its numbers are written in, as in psi = free packet");
+            }
+        }
         if (!apply(*s.core, n, {0.0, 0.0}, {1.0, 0.0}, O, kConstant, 0.0)) {
             return wrong(s, key, refusal(*s.core));
         }
@@ -749,7 +776,7 @@ bool phrases_of(Setup& s) {
             return false;
         }
         if (column && (f.i == kConstant || f.j == kConstant)) {
-            return wrong(s, l.key, "a column stands between two functions of the run; `one` is for maps");
+            return wrong(s, l.key, "a column stands between two functions of the run, a basis in their place is for maps");
         }
         ++n;
     }
@@ -799,7 +826,7 @@ void notes_of(const Setup& s, std::FILE* f) {
     }
     for (int i = 0; i < s.cfg.n; ++i) {
         const Line& l = s.cfg.line[i];
-        bool used = l.from_use || has_space(l.key) || std::strchr(l.key, '.') != nullptr || among(kNumbers, l.key) || among(kLines, l.key);
+        bool used = l.known || has_space(l.key) || std::strchr(l.key, '.') != nullptr || among(kNumbers, l.key) || among(kLines, l.key);
         for (int k = 0; k < s.words; ++k) {
             if (same(s.word[k].name, l.key)) {
                 used = true;

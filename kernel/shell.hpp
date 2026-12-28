@@ -24,11 +24,12 @@
 //   H = electron + hill - 3i edge           the equation i hbar d(psi)/dt = H psi: every product is one of functions
 //                                           of r or one of functions of k
 //   H 1 = ..                                of function 1 alone; `H 1 = 0` stands still
-//   psi = free packet                       the state at the start, put to the constant (1, 0, .., 0) and brought to length one
+//   psi = free packet                       the state at the start: a packet, and the basis its numbers are written in, which is
+//                                           always named; put to the constant (1, 0, .., 0) and brought to length one
 //   column s = free B3 free'                < psi | O | psi >, the real part, at every row
 //   column amplitude = <1| 1 |0>            between two functions
 //   map rho = 1                             the same with its point left free
-//   map V = <one| phi |one>                 the constant in place of psi
+//   map V = <standard| phi |standard>       the first vector of a basis in place of psi
 //
 // In a phrase the core names H, its part of k `eps` and its part of r `phi`. The other lines:
 //
@@ -52,6 +53,7 @@ constexpr int kMaxWords = 192, kMaxParts = 256, kMaxColumns = 64, kMaxPrograms =
 struct Line {
     char key[kKeyLen], body[kBodyLen];
     bool from_use;  // of a file named by `use`
+    bool known;     // its name stands in such a file: another meaning of it is no new name
 };
 struct Config {
     int n;
@@ -60,8 +62,9 @@ struct Config {
 // One line of text, or a file of them. Relative names of files are taken from `dir`. False with the reason in `why`.
 bool config_line(Config& c, const char* text, const char* dir, char why[kWhyLen]);
 bool config_read(Config& c, const char* path, char why[kWhyLen]);
-// Every line there is, with `before` in front of it; or as it was given: the files that it uses and the lines beside them.
-void config_write(const Config& c, std::FILE* f, const char* before, bool as_given = false);
+// Every line there is, with `before` in front of it; or, for a reader in the folder `dir` ("" is the present one), as it was
+// given: the files that it uses and the lines beside them.
+void config_write(const Config& c, std::FILE* f, const char* before, const char* dir = nullptr);
 const Line* config_find(const Config& c, const char* key);
 
 const Function* function_find(const char* name);
