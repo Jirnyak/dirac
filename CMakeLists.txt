@@ -32,18 +32,44 @@ add_executable(dirac_session_test tests/test_session.cpp)
 target_link_libraries(dirac_session_test PRIVATE dirac_flags Threads::Threads)
 add_test(NAME dirac_session_test COMMAND dirac_session_test)
 
-# The kernel (kernel/), built beside the core in src/ that judges it. No contraction of a product and a sum by the
-# compiler: the numbers of a run are then those of the text, whatever the compiler.
-add_library(dirac_kernel STATIC kernel/core.cpp)
+# The kernel (kernel/), built beside the core in src/ that judges it.
+# What the passport of a run names the kernel and its modules by.
+file(GLOB kernel_files CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/kernel/*.?pp ${CMAKE_CURRENT_SOURCE_DIR}/kernel/functions/*.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/kernel/programs/*.hpp)
+set(kernel_print ${CMAKE_CURRENT_BINARY_DIR}/kernel_print)
+add_custom_command(OUTPUT ${kernel_print}/modules_print.hpp DEPENDS ${kernel_files} VERBATIM
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${kernel_print}
+    COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/print.sh ${kernel_print}/modules_print.hpp ${kernel_files})
+# No contraction of a product and a sum by the compiler: the numbers of a run are then those of the text, whatever the
+# compiler.
+add_library(dirac_kernel STATIC kernel/core.cpp kernel/config.cpp kernel/pose.cpp kernel/run.cpp ${kernel_print}/modules_print.hpp)
+target_include_directories(dirac_kernel PRIVATE ${kernel_print})
+add_executable(dirac kernel/main.cpp)
 add_executable(dirac_kernel_test tests/test_kernel.cpp)
 target_link_libraries(dirac_kernel PRIVATE dirac_flags)
+target_link_libraries(dirac PRIVATE dirac_flags dirac_kernel)
 target_link_libraries(dirac_kernel_test PRIVATE dirac_flags)
 if(NOT MSVC)
     target_compile_options(dirac_kernel PRIVATE -ffp-contract=off)
     target_compile_options(dirac_kernel_test PRIVATE -ffp-contract=off)
 endif()
-foreach(part factor norm barrier klein well parts moving turned pair order level named doors)
+# The kernel against src/, run by run (tools/against.sh).
+add_executable(dirac_against tools/against.cpp)
+target_link_libraries(dirac_against PRIVATE dirac_flags)
+foreach(part factor series catch norm barrier klein well parts moving turned pair order level chain units clocks named doors)
     add_test(NAME kernel_${part} COMMAND dirac_kernel_test ${part})
+endforeach()
+
+# Who may see what in kernel/ and window/, and every config of the kernel: it runs, and what is written of it reads back.
+add_test(NAME kernel_walls COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/walls.sh)
+file(GLOB kernel_configs CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/kernel/configs/*.cfg)
+foreach(cfg ${kernel_configs})
+    get_filename_component(name ${cfg} NAME_WE)
+    if(name MATCHES "^(dirac|schroedinger|detector|orbital|orbital3)$")
+        continue()  # files of names, laid under a problem or over it
+    endif()
+    add_test(NAME kernel_config_${name} WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/written
+        COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/readback.sh $<TARGET_FILE:dirac> ${cfg})
 endforeach()
 
 # Where the norm of a run goes, summed without rounding (tools/norm.cpp).
@@ -170,4 +196,7 @@ add_custom_target(check COMMAND ${CMAKE_CTEST_COMMAND} --output-on-failure
 option(DIRAC_GUI "Build the interactive window dirac_gui (SDL2, OpenGL; fetches Dear ImGui and ImPlot)" OFF)
 if(DIRAC_GUI)
     add_subdirectory(gui)
+    # the window of the kernel: it sees kernel/shell.hpp and nothing of the core that runs
+    add_executable(dirac_window window/main.cpp)
+    target_link_libraries(dirac_window PRIVATE dirac_flags dirac_kernel dirac_imgui Threads::Threads)
 endif()

@@ -18,7 +18,6 @@ constexpr double kPi = 3.14159265358979323846;
 constexpr int kMaxP = 4;             // Pauli matrices in a product
 constexpr int kMaxD = 1 << kMaxP;    // components
 constexpr int kMaxQ = kMaxD * kMaxD; // rows of the table
-constexpr int kBlock = 8;            // points taken together
 
 // ------------------------------------------------------------- a number as value and correction
 
@@ -64,9 +63,15 @@ KERNEL_HD inline Unit unit(cplx w) {
 KERNEL_HD inline Unit conj(const Unit& u) { return {conj(u.w), conj(u.lo)}; }
 
 // The number u e^{loss}. The rest e^{loss} - 1 goes into value and correction, so that a loss below the last digit of
-// one is not rounded away or up at every step the same.
+// one is not rounded away or up at every step the same. Below a half 1 + (e^{loss} - 1) would lose digits, and e^{loss} is
+// taken as it is.
 KERNEL_HD inline Unit scaled(const Unit& u, double loss) {
     const double e = std::expm1(loss);
+    if (e < -0.5) {
+        const double s = std::exp(loss);
+        const Two a = two_product(u.w.re, s), b = two_product(u.w.im, s);
+        return {{a.hi, b.hi}, {a.lo + u.lo.re * s, b.lo + u.lo.im * s}};
+    }
     const Two pr = two_product(u.w.re, e), pi = two_product(u.w.im, e);
     const Two sr = two_sum(u.w.re, pr.hi), si = two_sum(u.w.im, pi.hi);
     return {{sr.hi, si.hi}, {sr.lo + pr.lo + u.lo.re * (1.0 + e), si.lo + pi.lo + u.lo.im * (1.0 + e)}};
@@ -106,13 +111,15 @@ KERNEL_HD inline cplx row_entry(const Row& r, int i) {  // of line i, in the col
     const cplx z = by[r.turn & 3];
     return odd(i & r.sign) ? cplx{-z.re, -z.im} : z;
 }
-// The number of the row written as a string of p digits, -1 if it is none.
-inline int row_number(const char* s, int p) {
-    int a = 0, n = 0;
-    for (; *s >= '0' && *s <= '3'; ++s, ++n) {
-        a = 4 * a + (*s - '0');
+
+// The product of rows a and b is the row a ^ b times a power of i, which is returned: Pauli's 1 2 = i 3 and round, digit by digit.
+KERNEL_HD inline int row_turn(int p, int a, int b) {
+    int turn = 0;
+    for (int d = 0; d < p; ++d) {
+        const int x = a >> (2 * d) & 3, y = b >> (2 * d) & 3;
+        turn += x == 0 || y == 0 || x == y ? 0 : y == x % 3 + 1 ? 1 : 3;
     }
-    return n == p && (*s == '\0' || *s == ' ') ? a : -1;
+    return turn & 3;
 }
 
 // ------------------------------------------------------------- the series
@@ -135,8 +142,11 @@ inline void series_free(Series& s) {
 // False if the memory could not be had.
 inline bool series_make(Series& s, double reach) {
     s.reach = reach;
-    const double R = std::fmax(reach, 1e-30);
-    const long last = static_cast<long>(R + 40.0 + 12.0 * std::cbrt(R));
+    const double R = std::fmax(reach, kLast);  // below it the series is its first term
+    long last = 0;  // |J_k(R)| <= (R / 2)^k / k!, and the recurrence begins where that is the square of what is left out
+    for (double size = 0.0; size > 2.0 * std::log2(kLast);) {
+        size += std::log2(0.5 * R / static_cast<double>(++last));
+    }
     if (last + 2 > s.room) {
         std::free(s.c);
         s.c = static_cast<Two*>(std::malloc(static_cast<std::size_t>(last + 2) * sizeof(Two)));
@@ -151,7 +161,7 @@ inline bool series_make(Series& s, double reach) {
         return true;
     }
     s.c[last + 1] = {0.0, 0.0};
-    s.c[last] = {1e-280, 0.0};
+    s.c[last] = {1e-280, 0.0};  // any number: the sum of all of them says what it was
     for (long k = last; k >= 1; --k) {
         s.c[k - 1] = Two{2.0 * static_cast<double>(k), 0.0} / Two{R, 0.0} * s.c[k] - s.c[k + 1];
         if (std::fabs(s.c[k - 1].hi) > 1e200) {
@@ -252,12 +262,59 @@ KERNEL_HD inline void add_product(double& hi, double& lo, double a, double b, do
     lo += s.lo + (x.lo + a * b_lo);
 }
 
+// The same on a block: s <- s + by a b. None of the arrays overlap, or the compiler could not take the points in pairs.
+KERNEL_HD inline void add_block(double* __restrict hi, double* __restrict lo, double by, const double* __restrict a, const double* __restrict b,
+                                const double* __restrict b_lo) {
+    for (int e = 0; e < kBlock; ++e) {
+        add_product(hi[e], lo[e], by * a[e], b[e], b_lo[e]);
+    }
+}
+KERNEL_HD inline void add_scaled(double* __restrict hi, double* __restrict lo, const double* __restrict from, const double* __restrict from_lo,
+                                 const double* __restrict z, Two c) {  // s <- from + c z
+    for (int e = 0; e < kBlock; ++e) {
+        hi[e] = from[e], lo[e] = from_lo[e];
+        add_product(hi[e], lo[e], z[e], c.hi, c.lo);
+    }
+}
+KERNEL_HD inline bool any(const double* a) {
+    double most = 0.0;
+    for (int e = 0; e < kBlock; ++e) {
+        most = std::fmax(most, std::fabs(a[e]));
+    }
+    return most > 0.0;
+}
+
+// z <- e^{i angle} e^{-i a tau} b on a block, a the coefficient of the unit row: a phase, and a loss. It joins last, and
+// the product is rounded once.
+inline void join(int p, const Rows& c, double tau, double angle, const Exact& b, Spinor& z) {
+    Unit w[kBlock];
+    for (int e = 0; e < kBlock; ++e) {
+        w[e] = scaled(unit(expi(angle - c.re[0][e] * tau)), c.im[0][e] * tau);
+    }
+    for (int i = 0; i < 1 << p; ++i) {
+        for (int e = 0; e < kBlock; ++e) {
+            const Unit u = w[e];
+            const double x = b.hi.re[i][e], y = b.hi.im[i][e], xl = b.lo.re[i][e], yl = b.lo.im[i][e];
+            z.re[i][e] = round_once(x, u.w.re, -y, u.w.im, x * u.lo.re - y * u.lo.im + (xl * u.w.re - yl * u.w.im));
+            z.im[i][e] = round_once(y, u.w.re, x, u.w.im, x * u.lo.im + y * u.lo.re + (yl * u.w.re + xl * u.w.im));
+        }
+    }
+}
+
 // psi <- e^{i angle} e^{-i M tau} psi on a block. s is the series for |tau| (the bound of M without its unit row).
 inline void factor_block(int p, const Used& use, const Rows& c, const Series& s, double tau, double angle, Spinor& z) {
     const int D = 1 << p;
-    Exact b1{}, b2{};  // b_{k+1} and b_{k+2} of the recurrence that sums the series from its end
+    Exact room[3];  // b_k, b_{k+1} and b_{k+2} of the recurrence that sums the series from its end; they change places
+    Exact *b = &room[0], *b1 = &room[1], *b2 = &room[2];
+    for (int i = 0; i < D; ++i) {
+        for (int e = 0; e < kBlock; ++e) {
+            b1->hi.re[i][e] = b1->hi.im[i][e] = b1->lo.re[i][e] = b1->lo.im[i][e] = 0.0;
+            b2->hi.re[i][e] = b2->hi.im[i][e] = b2->lo.re[i][e] = b2->lo.im[i][e] = 0.0;
+        }
+    }
     if (s.terms > 0) {
         Matrix m;
+        bool real[kMaxD][kMaxD], imag[kMaxD][kMaxD];  // a matrix of the table has entries of one sort: zeros are not added
         matrix_of(p, use, 1, c, m);
         for (int f = 0; f < m.n; ++f) {
             for (int i = 0; i < D; ++i) {
@@ -265,46 +322,150 @@ inline void factor_block(int p, const Used& use, const Rows& c, const Series& s,
                     m.re[f][i][e] *= tau / s.reach;
                     m.im[f][i][e] *= tau / s.reach;
                 }
+                real[f][i] = any(m.re[f][i]), imag[f][i] = any(m.im[f][i]);
             }
         }
         for (int k = s.terms; k >= 0; --k) {  // b_k = c_k z - 2 i X b_{k+1} + b_{k+2}, and the sum is c_0 z - i X b_1 + b_2
             const double twice = k > 0 ? 2.0 : 1.0;
-            Exact b;
             for (int i = 0; i < D; ++i) {
-                double *const re = b.hi.re[i], *const im = b.hi.im[i], *const rl = b.lo.re[i], *const il = b.lo.im[i];
-                for (int e = 0; e < kBlock; ++e) {
-                    re[e] = b2.hi.re[i][e], rl[e] = b2.lo.re[i][e];
-                    im[e] = b2.hi.im[i][e], il[e] = b2.lo.im[i][e];
-                    add_product(re[e], rl[e], z.re[i][e], s.c[k].hi, s.c[k].lo);
-                    add_product(im[e], il[e], z.im[i][e], s.c[k].hi, s.c[k].lo);
-                }
+                double *const re = b->hi.re[i], *const im = b->hi.im[i], *const rl = b->lo.re[i], *const il = b->lo.im[i];
+                add_scaled(re, rl, b2->hi.re[i], b2->lo.re[i], z.re[i], s.c[k]);
+                add_scaled(im, il, b2->hi.im[i], b2->lo.im[i], z.im[i], s.c[k]);
                 for (int f = 0; f < m.n; ++f) {
                     const int j = i ^ m.flip[f];
-                    const double *const xr = m.re[f][i], *const xi = m.im[f][i];
-                    const double *const br = b1.hi.re[j], *const bi = b1.hi.im[j], *const cr = b1.lo.re[j], *const ci = b1.lo.im[j];
-                    for (int e = 0; e < kBlock; ++e) {
-                        add_product(re[e], rl[e], twice * xr[e], bi[e], ci[e]);
-                        add_product(re[e], rl[e], twice * xi[e], br[e], cr[e]);
-                        add_product(im[e], il[e], -twice * xr[e], br[e], cr[e]);
-                        add_product(im[e], il[e], twice * xi[e], bi[e], ci[e]);
+                    if (real[f][i]) {
+                        add_block(re, rl, twice, m.re[f][i], b1->hi.im[j], b1->lo.im[j]);
+                        add_block(im, il, -twice, m.re[f][i], b1->hi.re[j], b1->lo.re[j]);
+                    }
+                    if (imag[f][i]) {
+                        add_block(re, rl, twice, m.im[f][i], b1->hi.re[j], b1->lo.re[j]);
+                        add_block(im, il, twice, m.im[f][i], b1->hi.im[j], b1->lo.im[j]);
                     }
                 }
             }
+            Exact* const free = b2;
             b2 = b1;
             b1 = b;
+            b = free;
         }
     } else {
-        b1.hi = z;
-    }
-    // The part on the unit row is a phase, and a loss. It joins last, and the product is rounded once.
-    for (int e = 0; e < kBlock; ++e) {
-        const Unit w = scaled(unit(expi(angle - c.re[0][e] * tau)), c.im[0][e] * tau);
         for (int i = 0; i < D; ++i) {
-            const double x = b1.hi.re[i][e], y = b1.hi.im[i][e], xl = b1.lo.re[i][e], yl = b1.lo.im[i][e];
-            z.re[i][e] = round_once(x, w.w.re, -y, w.w.im, x * w.lo.re - y * w.lo.im + (xl * w.w.re - yl * w.w.im));
-            z.im[i][e] = round_once(y, w.w.re, x, w.w.im, x * w.lo.im + y * w.lo.re + (yl * w.w.re + xl * w.w.im));
+            for (int e = 0; e < kBlock; ++e) {
+                b1->hi.re[i][e] = z.re[i][e], b1->hi.im[i][e] = z.im[i][e];
+            }
         }
     }
+    join(p, c, tau, angle, *b1, z);
+}
+
+// The second body, without a series. The rows beyond the unit fall into sets: rows of two sets commute, so the factor is
+// a product, one of each set; within a set all rows anticommute pair by pair and have real coefficients, so the square
+// of its matrix is a number, r^2 = the sum of the squares of the coefficients, and
+//
+//   e^{-i M tau} = cos(r tau) - i M sin(r tau) / r.
+//
+// So it is without such rows, with one, with the Dirac operator of any number of particles, with every matrix of two
+// lines and with every diagonal one.
+struct Sets {
+    int n, of[kMaxQ];  // of[u]: the set of the row use.row[u]
+};
+// False if the rows do not fall so.
+inline bool sets_make(int p, const Used& use, Sets& s) {
+    bool all = true;
+    s.n = 0;
+    for (int u = 1; u < use.n; ++u) {
+        const Row a = row_make(p, use.row[u]);
+        bool anti[kMaxQ];
+        s.of[u] = s.n;
+        for (int v = u - 1; v > 0; --v) {
+            const Row b = row_make(p, use.row[v]);
+            anti[v] = odd(a.flip & b.sign) != odd(a.sign & b.flip);
+            s.of[u] = anti[v] ? s.of[v] : s.of[u];
+        }
+        for (int v = 1; v < u; ++v) {
+            all = all && anti[v] == (s.of[v] == s.of[u]);
+        }
+        s.n += s.of[u] == s.n ? 1 : 0;
+    }
+    return all;
+}
+inline bool real(const Used& use, const Rows& c) {
+    bool all = true;
+    for (int u = 1; u < use.n; ++u) {
+        for (int e = 0; e < kBlock; ++e) {
+            all = all && c.im[use.row[u]][e] == 0.0;
+        }
+    }
+    return all;
+}
+// b <- e^{-i M tau} b for the rows of one set. cos and sin are those of a rounded angle; what brings the whole to a
+// unitary matrix, to 1e-32, is found as `unit` finds it for a phase. False if the square of a coefficient is beyond the
+// numbers there are.
+inline bool set_turn(int p, const Used& use, const Sets& s, int set, const Rows& c, double tau, Exact& b) {
+    const int D = 1 << p;
+    bool finite = true;
+    double cs[kBlock], sn[kBlock], rest[kBlock];  // cos, sin / r, and the share that both lack
+    for (int e = 0; e < kBlock; ++e) {
+        Two rr{0.0, 0.0};
+        for (int u = 1; u < use.n; ++u) {
+            const double a = s.of[u] == set ? c.re[use.row[u]][e] : 0.0;
+            rr = rr + two_product(a, a);
+        }
+        const double r = std::sqrt(rr.hi);
+        const cplx w = expi(r * tau);
+        finite = finite && std::isfinite(r);
+        cs[e] = w.re;
+        sn[e] = r > 0.0 ? w.im / r : tau;
+        rest[e] = -0.5 * (two_product(cs[e], cs[e]) - Two{1.0, 0.0} + two_product(sn[e], sn[e]) * rr).hi;
+    }
+    Exact a;
+    for (int i = 0; i < D; ++i) {
+        for (int e = 0; e < kBlock; ++e) {
+            const double re = b.hi.re[i][e], im = b.hi.im[i][e], rl = b.lo.re[i][e], il = b.lo.im[i][e];
+            const Two x = two_product(cs[e], re), y = two_product(cs[e], im);
+            a.hi.re[i][e] = re, a.hi.im[i][e] = im, a.lo.re[i][e] = rl, a.lo.im[i][e] = il;
+            b.hi.re[i][e] = x.hi, b.lo.re[i][e] = x.lo + (rest[e] * x.hi + cs[e] * rl);
+            b.hi.im[i][e] = y.hi, b.lo.im[i][e] = y.lo + (rest[e] * y.hi + cs[e] * il);
+        }
+    }
+    for (int u = 1; u < use.n; ++u) {
+        const Row r = row_make(p, use.row[u]);
+        double x[kBlock], x_lo[kBlock];
+        for (int e = 0; e < kBlock; ++e) {
+            const Two t = two_product(sn[e], c.re[use.row[u]][e]);
+            x[e] = t.hi, x_lo[e] = t.lo + rest[e] * t.hi;
+        }
+        for (int i = 0; s.of[u] == set && any(x) && i < D; ++i) {
+            const int j = i ^ r.flip;
+            const cplx g = cplx{0.0, -1.0} * row_entry(r, i);  // 1, -1, i or -i
+            const bool turned = g.re == 0.0;
+            const double *const vr = turned ? a.hi.im[j] : a.hi.re[j], *const vi = turned ? a.hi.re[j] : a.hi.im[j];
+            const double *const lr = turned ? a.lo.im[j] : a.lo.re[j], *const li = turned ? a.lo.re[j] : a.lo.im[j];
+            const double gr = turned ? -g.im : g.re, gi = turned ? g.im : g.re;
+            for (int e = 0; e < kBlock; ++e) {
+                add_product(b.hi.re[i][e], b.lo.re[i][e], gr * vr[e], x[e], x_lo[e]);
+                add_product(b.hi.im[i][e], b.lo.im[i][e], gi * vi[e], x[e], x_lo[e]);
+                b.lo.re[i][e] += gr * lr[e] * x[e];
+                b.lo.im[i][e] += gi * li[e] * x[e];
+            }
+        }
+    }
+    return finite;
+}
+inline bool factor_closed(int p, const Used& use, const Sets& s, const Rows& c, double tau, double angle, Spinor& z) {
+    Exact b;
+    for (int i = 0; i < 1 << p; ++i) {
+        for (int e = 0; e < kBlock; ++e) {
+            b.hi.re[i][e] = z.re[i][e], b.hi.im[i][e] = z.im[i][e];
+            b.lo.re[i][e] = b.lo.im[i][e] = 0.0;
+        }
+    }
+    bool finite = true;
+    for (int set = 0; set < s.n; ++set) {
+        finite = set_turn(p, use, s, set, c, tau, b) && finite;
+    }
+    join(p, c, tau, angle, b, z);
+    return finite;
 }
 
 }  // namespace kernel

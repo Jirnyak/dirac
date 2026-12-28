@@ -1,0 +1,49 @@
+ring_current.cfg; program still = filter tau=1.5 passes=2 dt=DT |# The runs of tools/suite.txt in the language of the kernel, for tools/against.sh: name | files and lines, one after another | 1e-9 | rounding
+# with ; between them | the most a column may differ from src/ | why it does.
+#
+# against.sh writes LINE, a file of lines that several runs share, and LAWS, a folder with the laws of time that
+# src/ has as formulas, as numbers; DT is the step that src/ takes, and every run is given it. The limits are
+# measured numbers with a little room. The reasons were tried: on a grid twice to four times as fine and in a box twice to
+# four times as large (free, moving, klein, well, the two moving fields, the tube, the run without mass) the
+# same runs agree to 5e-13 or better, the filtered ring to 2e-10. The reasons:
+# The problems on a line lie along the third axis there, as in src/.
+#   rounding   the two programs do the same and round differently
+#   wave       the shortest wave of the grid has its own energy here, and none in src/; the grid is coarse enough to hold it
+#   seam       a mean position or width: src/ takes it the shortest way round from the packet and halves the cell opposite to
+#              it, the column here is < x > itself
+free | free.cfg; axes=3; n = 1 1 1024 | 5e-8 | seam
+moving | moving.cfg; axes=3; n = 1 1 1024 | 2e-4 | seam
+barrier | barrier.cfg; axes=3; n = 1 1 1024; span=2; rows=20 | 1e-9 | rounding
+barrier_at_the_step_of_the_rule | barrier.cfg; axes=3; n = 1 1 1024; span=0.05; rows=5 | 1e-9 | rounding
+barrier_schroedinger | barrier.cfg; axes=3; n = 1 1 1024; schroedinger.cfg; D = slab w=0.15 len=37 n3=1 x3=21.5; detector.cfg; span=2; rows=20 | 1e-9 | rounding
+square | square.cfg; axes=3; n = 1 1 1024; span=2; rows=20 | 1e-9 | rounding
+square_schroedinger | square.cfg; axes=3; n = 1 1 1024; schroedinger.cfg; span=2; rows=20 | 1e-9 | rounding
+fast | fast.cfg; axes=3; n = 1 1 1024 | 1e-9 | rounding
+fast_schroedinger | fast.cfg; axes=3; n = 1 1 1024; schroedinger.cfg | 1e-9 | rounding
+fast_barrier | fast_barrier.cfg; axes=3; n = 1 1 4096 | 1e-9 | rounding
+klein | klein.cfg; axes=3; n = 1 1 8192; span=0.01; rows=20 | 1e-7 | wave
+wall | wall.cfg; axes=3; n = 1 1 8192; span=0.01; rows=20 | 1e-9 | wave
+absorber | absorber.cfg; axes=3; n = 1 1 1024; span=12; rows=24 | 1e-7 | seam
+absorber_schroedinger | absorber.cfg; axes=3; n = 1 1 1024; schroedinger.cfg; span=12; rows=24 | 1e-7 | seam
+moving_barrier | moving_barrier.cfg; axes=3; n = 1 1 1024; schroedinger.cfg; span=12; rows=60 | 5e-9 | seam
+moving_barrier_dirac | moving_barrier.cfg; axes=3; n = 1 1 1024; span=1; rows=10 | 1e-9 | rounding
+two_packets | two_packets.cfg; axes=3; n = 1 1 1024 | 1e-9 | rounding
+zitterbewegung | zitterbewegung.cfg; axes=3; n = 1 1 1024 | 1e-9 | rounding
+well | well.cfg | 1e-3 | wave, seam
+well_spin_in_the_plane | well.cfg; packet.on = V,B1 | 1e-3 | wave, seam
+flyby | flyby.cfg; span=0.6; rows=6 | 1e-5 | wave, seam
+ring_core | ring_core.cfg; span=0.2; rows=20 | 1e-9 | rounding
+ring_current | ring_current.cfg; program still = filter tau=1.5 passes=2 dt=DT | 1e-9 | rounding
+helix_spin | helix_spin.cfg; span=0.4; rows=4 | 2e-7 | wave, seam
+ring_in_a_well_filtered | ring_current.cfg; n = 32; c=5; packet.w = 0.5656854249492381; program still = filter tau=0.5 passes=1 dt=DT; D = slab w=1 len=4 n1=1 x1=4; detector.cfg; span=0.05; rows=2 | 1e-3 | wave, seam
+well_schroedinger_2d | dirac.cfg; orbital.cfg; schroedinger.cfg; n = 32 32 1; L = 16 16 1; packet = gauss w=2.1213203435596424 k1=1 on=V,B1:i; well = gauss height=-9 w=1; psi = packet; H = electron + well; D = slab w=1 len=4 n1=1 x1=4; detector.cfg; span=0.05; rows=2 | 2e-6 | wave, seam
+four_amplitudes | dirac.cfg; c=10; n = 1 1 64; L = 1 1 40; packet = gauss w3=2.1213203435596424 on=V:1,B1:-0.5i,B0:0.25+0.5i; hill = gauss w3=1; psi = packet; H = electron + hill; span=0.1; rows=2 | 1e-9 | wave
+scalar_that_moves_and_absorber | dirac.cfg; LINE; hill = gauss height=2 w3=1 on=S; hill.x3 = 0:3 0.2:2.8; edge = slab w=2 len=6 n3=1 x3=20; H = electron + hill - i edge; span=0.2; rows=2 | 1e-7 | wave, seam
+slab_that_moves_and_rises | dirac.cfg; LINE; hill = slab w=1 len=4 n3=1; hill.x3 = 0:5 0.2:4.8; hill.height = @LAWS/ramp; H = electron + hill; span=0.2; rows=2 | 2e-7 | wave, seam, law
+tube_3d_with_a_scalar_hill | dirac.cfg; orbital3.cfg; c=10; n = 16 16 32; L = 8 8 16; packet = gauss w=1.1313708498984762 w3=1.4142135623730951 k2=0.3 k3=1 x1=1 on=V,B1; tube = gauss height=-3 w=1,1 x=1,0; hill = gauss height=0.5 w=1 on=S; psi = free packet; H = electron + tube + hill; D = slab w=1 len=4 n3=1 x3=4; detector.cfg; span=0.5; rows=5 | 2e-2 | wave, seam
+pulse_and_breathing_width | dirac.cfg; LINE; n = 1 1 256; hill = gauss; hill.height = @LAWS/pulse; hill.w3 = @LAWS/breath; H = electron + hill; span=0.2; rows=40 | 1e-9 | rounding
+pulse_between_two_rows | dirac.cfg; LINE; n = 1 1 256; hill = gauss w3=1; hill.height = @LAWS/short_pulse; H = electron + hill; span=0.2; rows=2 | 1e-9 | rounding
+law_on_the_second_term | dirac.cfg; LINE; n = 1 1 256; hill = gauss height=0.5 w3=1 x3=4; step_ = slab w=1 len=2 n3=1; step_.x3 = 0:-4 0.5:-3; H = electron + hill + step_; span=0.5; rows=5 | 1e-9 | rounding
+two_laws_on_one_parameter | dirac.cfg; LINE; n = 1 1 256; hill = gauss w3=1; hill.x3 = @LAWS/swing; H = electron + hill; span=0.5; rows=5 | 1e-9 | rounding
+other_units | dirac.cfg; hbar=0.7; m=1.3; n = 1 1 256; L = 1 1 40; schroedinger.cfg; packet = gauss w3=2.1213203435596424 k3=2; hill = gauss w3=1 x3=4; psi = packet; H = electron + hill; D = slab w=0.4 len=10 n3=1 x3=10; detector.cfg; column inflow = -2.857142857142857i D eps; span=3; rows=6 | 1e-9 | rounding
+no_mass_at_an_angle | dirac.cfg; orbital.cfg; m=0; c=1; n = 64 64 1; L = 32 32 1; packet = gauss w=2.8284271247461903 k1=2.5 k2=1 x1=-8 x2=-3; hill = slab height=2 w=1 len=2 n1=1; psi = free packet; H = electron + hill; D = slab w=1 len=12 n1=1 x1=8; detector.cfg; span=14; rows=2 | 1e-3 | wave, seam

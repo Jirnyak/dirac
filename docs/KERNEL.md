@@ -1,7 +1,7 @@
 # The kernel
 
 A draft that is still discussed. The kernel grows in kernel/, beside the core in src/ that
-judges it; what is built says so.
+judges it; what is built there says so.
 
 A small core that is trusted, and modules that are not. The core knows one table,
 one equation and one check. It holds the statement; anything may look for the
@@ -43,17 +43,17 @@ gamma5 = rho_1:
 The names are those of the Dirac equation; q stands in a name, the kernel knows
 energies. For another kinetic operator the rows are the same matrices with another
 meaning. A *function of a point* is pure: from the displacement to its centre and
-its parameters it gives complex coefficients on the rows it names. An operator is
+its parameters it gives complex coefficients on the rows it names. An operator is a
+sum of products of them, of r and of k in any order, the last one acting first, each
+as it is or its adjoint: P(r) Q(k), or B(k) Sigma B(k)^+. *(built)*
 
-    O = sum_s P_s(r) Q_s(k),      P_s and Q_s functions of a point.
+Out of the core go the numbers < psi_m | O | psi_n > and nothing else: a column is one
+of them; summed along some of the axes only it is a line or a map. *(built)*
 
-Out of the core go the numbers < psi_m | O | psi_n > and nothing else. A column is
-a formula of a few of them.
-
-*Reading.* psi is 2^p complex functions, and which ones is a choice. A *basis* is a
-function of the point k whose matrix B is unitary, with a name for every amplitude
-of B psi. It writes a packet, psi = B^+ w f, and reads a run; the step never sees
-it. The state is one and a basis only a way to write it: a run made wholly in
+*Reading.* psi is 2^p complex functions, and which ones is a choice. A *basis* is no
+notion of the kernel: it is a function of a point whose matrix B is unitary, a factor in a
+product like any other. It writes a packet, psi = B^+ w f, and reads a run, B^+ O B; the
+step never sees it. The state is one and a basis only a way to write it: a run made wholly in
 another basis and taken back is the same run. *(checked: 1e-13 inside Klein's step,
 1e-12 after 6000 steps in a well)* Numbers alone do not say which way they are
 written, so a packet names its basis, and there is no default. B = 1 names the signs of beta and Sigma_z: |psi_a|^2 is a quarter of the sum of
@@ -62,19 +62,18 @@ name the signs of the energy and of the mean spin. "An electron with its spin up
 is a word of that second basis and no notion of the kernel: where a field acts,
 its weight changes. The weights add up to one in every basis; the squares add up to
 |psi(k)|^2 at every k, and to the density at every r only where B does not depend on
-k. *(built for these two, one table for writing and reading; checked: 4e-16 of the
-peak over k, up to 0.18 over r inside Klein's step)*
+k. *(built, for any B; a run made wholly in the chiral basis is the same run to 1e-15)*
 
 **A3. Equation.** One, for every run:
 
     i hbar d(psi_n)/dt = [ eps_n(k) + phi_n(r, t) + F(r, t) ] psi_n
     F = sum_ab Gamma_a G_ab rho_b,      rho_b(r, t) = sum_m f_m psi_m^+ Gamma_b psi_m
 
-- **eps_n** the kinetic operator, a function of the point k: for Dirac m c^2 on
-  beta and c hbar (k - kappa) on alpha. The centre kappa may follow a law of time:
+- **eps_n** the kinetic operator, a sum of functions of the point k: for Dirac m c^2 on
+  beta - 1 and c hbar (k - kappa) on alpha. The centre kappa may follow a law of time:
   a uniform vector potential, the wave vector of a crystal.
-- **phi_n** the given fields, functions of the point r. A field names the functions it
-  acts on; if it names none, all. A coefficient may be complex:
+- **phi_n** the given fields, a sum of functions of the point r. A part of either names the
+  functions it acts on; if it names none, all. A part may be a product within one point. *(built)* A coefficient may be complex:
   V - iW takes the norm away where W > 0; the other sign, or an imaginary part on
   another row, makes it grow. There is no separate absorber and no refusal of gain.
 - **G** the force at a point, a table of real numbers, G_ab = G_ba. It has no index
@@ -106,18 +105,23 @@ in k, the local one at each point by itself. A table of numbers (a, b) orders th
 
 - Each sort of factor has a clock. A factor takes its terms, eps and phi alike, at the
   time the other sort has reached: it is then exact, and a table of any order keeps it.
-  *(built; orders 2 and 4 with a hill, a mass and kappa that all follow time)*
+  *(built; orders 2 and 4 with a hill, a mass and kappa that all follow time, given by
+  numbers so dense that their cubic is smooth within a step)*
 - With a force the local factor is the equation of one point, closed in the
-  matrix D = sum_n f_n psi_n psi_n^+ of that point: functions in the same fields
-  are turned by the same matrix. It is solved to rounding by a power series, the factor
+  matrices D = sum_n f_n psi_n psi_n^+ of that point, one for every set of functions in the
+  same fields: they are turned by the same matrix. It is solved to rounding by a power series, the factor
   cut until the last term is rounding: no transform, nothing that can fail to settle.
   *(checked at one point for p = 2, not in a run: 1e-14 up to a turn of 3 radians,
   at the price of the averaged field it replaces)*
 - The first factor of step n turns psi by n^2 radians more, the last takes them back: no
   step meets the numbers of another, so no state is rounded the same way every time.
 - A factor is a series carried to its end in values and corrections, about 1e-31, and
-  rounded once. Neither the end of the series nor its interval is a number chosen.
-  *(built; the norm of twenty-nine cases within 2.2 standard errors of a random walk)*
+  rounded once. *(built)* Where the rows in use fall into sets, those of one set
+  anticommuting pair by pair and those of two sets commuting, no series is needed: the
+  square of the matrix of a set is a number r^2, and its factor is cos(r tau) - i M sin(r tau) / r. The
+  digits of the rows say it, no equation is named; Dirac, Weyl, Pauli and any number of such
+  particles fall so. *(built; the two bodies against Taylor's series in twice the digits,
+  below one rounding; the norm of six cases within 2.1 standard errors of a random walk)*
 - The wave numbers of an axis are -n/2 to n/2 - 1 times 2 pi / L, without an exception.
 
 **A5. Check.** A program may look for its answer in any way. A *claim* is a
@@ -147,16 +151,19 @@ core prints the bound; `dt` is set by hand.
 | `advance(set, t, dt, n)` | n steps for the functions named; the others stand still |
 | `apply(i, a, b, O, j, t)` | psi_i <- a psi_i + b O psi_j; H is such an O |
 | `measure(O, i, j, t)` | < psi_i \| O \| psi_j >, a complex number |
-| `claim(P, dP/dt, t)` | the length of i hbar dP/dt - H P, the core's own judgement of an answer |
+| `claim(n, P, i hbar dP/dt, t)` | the length of i hbar dP/dt - H_n P over that of P, the core's own judgement of an answer |
 | `keep(file)` | the state to a file; a run begins from a file as from any initial state |
 
-A program calls these five and nothing else. *(built but for `keep`: a program that
-touches more does not compile)* Only the first two change psi: a window, a file, an
-analysis have no door that writes. The core computes what is written, physical or not;
+A program calls these five and nothing else, and leaves a state and the energy it claims for
+it; whoever ran it calls `claim`. *(built but for `keep`)* Only the first two change psi. Beside
+them stand two doors that only read, for the shell: a picture, psi_m^+ O psi_n kept along some
+axes, and all psi as numbers. The window looks at a second core, into which those numbers are
+put: it cannot touch the run. *(built)* The core computes what is written, physical or not;
 it refuses, with a reason, only what cannot be computed, a value that is not a number
 among it.
 
-Below them stand the doors of the machine, the only code that knows on what it runs:
+Below them stand the doors of the machine, the only code that knows on what it runs
+*(built for one thread, without cuts and copies)*:
 
     take(bytes per point)              memory
     loop(space, planes, n, f)          f writes at its own point only; space is r or k
@@ -173,32 +180,51 @@ Contraction of a product and a sum is off in every compiler.
 
 | kind | what it gives | serves as |
 |---|---|---|
-| function of a point | `(x or k, p) -> up to 4^p complex numbers`; names the rows it fills, or gives one number and the term names them | field, kinetic operator, region, basis, initial packet |
+| function of a point | `(x or k, p) -> up to 4^p complex numbers`; names the rows it fills, or gives one number and the line names them | field, kinetic operator, region, basis, initial packet |
 | program | doors in order and arithmetic on what they return; it ends in a claim | stationary states, spectra, self-consistency |
 
-A function of a point is pure and sees no door; a program adds no term to A3. All else
-is numbers in lines of the config: a *law* (t, value), a cubic through the four nearest,
-which names the term and the parameter it moves, a centre too; the table G; the step
-(a, b), whose order the core measures; a column. There is no language of formulas: where
-the numbers of a law come from is not the kernel's business, and arithmetic on measured
-numbers belongs to programs. A packet is a function of a point put to the constant
-(1, 0, .., 0), then a basis put to the packet.
+A function of a point is pure and sees no door; a program adds no term to A3. All else is
+lines of text. *(built)* A line gives a name to a number, to a law, a list (t, value) read as a
+cubic through the four nearest, or to a function put somewhere with its numbers; and one kind of
+phrase, the operator of A2, says all the rest:
 
-A **region** is a word that unfolds: a smooth D(r), 1 inside and 0 outside, and a
-rate gamma. It is the field -i gamma D on row V and the columns < D >, < D Sigma >,
-(2 / hbar) Im < D eps > (what comes in: no gradient, no velocity) and
-2 gamma < D > / hbar (what is caught). *(built: the detector, by the gradient;
-`absorb` is still a term of its own)*
+    packet = gauss w=2.12 k=1 x=-10          a name: a function, its width, wave vector, centre
+    hill   = gauss height=0.6 w=1.5
+    hill.x = 0:3 20:-17                      a number of it follows time
+
+    psi = free packet                        the state at the start, in the basis of the free solutions
+    H   = electron + hill - 3i edge          the equation; the last one catches what comes to the edge
+    column m3 = free B3 free'                the spin in the rest frame, at every row
+    column inflow = -2i D eps                what comes into the shape D, no gradient and no velocity
+    map rho = 1                              the same with its point left free
+
+A field, a kinetic operator, a region, an absorber, a basis, an equation are no notions of the
+shell: each is a name in a phrase. The names of the table (V, S, A1, B3) are lines of a file too.
+A later line of a name takes the place of the earlier one, so a problem changes its equation by one more file:
+
+    dirac barrier.cfg schroedinger.cfg       the same problem by the Schroedinger equation with spin
+
+and two particles are written as they are on paper, with no word of the kernel for the second one:
+
+    H = first + second + mass + force        kernel/configs/pair_on_a_line.cfg; three_on_a_line.cfg has three
+
+The number of axes is a number. What every axis has, a width, a centre, the points of the box, is
+given once for all of them or as a list: `dirac well.cfg axes=3` is the round well in space.
+
+There is no arithmetic on measured numbers in a line: a column is < O > itself, not divided by the
+norm, and a mean, a width, an angle belong to whoever reads it. Where the numbers of a law come
+from is not the kernel's business. A function of a point that is given by numbers on the grid,
+from a file, comes with rung 3: the map out, the field in and the state kept are one format.
 
 What a region has caught in all is a sum over time, and a program keeps it: the rate at
-every step, right to dt^2. *(checked: 3e-6 at the step of the run, 5 % of its time)* The
-core holds nothing but the psi_n and the number of the step.
+every step, right to dt^2. *(checked: 3e-6 at the step of the run, 5 % of its time)* A shape D that
+catches with the rate gamma takes away 2 gamma < D > / hbar, on its edge as well: what is in it
+changes by what comes in less 2 gamma < D D > / hbar. The core holds nothing but the psi_n and the
+number of the step.
 
-A **column** is a line of the config, not a module; with its point left free it is
-a map. One module is one file and one line of a list. x is the displacement from
+One module is one file and one line of a list. x is the displacement from
 the centre of the term, in r the shortest way round the box, in k the plain
-difference; every parameter states its unit. A field measured or made by another
-program is a function of the point that reads its grid from a file. A narrow
+difference. The author writes it for one point; the core calls it for a block of them. A narrow
 optimisation is a second body of a door, chosen by the rows in use and never by
 the name of an equation; it is admitted when it agrees with the first body, which
 stays as the reference. Columns nobody asked for are not computed.
@@ -209,13 +235,13 @@ put off (one reader). Five of them need a force, each at a point.
 
 ## 4. What holds it
 
-| law | held by |
+| law | to be held by |
 |---|---|
-| a module sees the language and nothing else | include wall; no `#define`, `extern`, `const_cast` |
+| a module sees the language and nothing else | `tools/walls.sh`: who may include what; no `#define`, `extern`, `static`, `const_cast` *(built)* |
 | a module runs on a card as well | the same file compiled for the device, no undefined name |
-| a module can be computed | a tool calls it at points of its own choice, k = 0 among them: finite, follows its units, no jump; a velocity given with a kinetic operator against the differences of that operator |
+| a module can be computed | a tool calls it at points of its own choice, k = 0 among them: finite, follows its units, its jumps printed; a velocity given with a kinetic operator against the differences of that operator |
 | a module is what was asked for | its ask |
-| the core does not change under a module | `tools/same.sh` |
+| the core does not change under a module | `tools/against.sh`, run by run against src/ *(built)* |
 | the core is right | a turned problem gives the turned run; exact laws and closed forms, the asks of its own rows; the second checker |
 
 An **ask** is one line, written before the module by somebody else: a column, its
@@ -226,16 +252,18 @@ modules, never both. An exact law (energy, norm) is no ask: it holds for the wro
 module too. An ask and a module that are wrong in the same way pass.
 
 Includes go down only: modules see the language; machine < core < shell see it too,
-and the shell joins modules to the core. The window hangs on the shell. Asks and
+and the shell joins modules to the core. The window hangs on the shell. *(built)* Asks and
 their tools live outside the core.
 
 ## 5. Passport
 
-Printed by every run, computed and not declared: the bound of A5, or its estimate;
-the weight at the edge of the band and at the seam of the box (signs, not proofs,
-that the grid is fine enough and the box large enough); the drift of norm and
-energy; the share of self-action; the density in the fullest cell (a force at a
-point depends on the spacing there); the fingerprint of modules and config.
+Printed by every run, computed and not declared: the weight on the shortest wave of the
+grid and at the seam of the box (signs, not proofs, that the grid is fine enough and the
+box large enough); the change of norm and energy; how far a law lies from the curve through
+every second of its numbers; the fingerprint of modules and config; for every program the
+residual of what it claims. *(built)* With rung 6 the bound of A5, or its estimate; with rung 7
+the share of self-action and the density in the fullest cell (a force at a point depends on
+the spacing there).
 
 ## 6. Ladder
 
@@ -245,10 +273,10 @@ reason named. Good solutions stay.
 | # | rung | closed when |
 |---|---|---|
 | 1 | the table of 4^p in r and k, complex; the step as a table; N functions; the doors; the level *(built)* | the factor against its series in extended precision for p = 0 to 3; no drift; five runs of src/ to rounding; orders 2 and 4; two levels found by a program and judged by the core; five spoilt cores seen |
-| 2 | the shell: configs, columns and maps, regions, the passport | every line of tools/suite.txt agrees with src/, each difference with its reason named; the pair and the three on a line posed without a line in the core |
+| 2 | the shell: configs, columns and maps, the passport; the window on it *(built)* | every line of tools/suite.txt agrees with src/, each difference with its reason named and tried (kernel/configs/suite.txt); the pair and the three on a line posed by a config alone |
 | 3 | the state in a file | n + n steps equal 2n bit for bit |
 | 4 | the second checker | both checkers judge a level alike, and see a spoilt core |
-| 5 | src/ goes | each of its good solutions is carried over or let go by name |
+| 5 | src/ goes, its window with it | each of its good solutions is carried over or let go by name; its last commit stays the judge of the later rungs |
 | 6 | the bound on a run | it is nowhere below the error where the answer is known (a resonance, a pulse, Klein's step); halving the step divides it by 2 to the order of the table, down to a floor that is printed |
 | 7 | the force at a point | functions mixed by a unitary matrix and then run are the run and then mixed; two functions under exchange against their closed form; Soler's soliton through every row; the order of the table is kept; no drift |
 | 8 | one card, then several | every cut of the grid gives the same bits; the runs agree within a bound named beforehand |

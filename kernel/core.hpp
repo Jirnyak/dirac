@@ -27,10 +27,23 @@ struct Box {
 Core* core_make(const Box& box, const char** why);
 void core_free(Core* c);
 
-// The equation. Each returns nullptr or the reason, and keeps a copy of what it is given.
-const char* pose_kinetic(Core& c, int n, const Term& eps);  // of function n
-// One more field. It acts on the functions named; if none is named, on all.
-const char* pose_field(Core& c, const Term& phi, int count = 0, const int* which = nullptr);
+// The equation: one more part of H, a product of functions of r alone or of k alone, which is a matrix at every point; the
+// parts of k are the kinetic operator, those of r the field. It acts on the functions named; if none is named, on all. Each
+// returns nullptr or the reason; the core keeps a copy.
+const char* pose(Core& c, const Product& part, int count = 0, const int* which = nullptr);
 const char* pose_step(Core& c, const Table& table);
+
+// The value of a law, with no question whether it holds.
+double law_at(const Law& l, double t);
+
+// For whoever looks. psi_i^+ (O psi_j), the real part, point by point of r or of k: along the axes with at[d] = kKeep,
+// the first running fastest, summed over those with kSum, at one point of the others. The numbers add up to < psi_i | O | psi_j >;
+// divided by the spacing of the axes that are kept they are a density. No psi is written.
+constexpr int kKeep = -1, kSum = -2;
+bool look(Core& c, const Operator& O, int i, int j, double t, Space space, const int at[kAxes], double* out);
+// All psi as numbers; returned are their bytes, and nullptr asks for these alone. state_in puts them into another core of
+// the same box, or into this one.
+long state_out(const Core& c, cplx* psi);
+void state_in(Core& c, const cplx* psi);
 
 }  // namespace kernel

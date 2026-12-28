@@ -1,13 +1,24 @@
 // The core: N wave functions, one equation, one step.
 //
-//   i hbar d(psi_n)/dt = [ eps_n(k) + phi_n(r, t) ] psi_n
+//   i hbar d(psi_n)/dt = [ eps_n(k, t) + phi_n(r, t) ] psi_n
 //
-// It knows no physics but this line. What eps and phi are, and what is measured, comes in as terms.
+// It knows no physics but this line. What eps and phi are, and what is measured, comes in as functions of a point: those of
+// k add up to eps, those of r to phi.
 
 #include "core.hpp"
 #include "machine.hpp"
 
+#include <cstddef>
+
 namespace kernel {
+
+// A part of the equation: a number and up to kMaxFactors functions of one sort of point, multiplied.
+struct Part {
+    Space space;
+    cplx by;
+    int n;
+    Term f[kMaxFactors];
+};
 
 struct Core {
     Grid g;
@@ -16,11 +27,10 @@ struct Core {
     double hbar;
     Table table;
     long step;  // steps made since the beginning: with the psi it holds the run
-    bool kinetic[kMaxSet];
-    Term eps[kMaxSet];
-    int fields;
-    Term field[kMaxTerms];
-    bool acts[kMaxTerms][kMaxSet];  // field, function
+    bool over;  // a step was broken off: a function stands at no moment
+    int parts;
+    Part part[kMaxTerms];
+    bool acts[kMaxTerms][kMaxSet];  // part, function
     cplx* psi;          // [function][component][point]
     cplx *work, *more;  // [component][point]
     Series series;
@@ -33,6 +43,8 @@ int components(const Core& c) { return 1 << c.p; }
 long size(const Core& c) { return components(c) * c.g.N; }
 cplx* function(const Core& c, int n) { return c.psi + n * size(c); }
 
+constexpr char kNone[] = "the wave function is not a number at some point";
+
 bool refuse(Core& c, const char* why) {
     c.why = why;
     return false;
@@ -40,34 +52,14 @@ bool refuse(Core& c, const char* why) {
 
 // ------------------------------------------------------------- terms
 
-double law_at(const Law& l, double t) {
-    int lo = 0, hi = l.n - 1;
-    while (hi - lo > 1) {
-        const int mid = (lo + hi) / 2;
-        (l.t[mid] <= t ? lo : hi) = mid;
-    }
-    const int m = l.n < 4 ? l.n : 4;
-    const int a = lo < 1 ? 0 : lo - 1 > l.n - m ? l.n - m : lo - 1;
-    double sum = 0.0;
-    for (int i = a; i < a + m; ++i) {
-        double v = l.v[i];
-        for (int j = a; j < a + m; ++j) {
-            v *= j != i ? (t - l.t[j]) / (l.t[i] - l.t[j]) : 1.0;
-        }
-        sum += v;
-    }
-    return sum;
-}
 
 const char* term_check(const Core& c, const Term& t) {
-    for (int k = 0; k < t.rows; ++k) {
-        if (t.row[k] >= 1 << (2 * c.p)) {
-            return "a term names a row that the matrices of this run do not have";
-        }
+    if (t.p != c.p) {
+        return "a term is made of other matrices than this run";
     }
     for (int l = 0; l < t.laws; ++l) {
         const Law& law = t.law[l];
-        if (law.n < 1 || law.par < 0 || law.par >= kMaxPar + kAxes) {
+        if (law.n < 1 || law.par < 0 || law.par >= kMaxPar + kAxes || (law.par >= words(t.f->par) && law.par < kMaxPar)) {
             return "a law needs a number at least, and a parameter that is there";
         }
         for (int i = 1; i < law.n; ++i) {
@@ -75,80 +67,142 @@ const char* term_check(const Core& c, const Term& t) {
                 return "the moments of a law have to grow";
             }
         }
+        for (int k = 0; k < l; ++k) {
+            if (t.law[k].par == law.par) {
+                return "two laws move one parameter";
+            }
+        }
     }
     return nullptr;
 }
+// A moment is a few products and sums of numbers of its size, and may miss the end of a law by their rounding.
 bool law_holds(const Term& t, double from, double to) {
+    const double slack = 0x1p-50 * (std::fabs(from) + std::fabs(to));
     bool ok = true;
     for (int l = 0; l < t.laws; ++l) {
-        ok = ok && t.law[l].t[0] <= from && to <= t.law[l].t[t.law[l].n - 1];
+        ok = ok && t.law[l].t[0] <= from + slack && to - slack <= t.law[l].t[t.law[l].n - 1];
     }
     return ok;
 }
 
-// The fields that act on function n.
-int fields_of(const Core& c, int n, const Term* list[kMaxTerms]) {
+// The parts of eps (space kK) or of phi (kR) of function n.
+int parts_of(const Core& c, int n, Space space, const Part* list[kMaxTerms]) {
     int count = 0;
-    for (int k = 0; k < c.fields; ++k) {
-        if (c.acts[k][n]) {
-            list[count++] = &c.field[k];
+    for (int k = 0; k < c.parts; ++k) {
+        if (c.acts[k][n] && c.part[k].space == space) {
+            list[count++] = &c.part[k];
         }
     }
     return count;
 }
 
-// Some terms with the parameters of one moment, and the rows of the table that they use, the unit row first.
+// Some parts with the parameters of one moment, and the rows of the table that they use, the unit row first.
 struct Moment {
-    Space space;
     int n;
-    Term t[kMaxTerms];
+    Part s[kMaxTerms];
     Used use;
 };
-void moment_make(Moment& s, Space space, int n, const Term* const* term, double t) {
-    s.space = space;
-    s.n = n;
-    s.use = Used{1, {0}};
+void moment_make(const Core& c, Moment& m, int n, const Part* const* part, double t) {
+    m.n = n;
+    m.use = Used{1, {0}};
     bool in[kMaxQ] = {true};
     for (int i = 0; i < n; ++i) {
-        s.t[i] = *term[i];
-        for (int l = 0; l < s.t[i].laws; ++l) {
-            const Law& law = s.t[i].law[l];
-            (law.par < kMaxPar ? s.t[i].par[law.par] : s.t[i].centre[law.par - kMaxPar]) = law_at(law, t);
+        Part& s = m.s[i];
+        std::memcpy(&s, part[i], offsetof(Part, f) + static_cast<std::size_t>(part[i]->n) * sizeof(Term));
+        bool now[kMaxQ] = {true};  // rows of the product of what stands before
+        for (int k = 0; k < s.n; ++k) {
+            Term& f = s.f[k];
+            for (int l = 0; l < f.laws; ++l) {
+                (f.law[l].par < kMaxPar ? f.par[f.law[l].par] : f.centre[f.law[l].par - kMaxPar]) = law_at(f.law[l], t);
+            }
+            bool next[kMaxQ] = {};
+            for (int a = 0; a < 1 << (2 * c.p); ++a) {
+                for (int q = 0; now[a] && q < f.rows; ++q) {
+                    next[a ^ f.row[q]] = true;
+                }
+            }
+            std::memcpy(now, next, sizeof now);
         }
-        for (int k = 0; k < s.t[i].rows; ++k) {
-            const int a = s.t[i].row[k];
-            if (!in[a]) {
+        for (int a = 0; a < 1 << (2 * c.p); ++a) {
+            if (now[a] && !in[a]) {
                 in[a] = true;
-                s.use.row[s.use.n++] = a;
+                m.use.row[m.use.n++] = a;
             }
         }
     }
 }
-// Their coefficients at the points of a block. False if one is not a number.
-bool rows_at(const Grid& g, const Moment& s, long i, Rows& c) {
-    for (int u = 0; u < s.use.n; ++u) {
-        std::memset(c.re[s.use.row[u]], 0, sizeof c.re[0]);
-        std::memset(c.im[s.use.row[u]], 0, sizeof c.im[0]);
-    }
-    for (int k = 0; k < s.n; ++k) {
-        const Term& t = s.t[k];
-        const int next = t.f->rows[0] == '\0' ? 0 : 1;  // one number for all its rows, or a number for each
+// What a function gives at the points of a block for its rows, times their numbers.
+void term_at(const Grid& g, const Term& t, long i, cplx v[kMaxFill][kBlock]) {
+    double x[kAxes][kBlock];
+    cplx one[kMaxFill][kBlock];
+    const int next = t.f->rows[0] == '\0' ? 0 : 1;  // one number for all its rows, or a number for each
+    place(g, t.space == kK ? kK : kR, i, t.centre, x);
+    t.f->at(x, t.par, one);
+    for (int q = 0; q < t.rows; ++q) {
         for (int e = 0; e < kBlock; ++e) {
-            double x[kAxes];
-            cplx v[kMaxFill];
-            place(g, s.space, i + e, t.centre, x);
-            t.f->at(x, t.par, v);
-            for (int q = 0; q < t.rows; ++q) {
-                const cplx z = t.on[q] * v[q * next];
-                c.re[t.row[q]][e] += z.re;
-                c.im[t.row[q]][e] += z.im;
+            const cplx z = t.on[q] * one[q * next][e];
+            v[q][e] = t.adjoint ? conj(z) : z;  // the matrices of the table are their own adjoints
+        }
+    }
+}
+// all <- all times the function, over all rows of the table; `more` is room.
+void term_times(const Core& c, const Term& t, const cplx v[kMaxFill][kBlock], cplx all[kMaxQ][kBlock], cplx more[kMaxQ][kBlock]) {
+    const cplx power[4] = {{1.0, 0.0}, {0.0, 1.0}, {-1.0, 0.0}, {0.0, -1.0}};
+    const int Q = 1 << (2 * c.p);
+    std::memset(more, 0, static_cast<std::size_t>(Q) * sizeof more[0]);
+    for (int a = 0; a < Q; ++a) {
+        for (int q = 0; q < t.rows; ++q) {
+            const int to = a ^ t.row[q];
+            const cplx by = power[row_turn(c.p, a, t.row[q])];
+            for (int e = 0; e < kBlock; ++e) {
+                more[to][e] = more[to][e] + by * (all[a][e] * v[q][e]);
+            }
+        }
+    }
+    std::memcpy(all, more, static_cast<std::size_t>(Q) * sizeof all[0]);
+}
+// The coefficients of the sum of the parts at the points of a block. False if one is not a number.
+bool rows_at(const Core& c, const Moment& m, long i, Rows& r) {
+    for (int u = 0; u < m.use.n; ++u) {
+        std::memset(r.re[m.use.row[u]], 0, sizeof r.re[0]);
+        std::memset(r.im[m.use.row[u]], 0, sizeof r.im[0]);
+    }
+    cplx v[kMaxFill][kBlock];
+    for (int k = 0; k < m.n; ++k) {
+        const Part& s = m.s[k];
+        if (s.n == 1) {  // most parts: its rows and no others
+            term_at(c.g, s.f[0], i, v);
+            for (int q = 0; q < s.f[0].rows; ++q) {
+                const int a = s.f[0].row[q];
+                for (int e = 0; e < kBlock; ++e) {
+                    const cplx z = s.by * v[q][e];
+                    r.re[a][e] += z.re;
+                    r.im[a][e] += z.im;
+                }
+            }
+            continue;
+        }
+        cplx all[kMaxQ][kBlock], more[kMaxQ][kBlock];
+        std::memset(all, 0, (static_cast<std::size_t>(1) << (2 * c.p)) * sizeof all[0]);
+        for (int e = 0; e < kBlock; ++e) {
+            all[0][e] = s.by;
+        }
+        for (int j = 0; j < s.n; ++j) {
+            term_at(c.g, s.f[j], i, v);
+            term_times(c, s.f[j], v, all, more);
+        }
+        for (int u = 0; u < m.use.n; ++u) {
+            const int a = m.use.row[u];
+            for (int e = 0; e < kBlock; ++e) {
+                r.re[a][e] += all[a][e].re;
+                r.im[a][e] += all[a][e].im;
             }
         }
     }
     bool finite = true;
-    for (int u = 0; u < s.use.n; ++u) {
+    for (int u = 0; u < m.use.n; ++u) {
         for (int e = 0; e < kBlock; ++e) {
-            finite = finite && std::isfinite(c.re[s.use.row[u]][e]) && std::isfinite(c.im[s.use.row[u]][e]);
+            finite = finite && std::isfinite(r.re[m.use.row[u]][e]) && std::isfinite(r.im[m.use.row[u]][e]);
         }
     }
     return finite;
@@ -177,46 +231,86 @@ void transform_all(const Core& c, cplx* f, bool back) {
 
 // ------------------------------------------------------------- the two things done with a matrix at every point
 
-// f <- e^{i angle} e^{-i M dt / hbar} f.
+// Zero, and not a number as soon as one number of the block is none.
+double nothing(int components, const Spinor& z) {
+    double sum = 0.0;
+    for (int a = 0; a < components; ++a) {
+        for (int e = 0; e < kBlock; ++e) {
+            sum += 0.0 * z.re[a][e] + 0.0 * z.im[a][e];
+        }
+    }
+    return sum;
+}
+
+// f <- e^{i angle} e^{-i M dt / hbar} f. Where the rows allow it a block is done at once; the others wait for the bound of
+// all of them, and for the series that it asks for.
 bool factor(Core& c, cplx* f, const Moment& s, double dt, double angle) {
     const double tau = dt / c.hbar;
-    double reach = 0.0;
-    bool finite = true;
+    Sets sets;
+    const bool closed = sets_make(c.p, s.use, sets);
+    double reach = 0.0, grow = 0.0;  // of the matrix without its unit row, and of the part of it that is not hermitian
+    double nought = 0.0;
+    bool finite = true, wait = false;
     loop(c.g.N, [&](long i) {
         Rows rows;
+        finite = rows_at(c, s, i, rows) && finite;
+        if (closed && real(s.use, rows)) {
+            Spinor z;
+            spinor_get(c, f, i, z);
+            finite = factor_closed(c.p, s.use, sets, rows, tau, angle, z) && finite;
+            spinor_put(c, f, i, z);
+            nought += nothing(components(c), z);
+            return;
+        }
         Matrix m;
-        finite = rows_at(c.g, s, i, rows) && finite;
+        wait = true;
         matrix_of(c.p, s.use, 1, rows, m);
         reach = std::fmax(reach, matrix_reach(c.p, m));
+        for (int e = 0; e < kBlock; ++e) {
+            double sum = 0.0;
+            for (int u = 1; u < s.use.n; ++u) {
+                sum += std::fabs(rows.im[s.use.row[u]][e]);
+            }
+            grow = std::fmax(grow, sum);
+        }
     });
     if (!finite || !std::isfinite(reach * tau)) {
         return refuse(c, "a term is not a number at some point");
     }
-    if (!series_make(c.series, reach * std::fabs(tau))) {
+    // Where the matrix is not hermitian the terms of the series grow as e^{sqrt(reach grow) tau} before they cancel: the
+    // factor is cut so that they do not.
+    const double parts = 1.0 + std::floor(std::sqrt(reach * grow) * std::fabs(tau)), piece = tau / parts;
+    if (wait && (!(parts < 0x1p31) || !series_make(c.series, reach * std::fabs(piece)))) {
         return refuse(c, "out of memory: the step is too long for the energies of this run");
     }
-    loop(c.g.N, [&](long i) {
+    loop(wait ? c.g.N : 0, [&](long i) {
         Rows rows;
         Spinor z;
-        rows_at(c.g, s, i, rows);
+        rows_at(c, s, i, rows);
+        if (closed && real(s.use, rows)) {
+            return;
+        }
         spinor_get(c, f, i, z);
-        factor_block(c.p, s.use, rows, c.series, tau, angle, z);
+        for (double q = 0.0; q < parts; q += 1.0) {
+            factor_block(c.p, s.use, rows, c.series, piece, q == 0.0 ? angle : 0.0, z);
+        }
         spinor_put(c, f, i, z);
+        nought += nothing(components(c), z);
     });
-    return true;
+    return nought == 0.0 || refuse(c, kNone);
 }
 
 // f <- M f.
-bool multiply(Core& c, cplx* f, Space space, const Term& term, double t) {
+bool multiply(Core& c, cplx* f, const Term& term, double t) {
     Moment s;
-    const Term* const list = &term;
+    const Part part = {term.space, {1.0, 0.0}, 1, {term}}, *const list = &part;
     bool finite = true;
-    moment_make(s, space, 1, &list, t);
+    moment_make(c, s, 1, &list, t);
     loop(c.g.N, [&](long i) {
         Rows rows;
         Matrix m;
         Spinor z, y{};
-        finite = rows_at(c.g, s, i, rows) && finite;
+        finite = rows_at(c, s, i, rows) && finite;
         matrix_of(c.p, s.use, 0, rows, m);
         spinor_get(c, f, i, z);
         for (int q = 0; q < m.n; ++q) {
@@ -233,9 +327,9 @@ bool multiply(Core& c, cplx* f, Space space, const Term& term, double t) {
     return finite || refuse(c, "a term is not a number at some point");
 }
 
-bool usable(Core& c, const Term* term, double t) {
-    const char* why = term != nullptr ? term_check(c, *term) : nullptr;
-    if (why == nullptr && term != nullptr && !law_holds(*term, t, t)) {
+bool usable(Core& c, const Term& term, double t) {
+    const char* why = term_check(c, term);
+    if (why == nullptr && !law_holds(term, t, t)) {
         why = "a law has no numbers at this moment";
     }
     return why == nullptr || refuse(c, why);
@@ -245,25 +339,29 @@ bool usable(Core& c, const Term* term, double t) {
 bool add_operator(Core& c, cplx by, const Operator& O, int j, double t) {
     const long n = size(c);
     for (int q = 0; q < O.n; ++q) {
-        const Term *const r = O.s[q].r, *const k = O.s[q].k;
-        if (!usable(c, r, t) || !usable(c, k, t)) {
-            return false;
-        }
+        const Product& s = O.s[q];
         for (long i = 0; i < n; ++i) {
             c.more[i] = j != kConstant ? function(c, j)[i] : cplx{i < c.g.N ? 1.0 : 0.0, 0.0};
         }
-        if (k != nullptr) {
-            transform_all(c, c.more, false);
-            if (!multiply(c, c.more, kK, *k, t)) {
+        Space now = kR;
+        for (int k = s.n - 1; k >= 0; --k) {
+            if (!usable(c, *s.f[k], t)) {
                 return false;
             }
+            if (s.f[k]->space != kAny && s.f[k]->space != now) {
+                transform_all(c, c.more, now == kK);
+                now = s.f[k]->space;
+            }
+            if (!multiply(c, c.more, *s.f[k], t)) {
+                return false;
+            }
+        }
+        if (now == kK) {
             transform_all(c, c.more, true);
         }
-        if (r != nullptr && !multiply(c, c.more, kR, *r, t)) {
-            return false;
-        }
+        const cplx z = by * s.by;
         for (long i = 0; i < n; ++i) {
-            c.work[i] = c.work[i] + by * c.more[i];
+            c.work[i] = c.work[i] + z * c.more[i];
         }
     }
     return true;
@@ -288,6 +386,9 @@ cplx overlap(const Core& c, const cplx* f, const cplx* g) {
 void clear(Core& c) { std::memset(c.work, 0, static_cast<std::size_t>(size(c)) * sizeof(cplx)); }
 
 bool there(Core& c, int n, bool read_only) {
+    if (c.over) {
+        return refuse(c, "the run is over: a step was refused in the middle");
+    }
     return (n >= 0 && n < c.set) || (read_only && n == kConstant) || refuse(c, "there is no function of that number");
 }
 
@@ -295,9 +396,11 @@ bool there(Core& c, int n, bool read_only) {
 
 // ------------------------------------------------------------- how a run is posed
 
-const char* term_make(Term& t, int p, const Function& f, const double* par, const char* on) {
+const char* term_make(Term& t, int p, Space space, const Function& f, const double* par, const char* on) {
     t = Term{};
     t.f = &f;
+    t.space = space;
+    t.p = p;
     std::memcpy(t.par, par, static_cast<std::size_t>(words(f.par)) * sizeof(double));
     if (f.rows[0] != '\0' && on[0] != '\0') {
         return "this function names its rows itself";
@@ -307,7 +410,7 @@ const char* term_make(Term& t, int p, const Function& f, const double* par, cons
         s += *s == ' ' ? 1 : 0;
         const int a = row_number(s, p);
         if (a < 0 || t.rows == kMaxFill) {
-            return "a row is a string of as many digits, 0 to 3, as the kinetic operator has";
+            return "a row is a string of p digits, 0 to 3";
         }
         t.row[t.rows] = a;
         t.on[t.rows++] = {1.0, 0.0};
@@ -329,8 +432,11 @@ void core_free(Core* c) {
 Core* core_make(const Box& box, const char** why) {
     Grid g;
     *why = grid_make(g, box.n, box.L);
-    if (*why == nullptr && (box.p < 0 || box.p > kMaxP || box.set < 1 || box.set > kMaxSet || !(box.hbar > 0.0))) {
+    if (*why == nullptr && (box.p < 0 || box.p > kMaxP || box.set < 1 || box.set > kMaxSet || !(box.hbar > 0.0) || !std::isfinite(box.hbar))) {
         *why = "a run has 1 to 64 functions of 2^p components, p from 0 to 4, and hbar above zero";
+    }
+    if (*why == nullptr && static_cast<double>(g.N) * (box.set + 2) * (1 << box.p) * sizeof(cplx) > 0x1p63) {
+        *why = "out of memory";
     }
     if (*why != nullptr) {
         return nullptr;
@@ -355,35 +461,48 @@ Core* core_make(const Box& box, const char** why) {
     return nullptr;
 }
 
-const char* pose_kinetic(Core& c, int n, const Term& eps) {
-    if (n < 0 || n >= c.set) {
-        return "there is no function of that number";
+const char* pose(Core& c, const Product& part, int count, const int* which) {
+    if (c.parts == kMaxTerms) {
+        return "there is no room for one more part";
     }
-    c.eps[n] = eps;
-    c.kinetic[n] = true;
-    return term_check(c, eps);
-}
-const char* pose_field(Core& c, const Term& phi, int count, const int* which) {
-    if (c.fields == kMaxTerms) {
-        return "there is no room for one more field";
+    const char* why = part.n < 0 || part.n > kMaxFactors ? "too many functions in a product" : nullptr;
+    for (int k = 0; why == nullptr && k < part.n; ++k) {
+        const Space one = part.f[k]->space;
+        why = one != kAny && one != space_of(part) ? "a step is made of functions of r and functions of k, here two are multiplied" : term_check(c, *part.f[k]);
     }
     for (int j = 0; j < count; ++j) {
-        if (which[j] < 0 || which[j] >= c.set) {
-            return "there is no function of that number";
-        }
+        why = which[j] < 0 || which[j] >= c.set ? "there is no function of that number" : why;
+    }
+    if (why != nullptr) {
+        return why;
     }
     for (int n = 0; n < c.set; ++n) {
-        c.acts[c.fields][n] = count == 0;
+        c.acts[c.parts][n] = count == 0;
     }
     for (int j = 0; j < count; ++j) {
-        c.acts[c.fields][which[j]] = true;
+        c.acts[c.parts][which[j]] = true;
     }
-    c.field[c.fields++] = phi;
-    return term_check(c, phi);
+    Part& s = c.part[c.parts++];
+    s = Part{};
+    s.space = space_of(part);
+    s.by = part.by;
+    for (s.n = 0; s.n < part.n; ++s.n) {
+        s.f[s.n] = *part.f[s.n];
+    }
+    return nullptr;
 }
 const char* pose_step(Core& c, const Table& table) {
     if (table.n < 1 || table.n > kMaxStage) {
         return "a step has 1 to 16 free factors";
+    }
+    double sum[2] = {table.b[0] - 1.0, -1.0};
+    for (int k = 0; k < table.n; ++k) {
+        sum[0] += table.b[k + 1];
+        sum[1] += table.a[k];
+    }
+    const double rounding = table.n * 0x1p-52;
+    if (!(std::fabs(sum[0]) <= rounding && std::fabs(sum[1]) <= rounding)) {
+        return "the parts of a step have to add up to one, the local and the free ones, or it solves another equation";
     }
     c.table = table;
     return nullptr;
@@ -397,7 +516,7 @@ const char* pose_step(Core& c, const Table& table) {
 // A state that comes back to the same numbers after a step is rounded the same way every time, and its norm drifts. So
 // the first factor of step n turns psi by n^2 radians more and the last one takes them back: no step meets the numbers
 // of another, and no energy undoes an angle that grows as a square. Nothing that is measured sees it.
-bool advance(Core& c, const int* which, int count, double t, double dt, long n) {
+bool advance(Core& c, const int* which, int count, long first, double dt, long n) {
     double early[2] = {0.0, 0.0}, late[2] = {1.0, 1.0};  // how far the clocks go outside the step, in steps
     double clock[2] = {0.0, 0.0};                        // of the local and of the free factors
     for (int k = 0; k < c.table.n; ++k) {
@@ -408,20 +527,26 @@ bool advance(Core& c, const int* which, int count, double t, double dt, long n) 
             late[s] = std::fmax(late[s], clock[s]);
         }
     }
-    const double last = t + static_cast<double>(n - 1) * dt;
-    const Term* list[kMaxTerms];
+    const double begin = static_cast<double>(first) * dt, last = static_cast<double>(first + n - 1) * dt;
+    const Part* list[kMaxTerms];
     bool holds = true;
     for (int j = 0; j < count; ++j) {
         if (!there(c, which[j], false)) {
             return false;
         }
-        if (!c.kinetic[which[j]]) {
-            return refuse(c, "a function has no kinetic operator");
+        for (int i = 0; i < j; ++i) {
+            if (which[i] == which[j]) {
+                return refuse(c, "a function is named twice for one step");
+            }
         }
-        holds = holds && law_holds(c.eps[which[j]], t + early[0] * dt, last + late[0] * dt);
-        const int fields = fields_of(c, which[j], list);
-        for (int k = 0; k < fields; ++k) {
-            holds = holds && law_holds(*list[k], t + early[1] * dt, last + late[1] * dt);
+        for (int s = kR; s <= kK; ++s) {  // a factor of one sort is taken at the time of the other clock
+            const int parts = parts_of(c, which[j], static_cast<Space>(s), list), other = s == kR ? 1 : 0;
+            const double a = begin + early[other] * dt, b = last + late[other] * dt;  // dt may be below zero
+            for (int k = 0; k < parts; ++k) {
+                for (int q = 0; q < list[k]->n; ++q) {
+                    holds = holds && law_holds(list[k]->f[q], std::fmin(a, b), std::fmax(a, b));
+                }
+            }
         }
     }
     if (!holds) {
@@ -430,12 +555,13 @@ bool advance(Core& c, const int* which, int count, double t, double dt, long n) 
     Moment s;
     for (long q = 0; q < n; ++q) {
         const double m = static_cast<double>(++c.step), turn = std::remainder(m * m, 2.0 * kPi);
-        const double from = t + static_cast<double>(q) * dt;
+        const double from = static_cast<double>(first + q) * dt;
         double local = 0.0, free = 0.0;
         for (int k = 0; k <= c.table.n; ++k) {
             for (int j = 0; j < count; ++j) {
-                moment_make(s, kR, fields_of(c, which[j], list), list, from + free * dt);
+                moment_make(c, s, parts_of(c, which[j], kR, list), list, from + free * dt);
                 if (!factor(c, function(c, which[j]), s, c.table.b[k] * dt, k == 0 ? turn : k == c.table.n ? -turn : 0.0)) {
+                    c.over = true;
                     return false;
                 }
             }
@@ -444,10 +570,10 @@ bool advance(Core& c, const int* which, int count, double t, double dt, long n) 
             }
             local += c.table.b[k];
             for (int j = 0; j < count; ++j) {
-                list[0] = &c.eps[which[j]];
-                moment_make(s, kK, 1, list, from + local * dt);
+                moment_make(c, s, parts_of(c, which[j], kK, list), list, from + local * dt);
                 transform_all(c, function(c, which[j]), false);
                 if (!factor(c, function(c, which[j]), s, c.table.a[k] * dt, 0.0)) {
+                    c.over = true;
                     return false;
                 }
                 transform_all(c, function(c, which[j]), true);
@@ -464,10 +590,12 @@ bool apply(Core& c, int i, cplx a, cplx b, const Operator& O, int j, double t) {
         return false;
     }
     cplx* const f = function(c, i);
+    double nought = 0.0;
     for (long q = 0; q < size(c); ++q) {
-        f[q] = a * f[q] + c.work[q];
+        f[q] = (a.re == 0.0 && a.im == 0.0 ? cplx{0.0, 0.0} : a * f[q]) + c.work[q];
+        nought += 0.0 * f[q].re + 0.0 * f[q].im;
     }
-    return true;
+    return nought == 0.0 || refuse(c, kNone);
 }
 
 cplx measure(Core& c, const Operator& O, int i, int j, double t) {
@@ -477,40 +605,109 @@ cplx measure(Core& c, const Operator& O, int i, int j, double t) {
     }
     const cplx z = overlap(c, function(c, i), c.work);
     if (!std::isfinite(z.re) || !std::isfinite(z.im)) {
-        refuse(c, "the wave function is not a number at some point");
+        refuse(c, kNone);
     }
     return z;
 }
 
 Operator hamiltonian(const Core& c, int n) {
     Operator h{};
-    if (n >= 0 && n < c.set) {
-        h.s[h.n++] = {nullptr, &c.eps[n]};
-        const Term* list[kMaxTerms];
-        const int fields = fields_of(c, n, list);
-        for (int k = 0; k < fields; ++k) {
-            h.s[h.n++] = {list[k], nullptr};
+    for (int k = 0; k < c.parts; ++k) {
+        if (n >= 0 && n < c.set && c.acts[k][n]) {
+            const Part& s = c.part[k];
+            Product& p = h.s[h.n++];
+            p.by = s.by;
+            for (p.n = 0; p.n < s.n; ++p.n) {
+                p.f[p.n] = &s.f[p.n];
+            }
         }
     }
     return h;
 }
 
-double claim(Core& c, int count, const int* which, const cplx* a, const cplx* d, double t) {
+bool look(Core& c, const Operator& O, int i, int j, double t, Space space, const int at[kAxes], double* out) {
+    clear(c);
+    if (!there(c, i, true) || !there(c, j, true) || !add_operator(c, {1.0, 0.0}, O, j, t)) {
+        return false;
+    }
+    const long n = size(c);
+    for (long q = 0; q < n; ++q) {
+        c.more[q] = i != kConstant ? function(c, i)[q] : cplx{q < c.g.N ? 1.0 : 0.0, 0.0};
+    }
+    if (space == kK) {
+        transform_all(c, c.work, false);
+        transform_all(c, c.more, false);
+    }
+    long step[kAxes] = {}, points = 1;  // of the picture along every axis that is kept
+    for (int d = 0; d < kAxes; ++d) {
+        step[d] = at[d] == kKeep ? points : 0;
+        points *= at[d] == kKeep ? c.g.n[d] : 1;
+    }
+    std::memset(out, 0, static_cast<std::size_t>(points) * sizeof(double));
+    const double share = space == kR ? c.g.dV : c.g.dV / static_cast<double>(c.g.N);
+    for (long q = 0; q < c.g.N; ++q) {
+        long to = 0;
+        bool in = true;
+        for (int d = 0; d < kAxes; ++d) {
+            const long here = q / c.g.stride[d] % c.g.n[d];
+            to += here * step[d];
+            in = in && (at[d] < 0 || at[d] == here);
+        }
+        for (long a = q; in && a < n; a += c.g.N) {
+            out[to] += share * (c.more[a].re * c.work[a].re + c.more[a].im * c.work[a].im);
+        }
+    }
+    return true;
+}
+
+long state_out(const Core& c, cplx* psi) {
+    const std::size_t all = static_cast<std::size_t>(c.set) * static_cast<std::size_t>(size(c)) * sizeof(cplx);
+    if (psi != nullptr) {
+        std::memcpy(psi, c.psi, all);
+    }
+    return static_cast<long>(all);
+}
+void state_in(Core& c, const cplx* psi) { std::memcpy(c.psi, psi, static_cast<std::size_t>(state_out(c, nullptr))); }
+
+double law_at(const Law& l, double t) {
+    int lo = 0, hi = l.n - 1;
+    while (hi - lo > 1) {
+        const int mid = (lo + hi) / 2;
+        (l.t[mid] <= t ? lo : hi) = mid;
+    }
+    const int m = l.n < 4 ? l.n : 4;
+    const int a = lo < 1 ? 0 : lo - 1 > l.n - m ? l.n - m : lo - 1;
+    double sum = 0.0;
+    for (int i = a; i < a + m; ++i) {
+        double v = l.v[i];
+        for (int j = a; j < a + m; ++j) {
+            v *= j != i ? (t - l.t[j]) / (l.t[i] - l.t[j]) : 1.0;
+        }
+        sum += v;
+    }
+    return sum;
+}
+
+double claim(Core& c, int n, int count, const int* which, const cplx* a, const cplx* e, double t) {
     clear(c);
     for (int j = 0; j < count; ++j) {
-        if (!there(c, which[j], false)) {
-            return NAN;
-        }
-        if (!c.kinetic[which[j]]) {
-            refuse(c, "a function has no kinetic operator");
-            return NAN;
-        }
-        if (!add_operator(c, {-a[j].re, -a[j].im}, hamiltonian(c, which[j]), which[j], t)
-            || !add_operator(c, cplx{0.0, c.hbar} * d[j], kOne, which[j], t)) {
+        if (!there(c, n, false) || !there(c, which[j], false) || !add_operator(c, a[j], kOne, which[j], t)) {
             return NAN;
         }
     }
-    return std::sqrt(overlap(c, c.work, c.work).re);
+    const double length = overlap(c, c.work, c.work).re;
+    if (!(length > 0.0) || !std::isfinite(length)) {
+        refuse(c, length == 0.0 ? "the claim is no state: its length is zero" : kNone);
+        return NAN;
+    }
+    clear(c);
+    const Operator H = hamiltonian(c, n);
+    for (int j = 0; j < count; ++j) {
+        if (!add_operator(c, {-a[j].re, -a[j].im}, H, which[j], t) || !add_operator(c, e[j], kOne, which[j], t)) {
+            return NAN;
+        }
+    }
+    return std::sqrt(overlap(c, c.work, c.work).re / length);
 }
 
 const char* refusal(const Core& c) { return c.why; }

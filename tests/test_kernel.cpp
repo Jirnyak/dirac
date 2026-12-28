@@ -2,10 +2,8 @@
 // extended precision, a dense diagonalisation, exact laws. One word on the command line picks a part. Every line
 // prints the measured number beside its limit; where a limit is not obvious, its reason stands above it.
 
-#include "../kernel/programs/level.hpp"  // before the core: a program that touched more than the doors would not compile
+#include "../kernel/modules.hpp"  // before the core: a module that touched more than it may see would not compile
 #include "../kernel/core.cpp"
-#include "../kernel/functions/dirac.hpp"
-#include "../kernel/functions/shapes.hpp"
 
 #include "packets.hpp"
 #include "params.hpp"
@@ -17,7 +15,6 @@
 #include <cstdio>
 
 using namespace kernel;
-typedef std::complex<long double> wide;
 
 namespace {
 
@@ -25,6 +22,11 @@ constexpr double kInf = INFINITY;
 constexpr double kC = 137.035999177;
 const cplx kZero{0.0, 0.0}, kUnit{1.0, 0.0};
 int g_failed = 0;
+
+// A Gaussian of three axes.
+Gauss bell(double height, double wx, double wy, double wz, double kx, double ky, double kz) {
+    return {height, {wx, wy, wz, kInf, kInf, kInf}, {kx, ky, kz}};
+}
 
 void below(const char* name, double value, double limit) {
     const bool ok = std::isfinite(value) && std::fabs(value) < limit;
@@ -53,95 +55,199 @@ Core* make(const Box& box) {
     return c;
 }
 template <class M>
-Term term(int p, const Function& f, const M& par, const char* on = "", double x = 0, double y = 0, double z = 0, cplx by = kUnit) {
+Term term(int p, const Function& f, const M& par, const char* on = "", double x = 0, double y = 0, double z = 0, cplx by = kUnit, Space space = kR) {
     Term t;
-    need(term_make(t, p, f, par, on));
+    need(term_make(t, p, space, f, par, on));
     t.centre[0] = x, t.centre[1] = y, t.centre[2] = z;
     for (int q = 0; q < t.rows; ++q) t.on[q] = by * t.on[q];
     return t;
 }
-Operator in_r(const Term& t) { return {1, {{&t, nullptr}}}; }
-Operator in_k(const Term& t) { return {1, {{nullptr, &t}}}; }
+template <class M>
+Term wave(int p, const Function& f, const M& par) { return term(p, f, par, "", 0, 0, 0, kUnit, kK); }  // of k
+Operator op(const Term& t) { return {1, {{kUnit, 1, {&t}}}}; }
+const char* pose(Core& c, const Term& t, int count = 0, const int* which = nullptr) { return kernel::pose(c, Product{kUnit, 1, {&t}}, count, which); }
 
 // psi_n = the packet, turned by the basis if there is one, of norm one.
 void start(Core& c, int n, const Term& packet, const Term* basis) {
-    if (!apply(c, n, kZero, kUnit, in_r(packet), kConstant, 0.0)) need(refusal(c));
-    if (basis != nullptr && !apply(c, n, kZero, kUnit, in_k(*basis), n, 0.0)) need(refusal(c));
+    if (!apply(c, n, kZero, kUnit, op(packet), kConstant, 0.0)) need(refusal(c));
+    if (basis != nullptr && !apply(c, n, kZero, kUnit, op(*basis), n, 0.0)) need(refusal(c));
     if (!apply(c, n, {1.0 / std::sqrt(measure(c, kOne, n, n, 0.0).re), 0.0}, kZero, kOne, n, 0.0)) need(refusal(c));
 }
-void go(Core& c, double t, double dt, long n) {
+void go(Core& c, long first, double dt, long n) {
     const int f = 0;
-    if (!advance(c, &f, 1, t, dt, n)) need(refusal(c));
+    if (!advance(c, &f, 1, first, dt, n)) need(refusal(c));
 }
 
 // ------------------------------------------------------------- the factor
 
+// Twice the digits of a double, on any machine (a long double is a double on some): a sum of two doubles.
+struct Long {
+    double h, l;
+};
+Long operator+(Long a, Long b) {
+    const double s = a.h + b.h, v = s - a.h, e = ((a.h - (s - v)) + (b.h - v)) + a.l + b.l;
+    return {s + e, e - ((s + e) - s)};
+}
+Long operator*(Long a, Long b) {
+    const double p = a.h * b.h, e = std::fma(a.h, b.h, -p) + a.h * b.l + a.l * b.h;
+    return {p + e, e - ((p + e) - p)};
+}
+Long operator/(Long a, double b) {
+    const double q = a.h / b;
+    const Long r = a + Long{-q, 0} * Long{b, 0};
+    return Long{q, 0} + Long{r.h / b, 0};
+}
+struct Wide {
+    Long re, im;
+};
+Wide operator+(Wide a, Wide b) { return {a.re + b.re, a.im + b.im}; }
+Wide operator*(Wide a, Wide b) { return {a.re * b.re + Long{-1, 0} * a.im * b.im, a.re * b.im + a.im * b.re}; }
+Wide wide(double re, double im) { return {{re, 0}, {im, 0}}; }
+
 // The entry (i, j) of row a, as the product of the entries of its Pauli matrices.
-wide entry(int p, int a, int i, int j) {
-    static const wide s[4][2][2] = {{{1, 0}, {0, 1}}, {{0, 1}, {1, 0}}, {{0, wide(0, -1)}, {wide(0, 1), 0}}, {{1, 0}, {0, -1}}};
-    wide z = 1;
-    for (int b = 0; b < p; ++b) z *= s[a >> (2 * b) & 3][i >> b & 1][j >> b & 1];
+Wide entry(int p, int a, int i, int j) {
+    static const double s[4][2][2][2] = {{{{1, 0}, {0, 0}}, {{0, 0}, {1, 0}}}, {{{0, 0}, {1, 0}}, {{1, 0}, {0, 0}}}, {{{0, 0}, {0, -1}}, {{0, 1}, {0, 0}}}, {{{1, 0}, {0, 0}}, {{0, 0}, {-1, 0}}}};
+    Wide z = wide(1, 0);
+    for (int b = 0; b < p; ++b) {
+        const double* const e = s[a >> (2 * b) & 3][i >> b & 1][j >> b & 1];
+        z = z * wide(e[0], e[1]);
+    }
     return z;
 }
-// v <- e^{-i M tau} v by Taylor's series in extended precision, the time cut into short pieces.
-void reference(int D, const wide* M, double tau, wide* v) {
-    long double most = 0;
-    for (int i = 0; i < D * D; ++i) most = std::max(most, std::abs(M[i]));
-    const int pieces = 1 + static_cast<int>(4 * most * D * std::fabs(static_cast<long double>(tau)));
+// v <- e^{-i M tau} v by Taylor's series, the time cut into short pieces.
+void reference(int D, const Wide* M, double tau, Wide* v) {
+    double most = 0;
+    for (int i = 0; i < D * D; ++i) most = std::max(most, std::hypot(M[i].re.h, M[i].im.h));
+    const int pieces = 1 + static_cast<int>(4 * most * D * std::fabs(tau));
     for (int q = 0; q < pieces; ++q) {
-        wide now[kMaxD], next[kMaxD];
+        Wide now[kMaxD], next[kMaxD];
         std::copy(v, v + D, now);
-        for (int k = 1; k < 26; ++k) {
+        for (int k = 1; k < 30; ++k) {
+            const Long by = Long{-tau, 0} / pieces / k;
             for (int i = 0; i < D; ++i) {
-                next[i] = 0;
-                for (int j = 0; j < D; ++j) next[i] += M[i * D + j] * now[j];
-                next[i] *= wide(0, -static_cast<long double>(tau) / pieces / k);
+                next[i] = wide(0, 0);
+                for (int j = 0; j < D; ++j) next[i] = next[i] + M[i * D + j] * now[j];
+                next[i] = next[i] * Wide{{0, 0}, by};
             }
-            for (int i = 0; i < D; ++i) v[i] += now[i] = next[i];
+            for (int i = 0; i < D; ++i) v[i] = v[i] + (now[i] = next[i]);
         }
     }
 }
-// The limit: a sum of rounded terms of the size of the result, with an angle rounded once, is right to a few roundings
-// times (1 + angle).
+// The coefficients of the series are (2 - delta_k0) J_k(R): their squares sum to one with the weights of Bessel, J_0^2 + 2 sum J_k^2 = 1,
+// whatever R; a table that began too near its end misses it.
+void test_series() {
+    std::printf("the coefficients of the series, from short steps to very long ones\n");
+    Series s{};
+    for (const double R : {1e-40, 1e-20, 1e-3, 1.0, 30.0, 1000.0, 30000.0}) {
+        if (!series_make(s, R)) need("out of memory");
+        Long sum{-1, 0};
+        for (int k = 0; k <= s.terms; ++k) sum = sum + Long{k == 0 ? 1.0 : 0.5, 0} * Long{s.c[k].hi, s.c[k].lo} * Long{s.c[k].hi, s.c[k].lo};
+        char name[64];
+        std::snprintf(name, sizeof name, "R = %g, %d terms: the sum of the squares, less one", R, s.terms + 1);
+        below(name, sum.h, 1e-29 * (1 + R));  // every step of the recurrence rounds once
+    }
+    series_free(s);
+}
+
+// Both bodies, and what the second one has to keep before it is rounded: the length. The limit of the error: a sum of
+// rounded terms of the size of the result, with an angle rounded once, is right to a few roundings times (1 + angle).
 void test_factor() {
-    std::printf("the factor against Taylor's series in extended precision, all 4^p rows, random\n");
+    std::printf("the factor against Taylor's series in twice the digits: the series on all 4^p rows, the closed form on rows that fall into sets\n");
     static Rows c;
     static Matrix m;
     for (int p = 0; p <= 3; ++p) {
         const int D = 1 << p, Q = D * D;
-        Used all{};
-        for (int a = 0; a < Q; ++a) all.row[all.n++] = a;
-        for (int loss = 0; loss < 2; ++loss) {
-            double worst = 0.0;
+        Used use[3] = {{0, {0}}, {1, {0}}, {1, {0}}};  // all; as many as fall into sets; into one set
+        Sets sets[3] = {};
+        for (int a = 0; a < Q; ++a) use[0].row[use[0].n++] = a;
+        for (int k = 1; k < 3; ++k) {
+            for (int a = 1; a < Q; ++a) {
+                use[k].row[use[k].n++] = a;
+                use[k].n -= sets_make(p, use[k], sets[k]) && (k == 1 || sets[k].n == 1) ? 0 : 1;
+            }
+            sets_make(p, use[k], sets[k]);
+        }
+        for (int kind = 0; kind < 4; ++kind) {  // the series with real and with complex rows, the closed form on many sets and on one
+            const int k = kind < 2 ? 0 : kind - 1;
+            double worst = 0.0, length = 0.0;
             for (const double most : {1e-12, 1e-3, 0.1, 1.0, 30.0}) {
                 Spinor z{};
+                c = Rows{};
                 for (int e = 0; e < kBlock; ++e) {
-                    for (int a = 0; a < Q; ++a) c.re[a][e] = most * rnd() / D, c.im[a][e] = loss ? 0.1 * most * rnd() / D : 0.0;
+                    for (int u = 0; u < use[k].n; ++u) c.re[use[k].row[u]][e] = most * rnd() / D, c.im[use[k].row[u]][e] = kind == 1 ? 0.1 * most * rnd() / D : 0.0;
                     for (int a = 0; a < D; ++a) z.re[a][e] = rnd(), z.im[a][e] = rnd();
                 }
                 const Spinor before = z;
                 const double tau = 0.7;
-                matrix_of(p, all, 1, c, m);
+                matrix_of(p, use[k], 1, c, m);
                 const double reach = matrix_reach(p, m);
-                Series s{};
-                if (!series_make(s, reach * tau)) need("out of memory");
-                factor_block(p, all, c, s, tau, 0.0, z);
-                series_free(s);
+                if (kind < 2) {
+                    Series s{};
+                    if (!series_make(s, reach * tau)) need("out of memory");
+                    factor_block(p, use[k], c, s, tau, 0.0, z);
+                    series_free(s);
+                } else {
+                    for (int set = 0; set < sets[k].n; ++set) {
+                        Exact b{z, {}};
+                        set_turn(p, use[k], sets[k], set, c, tau, b);
+                        for (int e = 0; e < kBlock; ++e) {
+                            Long sum{0, 0};
+                            for (int a = 0; a < D; ++a)
+                                for (const Long x : {Long{b.hi.re[a][e], b.lo.re[a][e]}, Long{b.hi.im[a][e], b.lo.im[a][e]}}) sum = sum + x * x;
+                            for (int a = 0; a < D; ++a)
+                                for (const double x : {z.re[a][e], z.im[a][e]}) sum = sum + Long{-x, 0} * Long{x, 0};
+                            length = std::max(length, std::fabs(sum.h));
+                        }
+                    }
+                    if (!factor_closed(p, use[k], sets[k], c, tau, 0.0, z)) need("not a number");
+                }
                 for (int e = 0; e < kBlock; ++e) {
-                    wide M[kMaxD * kMaxD] = {}, v[kMaxD];
-                    long double off = 0, len = 0;
-                    for (int a = 0; a < Q; ++a)
-                        for (int i = 0; i < D; ++i)
-                            for (int j = 0; j < D; ++j) M[i * D + j] += entry(p, a, i, j) * wide(c.re[a][e], c.im[a][e]);
+                    Wide M[kMaxD * kMaxD], v[kMaxD];
+                    double off = 0, len = 0;
+                    for (int i = 0; i < D * D; ++i) {
+                        M[i] = wide(0, 0);
+                        for (int a = 0; a < Q; ++a) M[i] = M[i] + entry(p, a, i / D, i % D) * wide(c.re[a][e], c.im[a][e]);
+                    }
                     for (int i = 0; i < D; ++i) v[i] = wide(before.re[i][e], before.im[i][e]);
                     reference(D, M, tau, v);
-                    for (int i = 0; i < D; ++i) off += std::norm(v[i] - wide(z.re[i][e], z.im[i][e])), len += std::norm(v[i]);
-                    worst = std::max(worst, static_cast<double>(std::sqrt(off / len)) / (0x1p-53 * (1.0 + (reach + std::fabs(c.re[0][e])) * tau)));
+                    for (int i = 0; i < D; ++i) {
+                        const Wide d = v[i] + wide(-z.re[i][e], -z.im[i][e]);
+                        off += d.re.h * d.re.h + d.im.h * d.im.h, len += v[i].re.h * v[i].re.h + v[i].im.h * v[i].im.h;
+                    }
+                    worst = std::max(worst, std::sqrt(off / len) / (0x1p-53 * (1.0 + (reach + std::fabs(c.re[0][e])) * tau)));
                 }
             }
             char name[96];
-            std::snprintf(name, sizeof name, "p = %d%s: worst error, in roundings times (1 + angle)", p, loss ? ", complex rows" : "");
+            static const char* const what[4] = {"the series", "the series, complex rows", "the closed form, sets", "the closed form, one set"};
+            std::snprintf(name, sizeof name, "p = %d, %s: worst error, in roundings times (1 + angle)", p, what[kind]);
             below(name, worst, 10.0);
+            if (kind >= 2) below("  the length, before it is rounded", length, D * 0x1p-100);
+        }
+    }
+}
+
+// A field that catches one half of the components and must leave the other alone, however much it catches in one step, and
+// a strong mass that is lost slowly: both are e^{number} on every component.
+void test_catch() {
+    std::printf("a strong field that is not hermitian, in one step\n");
+    const int f = 0;
+    for (const double W : {1e-3, 1.0, 40.0, 200.0, 3000.0}) {
+        for (int mass = 0; mass < 2; ++mass) {
+            Core* c = make({{8}, {8}, 2, 1, 1.0});
+            const cplx S = mass ? cplx{W, -0.02 * W} : cplx{0.0, -0.5 * W}, V = mass ? cplx{0.0, 0.0} : S;
+            need(pose(*c, term(2, kUniform, Uniform{1}, "00", 0, 0, 0, V))), need(pose(*c, term(2, kUniform, Uniform{1}, "30", 0, 0, 0, S)));
+            for (long i = 0; i < size(*c); ++i) c->psi[i] = {0.25, 0.1};
+            if (!advance(*c, &f, 1, 0, 1.0, 1)) need(refusal(*c));
+            double worst = 0.0;
+            for (int a = 0; a < 4; ++a) {  // e^{-i (V +- S)}
+                const cplx E = a < 2 ? V + S : V - S;
+                const double left = std::exp(E.im) * std::hypot(0.25, 0.1), is = std::sqrt(norm2(c->psi[a * c->g.N]));
+                worst = std::fmax(worst, left > 1e-300 ? std::fabs(is / left - 1.0) : is);
+            }
+            char name[80];
+            std::snprintf(name, sizeof name, mass ? "S = %g - %g i" : "-%g i (1 + beta) / 2", W, 0.02 * W);
+            below(name, worst, 1e-15 * (10 + 4 * W));  // a rounding of the angle W is one of the exponent
+            core_free(c);
         }
     }
 }
@@ -159,7 +265,7 @@ void drift(const char* name, Core& c, double dt, long steps, double loss) {
     Two last = norm();
     double sum = 0.0, square = 0.0;
     for (long q = 0; q < steps; ++q) {
-        go(c, static_cast<double>(q) * dt, dt, 1);
+        go(c, q, dt, 1);
         const Two now = norm();
         const double d = ((now - last).hi - last.hi * std::expm1(-loss)) / last.hi / 0x1p-53;
         sum += d;
@@ -172,22 +278,29 @@ void drift(const char* name, Core& c, double dt, long steps, double loss) {
 }
 void test_norm() {
     std::printf("the norm: a random walk of roundings (2^-53) and no drift\n");
-    const Gauss still{1, kInf, kInf, 1.5, 0, 0, 0};
+    const Gauss still = bell(1, kInf, kInf, 1.5, 0, 0, 0);
     for (int lossy = 0; lossy < 2; ++lossy) {
         Core* c = make({{1, 1, 64}, {1, 1, 20}, 0, 1, 1.0});
-        need(pose_kinetic(*c, 0, term(0, kSquare, Square{1.0 / (2.0 * 1836.15)})));
-        if (lossy) need(pose_field(*c, term(0, kUniform, Uniform{1e-8}, "", 0, 0, 0, {0.0, -1.0})));
+        need(pose(*c, wave(0, kSquare, Square{{0, 0, 1.0 / (2.0 * 1836.15)}})));
+        if (lossy) need(pose(*c, term(0, kUniform, Uniform{1e-8}, "", 0, 0, 0, {0.0, -1.0})));
         start(*c, 0, term(0, kGauss, still), nullptr);
         drift(lossy ? "the same, losing 1e-8 (src/: +86 standard errors)" : "a heavy particle without spin, at rest", *c, lossy ? 1e-3 : 3e-7,
               40000, lossy ? 2e-11 : 0.0);
         core_free(c);
     }
-    const Term basis = term(2, kFreeSolutions, FreeSolutions{1, 10, 1});
+    Core* two = make({{8, 8}, {20, 20}, 2, 1, 1.0});  // two particles on a line: two sets of rows
+    const Linear one{{10, 0}}, other{{0, 10}};
+    need(pose(*two, term(2, kLinear, one, "10", 0, 0, 0, kUnit, kK))), need(pose(*two, term(2, kLinear, other, "01", 0, 0, 0, kUnit, kK)));
+    need(pose(*two, term(2, kUniform, Uniform{100}, "30 03", 0, 0, 0, kUnit, kK)));
+    start(*two, 0, term(2, kGauss, bell(1, 6, 6, kInf, 0.5, -0.5, 0), "00"), nullptr);
+    drift("two particles on a line, free", *two, 1e-3, 40000, 0.0);
+    core_free(two);
+    const Term basis = wave(2, kFreeSolutions, FreeSolutions{1, 10, 1});
     for (int kind = 0; kind < 3; ++kind) {
         Core* c = make({{1, 1, 64}, {1, 1, 20}, 2, 1, 1.0});
-        need(pose_kinetic(*c, 0, term(2, kDirac, Dirac{1, 10, 1})));
-        if (kind == 1) need(pose_field(*c, term(2, kGauss, Gauss{0.3, kInf, kInf, 1.5, 0, 0, 0}, "00 01 02 03 10 11 12 13 20 21 22 23 30 31 32 33")));
-        if (kind == 2) need(pose_field(*c, term(2, kUniform, Uniform{2000.0}, "30")));  // every point at the end of the series
+        need(pose(*c, wave(2, kDirac, Dirac{1, 10, 1})));
+        if (kind == 1) need(pose(*c, term(2, kGauss, bell(0.3, kInf, kInf, 1.5, 0, 0, 0), "00 01 02 03 10 11 12 13 20 21 22 23 30 31 32 33")));
+        if (kind == 2) need(pose(*c, term(2, kUniform, Uniform{2000.0}, "30")));  // every point at the end of the series
         start(*c, 0, term(2, kGauss, still, "00"), &basis);
         drift(kind == 0 ? "Dirac, at rest" : kind == 1 ? "Dirac, a hill on all sixteen rows" : "Dirac, a uniform mass, one radian a kick", *c, 1e-3, 15000, 0.0);
         core_free(c);
@@ -224,9 +337,9 @@ void against_src(const Case& k) {
     if (!dirac::run_create(old, cfg, nullptr, why)) need(why);
     const Dirac d{cfg.par.m, cfg.par.c, cfg.par.hbar};
     Core* c = make({{cfg.n[0], cfg.n[1], cfg.n[2]}, {cfg.L[0], cfg.L[1], cfg.L[2]}, 2, 1, d.hbar});
-    need(pose_kinetic(*c, 0, term(2, kDirac, d)));
-    for (int f = 0; f < k.fields; ++f) need(pose_field(*c, k.field[f]));
-    const Term basis = term(2, kFreeSolutions, FreeSolutions{d.m, d.c, d.hbar});
+    need(pose(*c, wave(2, kDirac, d)));
+    for (int f = 0; f < k.fields; ++f) need(pose(*c, k.field[f]));
+    const Term basis = wave(2, kFreeSolutions, FreeSolutions{d.m, d.c, d.hbar});
     start(*c, 0, term(2, kGauss, k.packet, k.spin, k.at[0], k.at[1], k.at[2]), &basis);
     auto distance = [&]() {  // but for a phase common to all: src/ keeps the rest energy in psi
         cplx o{0.0, 0.0};
@@ -241,7 +354,7 @@ void against_src(const Case& k) {
     char line[128];
     std::snprintf(line, sizeof line, "%s: the start", k.name);
     below(line, distance(), 10.0 * std::sqrt(static_cast<double>(c->g.N)) * 0x1p-53);  // src/ norms psi by a plain sum of N terms
-    go(*c, 0.0, old.dt, old.steps);
+    go(*c, 0, old.dt, old.steps);
     dirac::run_advance(old, old.steps);
     std::snprintf(line, sizeof line, "%s: after %ld steps", k.name, old.steps);
     below(line, distance(), 1e-12);
@@ -252,33 +365,33 @@ const double kRoot2 = std::sqrt(2.0);
 void test_barrier() {
     against_src({"barrier.cfg", {{"n", "1 1 1024"}, {"L", "1 1 80"}, {"r0", "0 0 -10"}, {"k0", "0 0 1"}, {"basis", "energy"}, {"packet", "gauss wz=1.5"},
                  {"pot", "gauss height=0.6 w=1.5"}, {"span", "0.3"}, {"rows", "3"}, {"dt", "0.0001"}},
-                 {1, kInf, kInf, 1.5 * kRoot2, 0, 0, 1}, "00", {0, 0, -10}, 1, {term(2, kGauss, Gauss{0.6, kInf, kInf, 1.5, 0, 0, 0}, "00")}});
+                 bell(1, kInf, kInf, 1.5 * kRoot2, 0, 0, 1), "00", {0, 0, -10}, 1, {term(2, kGauss, bell(0.6, kInf, kInf, 1.5, 0, 0, 0), "00")}});
 }
 void test_klein() {  // the edge twice as wide as in klein.cfg, or the shortest wave is not empty
     against_src({"klein.cfg", {{"n", "1 1 8192"}, {"L", "1 1 8"}, {"r0", "0 0 -1.5"}, {"k0", "0 0 137.035999177"}, {"basis", "energy"},
                  {"packet", "gauss wz=0.2"}, {"pot", "slab height=60000 w=0.004 axis=z s0=1.75 len=3.5"}, {"span", "0.0005"}, {"rows", "2"}},
-                 {1, kInf, kInf, 0.2 * kRoot2, 0, 0, kC}, "00", {0, 0, -1.5}, 1, {term(2, kSlab, Slab{60000, 0.004, 3.5, 0, 0, 1}, "00", 0, 0, 1.75)}});
+                 bell(1, kInf, kInf, 0.2 * kRoot2, 0, 0, kC), "00", {0, 0, -1.5}, 1, {term(2, kSlab, Slab{60000, 0.004, 3.5, {0, 0, 1}}, "00", 0, 0, 1.75)}});
 }
 void test_well() {
     against_src({"well.cfg on a finer grid, spin down", {{"n", "128 128 1"}, {"L", "32 32 1"}, {"c", "10"}, {"r0", "-3 0 0"}, {"k0", "2 0 0"}, {"basis", "energy"},
                  {"spinor", "0 1 0 0"}, {"packet", "gauss wx=1.5 wy=1.5"}, {"pot", "gauss height=-0.1 w=1.5"}, {"span", "0.5"}, {"rows", "1"}},
-                 {1, 1.5 * kRoot2, 1.5 * kRoot2, kInf, 2, 0, 0}, "01", {-3, 0, 0}, 1, {term(2, kGauss, Gauss{-0.1, 1.5, 1.5, kInf, 0, 0, 0}, "00")}});
+                 bell(1, 1.5 * kRoot2, 1.5 * kRoot2, kInf, 2, 0, 0), "01", {-3, 0, 0}, 1, {term(2, kGauss, bell(-0.1, 1.5, 1.5, kInf, 0, 0, 0), "00")}});
 }
 void test_parts() {  // the product of packet and well is narrower than either, and has to be resolved too
     against_src({"three dimensions, V, S and an absorber", {{"n", "64 64 64"}, {"L", "16 16 16"}, {"c", "10"}, {"r0", "1 0 0"}, {"k0", "0 0.3 1"}, {"basis", "energy"},
                  {"packet", "gauss wx=0.7 wy=0.7 wz=0.7"}, {"pot", "gauss height=-3 w=1 x0=1"}, {"scalar", "gauss height=0.5 w=1"},
                  {"absorb", "gauss height=1 w=1 z0=4"}, {"span", "0.008"}, {"rows", "1"}},
-                 {1, 0.7 * kRoot2, 0.7 * kRoot2, 0.7 * kRoot2, 0, 0.3, 1}, "00", {1, 0, 0}, 3,
-                 {term(2, kGauss, Gauss{-3, 1, 1, 1, 0, 0, 0}, "00", 1), term(2, kGauss, Gauss{0.5, 1, 1, 1, 0, 0, 0}, "30"),
-                  term(2, kGauss, Gauss{1, 1, 1, 1, 0, 0, 0}, "00", 0, 0, 4, {0.0, -1.0})}});
+                 bell(1, 0.7 * kRoot2, 0.7 * kRoot2, 0.7 * kRoot2, 0, 0.3, 1), "00", {1, 0, 0}, 3,
+                 {term(2, kGauss, bell(-3, 1, 1, 1, 0, 0, 0), "00", 1), term(2, kGauss, bell(0.5, 1, 1, 1, 0, 0, 0), "30"),
+                  term(2, kGauss, bell(1, 1, 1, 1, 0, 0, 0), "00", 0, 0, 4, {0.0, -1.0})}});
 }
 void test_moving() {
     static const double t[4] = {-0.1, 0.2, 0.3, 0.6}, z[4] = {3.2, 2.6, 2.4, 1.8};
-    Term hill = term(2, kGauss, Gauss{1, kInf, kInf, 1, 0, 0, 0}, "00", 0, 0, 3);
+    Term hill = term(2, kGauss, bell(1, kInf, kInf, 1, 0, 0, 0), "00", 0, 0, 3);
     hill.law[hill.laws++] = {kMaxPar + 2, 4, t, z};
     against_src({"a hill that moves by a law of numbers", {{"n", "1 1 256"}, {"L", "1 1 40"}, {"c", "10"}, {"k0", "0 0 1"}, {"basis", "energy"}, {"packet", "gauss wz=1.5"},
                  {"pot", "gauss height=1 w=1 z0=3"}, {"vary", "z0 line rate=-2"}, {"span", "0.5"}, {"rows", "5"}},
-                 {1, kInf, kInf, 1.5 * kRoot2, 0, 0, 1}, "00", {0, 0, 0}, 1, {hill}});
+                 bell(1, kInf, kInf, 1.5 * kRoot2, 0, 0, 1), "00", {0, 0, 0}, 1, {hill}});
 }
 
 // One problem and the same one turned, x -> y -> z -> x, the spin with it. The axes differ in points, length, width and
@@ -286,7 +399,7 @@ void test_moving() {
 // anywhere would part the two. The limit is that of two runs that differ by rounding.
 void test_turned() {
     std::printf("a problem turned about the diagonal of the box gives the run turned\n");
-    const Gauss hill{1, 1.1, 1.4, 2.0, 0, 0, 0}, pack{1, 1.2, 1.5, 2.2, 0.4, -0.7, 1.1};
+    const Gauss hill = bell(1, 1.1, 1.4, 2.0, 0, 0, 0), pack = bell(1, 1.2, 1.5, 2.2, 0.4, -0.7, 1.1);
     const double by[5] = {-2.0, 0.7, 1.3, 0.9, 0.6}, at[3] = {0.5, -0.3, 1.0};
     const int n[3] = {16, 32, 64}, f = 0;
     const double L[3] = {8, 12, 20};
@@ -297,21 +410,21 @@ void test_turned() {
     for (int k = 0; k < 2; ++k) {  // axis d of the first is axis d + k of the second
         auto shift = [&](const double* v, int d) { return v[(d + 3 - k) % 3]; };
         auto turned = [&](Gauss g) {
-            const double w[3] = {g.wx, g.wy, g.wz}, q[3] = {g.kx, g.ky, g.kz};
-            return Gauss{g.height, shift(w, 0), shift(w, 1), shift(w, 2), shift(q, 0), shift(q, 1), shift(q, 2)};
+            const double *const w = g.w, *const q = g.k;
+            return bell(g.height, shift(w, 0), shift(w, 1), shift(w, 2), shift(q, 0), shift(q, 1), shift(q, 2));
         };
         Box box{{}, {}, 2, 1, 1.0};
         for (int d = 0; d < 3; ++d) box.n[(d + k) % 3] = n[d], box.L[(d + k) % 3] = L[d];
         c[k] = make(box);
-        need(pose_kinetic(*c[k], 0, term(2, kDirac, Dirac{1, 5, 1})));
+        need(pose(*c[k], wave(2, kDirac, Dirac{1, 5, 1})));
         Term V = term(2, kGauss, turned(hill), k == 0 ? "00 30 11 02 23" : "00 30 12 03 21", shift(at, 0), shift(at, 1), shift(at, 2));
         for (int q = 0; q < V.rows; ++q) V.on[q] = {by[q], 0.0};
-        need(pose_field(*c[k], V));
+        need(pose(*c[k], V));
         start(*c[k], 0, term(2, kGauss, turned(pack), "00"), nullptr);
     }
-    if (!apply(*c[1], 0, kZero, kUnit, in_r(turn), 0, 0.0)) need(refusal(*c[1]));  // the spin of the start
-    if (!advance(*c[0], &f, 1, 0.0, 0.01, 40) || !advance(*c[1], &f, 1, 0.0, 0.01, 40)) need("a refusal");
-    if (!apply(*c[0], 0, kZero, kUnit, in_r(turn), 0, 0.0)) need(refusal(*c[0]));  // the spin of the end
+    if (!apply(*c[1], 0, kZero, kUnit, op(turn), 0, 0.0)) need(refusal(*c[1]));  // the spin of the start
+    if (!advance(*c[0], &f, 1, 0, 0.01, 40) || !advance(*c[1], &f, 1, 0, 0.01, 40)) need("a refusal");
+    if (!apply(*c[0], 0, kZero, kUnit, op(turn), 0, 0.0)) need(refusal(*c[0]));  // the spin of the end
     double off = 0.0, moved = 0.0;
     for (long i = 0; i < c[0]->g.N; ++i) {
         long j = 0;
@@ -362,16 +475,16 @@ void test_pair() {
     Core* one[2];
     for (int q = 0; q < 2; ++q) {
         one[q] = make({{16, 32}, {10, 12}, 1, 1, 1.0});
-        need(pose_kinetic(*one[q], 0, term(1, kPlanar, Planar{1, 3})));
-        need(pose_field(*one[q], term(1, kPairWells, PairWells{h[q], 0, 1.2}, "0")));
+        need(pose(*one[q], wave(1, kPlanar, Planar{1, 3})));
+        need(pose(*one[q], term(1, kPairWells, PairWells{h[q], 0, 1.2}, "0")));
         start(*one[q], 0, term(1, kPairPacket, PairPacket{0.9, k[q][0], k[q][1], 0, 0}, "0"), nullptr);
-        go(*one[q], 0.0, 0.02, 8);
+        go(*one[q], 0, 0.02, 8);
     }
     Core* two = make({{16, 32, 16, 32}, {10, 12, 10, 12}, 2, 1, 1.0});
-    need(pose_kinetic(*two, 0, term(2, kPlanarPair, PlanarPair{1, 3})));
-    need(pose_field(*two, term(2, kPairWells, PairWells{h[0], h[1], 1.2}, "00")));
+    need(pose(*two, wave(2, kPlanarPair, PlanarPair{1, 3})));
+    need(pose(*two, term(2, kPairWells, PairWells{h[0], h[1], 1.2}, "00")));
     start(*two, 0, term(2, kPairPacket, PairPacket{0.9, k[0][0], k[0][1], k[1][0], k[1][1]}, "00"), nullptr);
-    go(*two, 0.0, 0.02, 8);
+    go(*two, 0, 0.02, 8);
     const long M = one[0]->g.N;
     double off = 0.0;
     for (int a = 0; a < 2; ++a)
@@ -393,16 +506,16 @@ void test_order() {
     constexpr int kLaw = 4401, kSize = 4 * 128;
     static double t[kLaw], a[kLaw], b[kLaw], k[kLaw];
     for (int i = 0; i < kLaw; ++i) t[i] = (i - 200) * 0.0005, a[i] = 2 * std::sin(3 * t[i]), b[i] = 1.5 + std::cos(4 * t[i]), k[i] = 0.7 * std::sin(5 * t[i] + 0.3);
-    Term eps = term(2, kDirac, Dirac{1, 3, 1}), hill = term(2, kGauss, Gauss{1.5, kInf, kInf, 1.5, 0, 0, 0}, "00"), mass = term(2, kGauss, Gauss{0.8, kInf, kInf, 2, 0, 0, 0}, "30");
+    Term eps = wave(2, kDirac, Dirac{1, 3, 1}), hill = term(2, kGauss, bell(1.5, kInf, kInf, 1.5, 0, 0, 0), "00"), mass = term(2, kGauss, bell(0.8, kInf, kInf, 2, 0, 0, 0), "30");
     eps.law[eps.laws++] = {kMaxPar + 2, kLaw, t, k};
     hill.law[hill.laws++] = {kMaxPar + 2, kLaw, t, a};
     mass.law[mass.laws++] = {3, kLaw, t, b};
     static cplx end[5][kSize];
     auto run = [&](const Table& table, long steps, cplx* out) {
         Core* c = make({{1, 1, 128}, {1, 1, 32}, 2, 1, 1.0});
-        need(pose_step(*c, table)), need(pose_kinetic(*c, 0, eps)), need(pose_field(*c, hill)), need(pose_field(*c, mass));
-        start(*c, 0, term(2, kGauss, Gauss{1, kInf, kInf, 2, 0, 0, 1}, "00"), nullptr);
-        go(*c, 0.0, 2.0 / static_cast<double>(steps), steps);
+        need(pose_step(*c, table)), need(pose(*c, eps)), need(pose(*c, hill)), need(pose(*c, mass));
+        start(*c, 0, term(2, kGauss, bell(1, kInf, kInf, 2, 0, 0, 1), "00"), nullptr);
+        go(*c, 0, 2.0 / static_cast<double>(steps), steps);
         std::copy(c->psi, c->psi + kSize, out);
         core_free(c);
     };
@@ -422,14 +535,18 @@ void test_level() {
     // The levels of this well from a diagonalisation of the whole matrix, two components, 512 points.
     const double dense[2] = {-3.374858, -2.221023}, guess[2] = {-3.4, -2.2};
     Core* c = make({{1, 1, 128}, {1, 1, 40}, 2, 5, 1.0});
-    for (int n = 0; n < 5; ++n) need(pose_kinetic(*c, n, term(2, kDirac, Dirac{1, 10, 1})));
-    need(pose_field(*c, term(2, kGauss, Gauss{-4, kInf, kInf, 1.5, 0, 0, 0}, "00")));
-    const Term basis = term(2, kFreeSolutions, FreeSolutions{1, 10, 1});
+    for (int n = 0; n < 5; ++n) need(pose(*c, wave(2, kDirac, Dirac{1, 10, 1}), 1, &n));
+    need(pose(*c, term(2, kGauss, bell(-4, kInf, kInf, 1.5, 0, 0, 0), "00")));
+    const Term basis = wave(2, kFreeSolutions, FreeSolutions{1, 10, 1});
     for (int q = 0; q < 2; ++q) {
         const int own[4] = {1, 2, 3, 4};
-        double E, r;
-        start(*c, 0, term(2, kGauss, Gauss{1, kInf, kInf, 1, 0, 0, 0.5}, "00"), &basis);
-        if (!level(*c, 0, own, guess[q], 0.0, 3, 2000, &E, &r)) need(refusal(*c));
+        double E = NAN;
+        start(*c, 0, term(2, kGauss, bell(1, kInf, kInf, 1, 0, 0, 0.5), "00"), &basis);
+        const Task task = {0, own, 1.0, 0.0, nullptr, nullptr, [](void*) { return true; }};
+        if (!Level{guess[q], 3, 2000}.run(*c, task, &E)) need(refusal(*c));
+        const int x = 0;
+        const cplx e{E, 0.0};
+        const double r = claim(*c, 0, 1, &x, &kUnit, &e, 0.0);
         std::printf("       E = %.9f, |H psi - E psi| = %.1e\n", E, r);
         below("the claim: the residual", r, 1e-9);
         below("E against the diagonalisation, known to six digits", E - dense[q], 1e-6);
@@ -437,29 +554,163 @@ void test_level() {
     core_free(c);
 }
 
+// Operators are chains, the last written acts first. The spin of the rest frame is what the basis of the free solutions
+// makes of Sigma: of a packet written in that basis it is the spin written in, where < Sigma_z > itself is less.
+void test_chain() {
+    std::printf("operators as chains of functions of r and of k\n");
+    Core* c = make({{32, 1, 64}, {20, 1, 24}, 2, 1, 1.0});
+    const FreeSolutions d{1, 2, 1};
+    const Term basis = wave(2, kFreeSolutions, d), spin = term(2, kUniform, Uniform{1}, "03"), pack = term(2, kGauss, bell(1, 2, kInf, 1.5, 1.5, 0, 1), "00");
+    const Term hill = term(2, kGauss, bell(0.7, 1, kInf, 2, 0.5, 0, 0), "00 11 22", 1, 0, -2, {0.6, 0.8}), eps = wave(2, kDirac, Dirac{1, 2, 1});
+    Term back = basis, turned = hill;
+    back.adjoint = turned.adjoint = true;
+    const Operator whole = {1, {{kUnit, 2, {&basis, &pack}}}}, rest = {1, {{kUnit, 3, {&basis, &spin, &back}}}}, both = {1, {{kUnit, 2, {&hill, &eps}}}},
+                   other = {1, {{kUnit, 2, {&eps, &turned}}}};
+    if (!apply(*c, 0, kZero, kUnit, whole, kConstant, 0.0)) need(refusal(*c));
+    if (!apply(*c, 0, {1.0 / std::sqrt(measure(*c, kOne, 0, 0, 0.0).re), 0.0}, kZero, kOne, 0, 0.0)) need(refusal(*c));
+    below("the spin of the rest frame, less one", measure(*c, rest, 0, 0, 0.0).re - 1.0, 1e-14);
+    holds("< Sigma_z > itself is less", measure(*c, op(spin), 0, 0, 0.0).re < 0.99);
+    const cplx a = measure(*c, both, 0, 0, 0.0), b = measure(*c, other, 0, 0, 0.0);  // <(PQ)^+> is the conjugate of <PQ>
+    below("a product and its adjoint", std::sqrt(norm2(a - conj(b)) / norm2(a)), 1e-14);
+    static double line[64], plane[64 * 32];
+    const int along[kAxes] = {kSum, 0, kKeep}, all[kAxes] = {kKeep, 0, kKeep};
+    for (int s = kR; s <= kK; ++s) {
+        double sum[2] = {0.0, 0.0}, worst = 0.0;
+        if (!look(*c, both, 0, 0, 0.0, static_cast<Space>(s), along, line) || !look(*c, both, 0, 0, 0.0, static_cast<Space>(s), all, plane)) need(refusal(*c));
+        for (int k = 0; k < 64; ++k) {
+            double row = 0.0;
+            for (int i = 0; i < 32; ++i) row += plane[i + 32 * k], sum[1] += plane[i + 32 * k];
+            sum[0] += line[k], worst = std::max(worst, std::fabs(row - line[k]));
+        }
+        below(s == kR ? "the picture over r adds up to the number" : "the picture over k adds up to the number", (sum[0] - a.re) / a.re, 1e-13);
+        below("a plane adds up to its line", worst / std::fabs(a.re) + std::fabs(sum[1] - sum[0]) / std::fabs(a.re), 1e-13);
+    }
+    core_free(c);
+}
+
+// What a check with hbar = 1 and one kind of operator does not see.
+void test_units() {
+    std::printf("units, the order of a product, a vector potential across the line\n");
+    Core* c[2];
+    double E[2], r[2];
+    const int f = 0;
+    for (int q = 0; q < 2; ++q) {  // hbar and every energy doubled is the same run: a factor of two is exact
+        const double u = q + 1.0;
+        c[q] = make({{16, 1, 64}, {9, 1, 20}, 2, 1, u});
+        need(pose(*c[q], wave(2, kDirac, Dirac{u, 5, u})));
+        need(pose(*c[q], term(2, kGauss, bell(1.5 * u, 1.2, kInf, 1.5, 0, 0, 0), "00 13 02", 0, 0, 1, {1, -0.1})));
+        const Term basis = wave(2, kFreeSolutions, FreeSolutions{u, 5, u});
+        start(*c[q], 0, term(2, kGauss, bell(1, 1.5, kInf, 1.5, 0, 0, 1), "00"), &basis);
+        go(*c[q], 0, 1e-3, 300);
+        const cplx e{0.7 * u, 0.0};
+        E[q] = measure(*c[q], hamiltonian(*c[q], 0), 0, 0, 0).re / u, r[q] = claim(*c[q], 0, 1, &f, &kUnit, &e, 0) / u;
+    }
+    holds("hbar and the energies doubled: the same run, energy and claim, bit for bit",
+          std::memcmp(c[0]->psi, c[1]->psi, static_cast<std::size_t>(size(*c[0])) * sizeof(cplx)) == 0 && E[0] == E[1] && r[0] == r[1]);
+    core_free(c[0]), core_free(c[1]);
+
+    constexpr int n = 16;
+    constexpr double L = 7.0, h = L / n;
+    Core* s = make({{n}, {L}, 0, 2, 1.0});
+    start(*s, 0, term(0, kGauss, bell(1, 0.8, kInf, kInf, 1.3, 0, 0), "", 0.4), nullptr);
+    start(*s, 1, term(0, kGauss, bell(1, 1.1, kInf, kInf, -0.6, 0, 0), "", -0.9), nullptr);
+    const Term P = term(0, kGauss, bell(1, 1, kInf, kInf, 0.2, 0, 0), "", 0.3), Q = term(0, kGauss, bell(1, 2, kInf, kInf, 0.5, 0, 0), "", 0.7, 0, 0, kUnit, kK);
+    auto value = [](const Term& t, double x) {
+        const double y[kAxes][kBlock] = {{x}};
+        cplx o[1][kBlock];
+        t.f->at(y, t.par, o);
+        return std::complex<double>(o[0][0].re, o[0][0].im);
+    };
+    std::complex<double> sum = 0;  // < 0 | P(r) Q(k) | 1 > written out
+    for (int i = 0; i < n; ++i)
+        for (int j = 0; j < n; ++j)
+            for (int q = 0; q < n; ++q) {
+                const double k = 2 * kPi * (2 * q < n ? q : q - n) / L;
+                const std::complex<double> a(s->psi[i].re, -s->psi[i].im), b(s->psi[n + j].re, s->psi[n + j].im);
+                sum += a * value(P, std::remainder(-0.5 * L + i * h - 0.3, L)) * std::polar(h / n, k * (i - j) * h) * value(Q, k - 0.7) * b;
+            }
+    const cplx z = measure(*s, {1, {{kUnit, 2, {&P, &Q}}}}, 0, 1, 0);
+    below("< a | P(r) Q(k) | b > against the sum written out", std::abs(sum - std::complex<double>(z.re, z.im)) / std::abs(sum), 1e-13);
+    core_free(s);
+
+    double alpha[2];
+    for (int q = 0; q < 2; ++q) {  // A across the line: as the centre of eps, and as a field on the row of alpha_1
+        Core* one = make({{1, 1, 64}, {1, 1, 20}, 2, 1, 1.0});
+        Term eps = wave(2, kDirac, Dirac{1, 5, 1});
+        eps.centre[0] = q == 0 ? 0.3 : 0.0;
+        need(pose(*one, eps));
+        if (q == 1) need(pose(*one, term(2, kUniform, Uniform{-0.3 * 5}, "11", 0, 0, 0, kUnit, kK)));
+        const Term basis = wave(2, kFreeSolutions, FreeSolutions{1, 5, 1}), row = term(2, kUniform, Uniform{1}, "11");
+        start(*one, 0, term(2, kGauss, bell(1, kInf, kInf, 1.5, 0, 0, 1), "00"), &basis);
+        go(*one, 0, 0.05, 10);
+        alpha[q] = measure(*one, op(row), 0, 0, 0).re;
+        core_free(one);
+    }
+    below("a vector potential across the line, posed in two ways", (alpha[0] - alpha[1]) / alpha[1], 1e-12);
+    holds("and it does act", std::fabs(alpha[0]) > 1e-3);
+}
+
+// Yoshida's table of order four has factors that go back in time, and its clocks leave the step.
+void test_clocks() {
+    std::printf("a table whose clocks leave the step\n");
+    const double w = 1 / (2 - std::cbrt(2.0)), v = 1 - 2 * w, dt = 0.01, out = (w - 1) * dt;
+    const Table yoshida = {3, {w, v, w}, {w / 2, (w + v) / 2, (w + v) / 2, w / 2}};
+    const int f = 0;
+    static double t[4001], a[4001];
+    static cplx end[3][4 * 64];
+    auto run = [&](long steps, double step, int numbers, const double* when, const double* what, cplx* to) {
+        Core* c = make({{1, 1, 64}, {1, 1, 20}, 2, 1, 1.0});
+        Term hill = term(2, kGauss, bell(1, kInf, kInf, 1.5, 0, 0, 0), "00");
+        hill.law[hill.laws++] = {0, numbers, when, what};
+        need(pose_step(*c, yoshida)), need(pose(*c, wave(2, kDirac, Dirac{1, 3, 1}))), need(pose(*c, hill));
+        start(*c, 0, term(2, kGauss, bell(1, kInf, kInf, 1.5, 0, 0, 1), "00"), nullptr);
+        const bool ok = advance(*c, &f, 1, 0, step, steps);
+        if (to != nullptr) std::copy(c->psi, c->psi + 4 * 64, to);
+        core_free(c);
+        return ok;
+    };
+    bool right = true;
+    for (const double early : {0.99, 1.01})  // the free clock goes from -out to dt + out
+        for (const double late : {0.99, 1.01}) {
+            const double when[2] = {-early * out, 1 + late * out}, what[2] = {1, 1};
+            right = right && run(100, dt, 2, when, what, nullptr) == (early > 1 && late > 1);
+            const double back[2] = {-1 - late * out, early * out};
+            right = right && run(100, -dt, 2, back, what, nullptr) == (early > 1 && late > 1);
+        }
+    holds("a law has to hold every moment that a factor asks for, forwards and backwards", right);
+    for (int i = 0; i <= 4000; ++i) t[i] = (i - 500) * 0.0005, a[i] = 2 * std::sin(3 * t[i]);
+    const long steps[3] = {3200, 100, 200};
+    double off[3] = {};
+    for (int i = 0; i < 3; ++i) {
+        if (!run(steps[i], 1.0 / static_cast<double>(steps[i]), 4001, t, a, end[i])) need("a refusal");
+        for (int q = 0; q < 4 * 64; ++q) off[i] += norm2(end[i][q] - end[0][q]);
+    }
+    below("the order, less 4", 0.5 * std::log2(off[1] / off[2]) - 4.0, 0.1);
+}
+
 void test_named() {
     std::printf("a field acts on the functions it names\n");
     // Two functions, one drawn in and one pushed away by its field, both in a third that names nobody: the two runs apart.
-    const Term eps = term(2, kDirac, Dirac{1, 10, 1}), pack = term(2, kGauss, Gauss{1, kInf, kInf, 1.5, 0, 0, 1}, "00");
-    const Term own[2] = {term(2, kGauss, Gauss{-2, kInf, kInf, 1, 0, 0, 0}, "00"), term(2, kGauss, Gauss{2, kInf, kInf, 1, 0, 0, 0}, "00")};
-    const Term common = term(2, kGauss, Gauss{0.5, kInf, kInf, 2, 0, 0, 0}, "30");
+    const Term eps = wave(2, kDirac, Dirac{1, 10, 1}), pack = term(2, kGauss, bell(1, kInf, kInf, 1.5, 0, 0, 1), "00");
+    const Term own[2] = {term(2, kGauss, bell(-2, kInf, kInf, 1, 0, 0, 0), "00"), term(2, kGauss, bell(2, kInf, kInf, 1, 0, 0, 0), "00")};
+    const Term common = term(2, kGauss, bell(0.5, kInf, kInf, 2, 0, 0, 0), "30");
     const int both[2] = {0, 1}, none = 5;
     Core* c = make({{1, 1, 64}, {1, 1, 20}, 2, 2, 1.0});
-    need(pose_field(*c, common));
-    for (int n = 0; n < 2; ++n) need(pose_kinetic(*c, n, eps)), need(pose_field(*c, own[n], 1, &n)), start(*c, n, pack, nullptr);
-    if (!advance(*c, both, 2, 0.0, 1e-3, 200)) need(refusal(*c));
+    need(pose(*c, common));
+    for (int n = 0; n < 2; ++n) need(pose(*c, eps, 1, &n)), need(pose(*c, own[n], 1, &n)), start(*c, n, pack, nullptr);
+    if (!advance(*c, both, 2, 0, 1e-3, 200)) need(refusal(*c));
     bool same = true;
     for (int n = 0; n < 2; ++n) {
         Core* one = make({{1, 1, 64}, {1, 1, 20}, 2, 1, 1.0});
-        need(pose_kinetic(*one, 0, eps)), need(pose_field(*one, common)), need(pose_field(*one, own[n]));
+        need(pose(*one, eps)), need(pose(*one, common)), need(pose(*one, own[n]));
         start(*one, 0, pack, nullptr);
-        go(*one, 0.0, 1e-3, 200);
+        go(*one, 0, 1e-3, 200);
         same = same && std::memcmp(one->psi, function(*c, n), static_cast<std::size_t>(size(*c)) * sizeof(cplx)) == 0;
         core_free(one);
     }
     holds("two functions in one run are the two runs, bit for bit", same);
     holds("their fields do differ: <H> parts", std::fabs(measure(*c, hamiltonian(*c, 0), 0, 0, 0).re - measure(*c, hamiltonian(*c, 1), 1, 1, 0).re) > 0.1);
-    holds("a function that is not there is refused", pose_field(*c, common, 1, &none) != nullptr);
+    holds("a function that is not there is refused", pose(*c, common, 1, &none) != nullptr);
     core_free(c);
 }
 
@@ -470,29 +721,57 @@ void test_doors() {
     const char* why;
     Term t;
     holds("a function that is not there", !advance(*c, &none, 1, 0, 1e-3, 1) && !apply(*c, kConstant, kUnit, kUnit, kOne, 0, 0) && !std::isfinite(measure(*c, kOne, 0, 2, 0).re));
-    holds("a function without a kinetic operator", !advance(*c, &zero, 1, 0, 1e-3, 1));
+    const int twice_named[2] = {0, 0};
+    holds("a function named twice for one step", !advance(*c, twice_named, 2, 0, 1e-3, 1));
+    holds("a term of other matrices, numbers of another function", pose(*c, term(1, kUniform, Uniform{1}, "3")) != nullptr && term_make(t, 2, kR, kDirac, Uniform{1}) != nullptr);
     holds("a grid of 63 points", core_make({{1, 1, 63}, {1, 1, 20}, 2, 1, 1.0}, &why) == nullptr && why != nullptr);
-    holds("a row of three digits for two matrices", term_make(t, 2, kUniform, Uniform{1}, "300") != nullptr && term_make(t, 2, kDirac, Dirac{1, 1, 1}, "00") != nullptr);
-    need(pose_kinetic(*c, 0, term(2, kDirac, Dirac{0, 10, 1})));
-    start(*c, 0, term(2, kGauss, Gauss{1, kInf, kInf, 1.5, 0, 0, 0}, "00"), nullptr);
+    holds("a row of three digits for two matrices", term_make(t, 2, kR, kUniform, Uniform{1}, "300") != nullptr && term_make(t, 2, kR, kDirac, Dirac{1, 1, 1}, "00") != nullptr);
+    need(pose(*c, wave(2, kDirac, Dirac{0, 10, 1})));
+    start(*c, 0, term(2, kGauss, bell(1, kInf, kInf, 1.5, 0, 0, 0), "00"), nullptr);
     holds("no refusal: a particle without mass", advance(*c, &zero, 1, 0, 1e-3, 10));
-    need(pose_field(*c, term(2, kGauss, Gauss{1, kInf, kInf, 1, 0, 0, 0}, "00", 0, 0, 0, {0.0, 1.0})));
+    need(pose(*c, term(2, kGauss, bell(1, kInf, kInf, 1, 0, 0, 0), "00", 0, 0, 0, {0.0, 1.0})));
     holds("no refusal: a field that makes the norm grow", advance(*c, &zero, 1, 0, 1e-3, 10) && measure(*c, kOne, 0, 0, 0).re > 1.0);
     static const double when[2] = {0, 0.1}, what[2] = {1, 2};
     Term late = term(2, kUniform, Uniform{1}, "00");
     late.law[late.laws++] = {0, 2, when, what};
-    need(pose_field(*c, late));
-    holds("a law whose numbers end before the run does", advance(*c, &zero, 1, 0, 1e-3, 100) && !advance(*c, &zero, 1, 0.1, 1e-3, 1));
-    need(pose_field(*c, term(2, kGauss, Gauss{1, kInf, kInf, 0, 0, 0, 0}, "00")));
+    need(pose(*c, late));
+    holds("a law whose numbers end before the run does", advance(*c, &zero, 1, 0, 1e-3, 100) && !advance(*c, &zero, 1, 100, 1e-3, 1));
+    need(pose(*c, term(2, kGauss, bell(1, kInf, kInf, 0, 0, 0, 0), "00")));
     holds("a field that is no number: a width of zero", !advance(*c, &zero, 1, 0, 1e-3, 1) && refusal(*c) != nullptr);
+    core_free(c);
+
+    c = make({{1, 1, 64}, {1, 1, 20}, 2, 2, 0.7});
+    need(pose(*c, wave(2, kDirac, Dirac{1, 10, 0.7})));
+    const Term flat = term(2, kUniform, Uniform{3}, "00");
+    need(pose(*c, flat));
+    start(*c, 0, flat, nullptr);  // at rest in a uniform field: a level of the energy 3
+    const cplx e{3.0, 0.0};
+    below("a level, hbar = 0.7: the residual", claim(*c, 0, 1, &zero, &kUnit, &e, 0.0), 1e-13);
+    const cplx half{0.5, 0.0}, less{1.5, 0.0};
+    below("the same with half the length", claim(*c, 0, 1, &zero, &half, &less, 0.0), 1e-13);
+    const int one = 1;
+    holds("a claim that is no state", !std::isfinite(claim(*c, 1, 1, &one, &kUnit, &e, 0.0)));
+    const double E = measure(*c, hamiltonian(*c, 0), 0, 0, 0).re;
+    Term twice = flat;
+    twice.law[0] = twice.law[1] = {0, 2, when, what}, twice.laws = 2;
+    holds("two laws on one parameter, and the term is not kept", pose(*c, twice) != nullptr && measure(*c, hamiltonian(*c, 0), 0, 0, 0).re == E);
+    holds("a step whose parts add up to one half", pose_step(*c, {1, {0.5}, {0.25, 0.25}}) != nullptr && pose_step(*c, kBM4) == nullptr);
+    bool all = true;
+    twice.laws = 1;
+    need(pose(*c, twice));
+    for (long n = 1; n < 1000; ++n) all = all && advance(*c, &zero, 1, n - 1, 0.1 / static_cast<double>(n), 1);
+    holds("a law that ends with the run, whatever the number of steps", all);
+    c->psi[70].re = NAN;
+    holds("a wave function that is no number: a sum, a step, and the run is over", !apply(*c, 1, kUnit, kUnit, kOne, 0, 0.0) && !advance(*c, &zero, 1, 0, 1e-3, 1) && !apply(*c, 1, kZero, kUnit, kOne, 1, 0.0));
     core_free(c);
 }
 
 const struct {
     const char* name;
     void (*run)();
-} kChecks[] = {{"factor", test_factor}, {"norm", test_norm}, {"barrier", test_barrier}, {"klein", test_klein}, {"well", test_well},
-               {"parts", test_parts}, {"moving", test_moving}, {"turned", test_turned}, {"pair", test_pair}, {"order", test_order}, {"level", test_level}, {"named", test_named}, {"doors", test_doors}};
+} kChecks[] = {{"factor", test_factor}, {"series", test_series}, {"catch", test_catch}, {"norm", test_norm}, {"barrier", test_barrier}, {"klein", test_klein}, {"well", test_well},
+               {"parts", test_parts}, {"moving", test_moving}, {"turned", test_turned}, {"pair", test_pair}, {"order", test_order}, {"level", test_level}, {"chain", test_chain}, {"units", test_units}, {"clocks", test_clocks},
+               {"named", test_named}, {"doors", test_doors}};
 
 }  // namespace
 

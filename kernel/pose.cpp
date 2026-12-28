@@ -1,0 +1,881 @@
+// A config into a problem posed to the core: names into numbers, laws and terms, phrases into operators.
+
+#include "modules_print.hpp"  // made by the build: kPrint, a number made of every file of kernel/
+#include "text.hpp"
+
+#include <initializer_list>
+
+namespace kernel {
+
+// ------------------------------------------------------------- words
+
+namespace {
+
+const Word* word_of(Setup& s, const char* name);
+
+// A number, written out or by name, with a sign or without.
+bool number_of(Setup& s, const char* about, const char* text, cplx& z) {
+    if (literal(text, z)) {
+        return true;
+    }
+    const bool minus = *text == '-';
+    const char* const name = text + (minus ? 1 : 0);
+    if (!is_name(name) || config_find(s.cfg, name) == nullptr) {
+        return wrong(s, about, "neither a number nor a name: ", text);
+    }
+    const Word* const w = word_of(s, name);
+    if (w == nullptr) {
+        return false;
+    }
+    if (w->kind != kNumber) {
+        return wrong(s, about, "this name is no number: ", name);
+    }
+    z = minus ? cplx{-w->number.re, -w->number.im} : w->number;
+    return true;
+}
+bool real_of(Setup& s, const char* about, const char* text, double& v) {
+    cplx z;
+    if (!number_of(s, about, text, z)) {
+        return false;
+    }
+    v = z.re;
+    return z.im == 0.0 || wrong(s, about, "a real number is wanted: ", text);
+}
+// A line that is one number, or `preset` without the line.
+bool line_number(Setup& s, const char* key, double preset, double& v) {
+    v = preset;
+    return config_find(s.cfg, key) == nullptr || real_of(s, key, key, v);
+}
+bool whole(Setup& s, const char* key, double v, double least, double most, long& n) {
+    n = static_cast<long>(std::fmin(std::fmax(v, least), most));
+    return static_cast<double>(n) == v || wrong(s, key, "a whole number in its range is wanted");
+}
+
+bool table_like(const char* body) { return body[0] == '@' || std::strcspn(body, ":") < std::strcspn(body, " ="); }
+
+// Moments and values into a law of the setup; returned is its number, -1 with the reason.
+int table_make(Setup& s, const char* about, const char* body) {
+    long n = 0, room = 0;
+    double* t = nullptr;
+    auto keep = [&](double moment, double value) {
+        if (n == room) {
+            room = room == 0 ? 64 : 2 * room;
+            double* const more = static_cast<double*>(std::realloc(t, 2 * static_cast<std::size_t>(room) * sizeof(double)));
+            if (more == nullptr) {
+                return wrong(s, about, "out of memory");
+            }
+            t = more;
+        }
+        t[2 * n] = moment, t[2 * n + 1] = value;
+        ++n;
+        return true;
+    };
+    bool ok = s.laws < kMaxTables || wrong(s, about, "too many laws");
+    if (ok && body[0] == '@') {
+        std::FILE* const f = std::fopen(body + 1, "r");
+        char text[256];
+        ok = f != nullptr || wrong(s, about, "cannot open the file ", body + 1);
+        while (ok && std::fgets(text, sizeof text, f) != nullptr) {
+            char* end = nullptr;
+            const char* const from = text + std::strspn(text, " \t");
+            if (*from == '#' || *from == '\n' || *from == '\0') {
+                continue;
+            }
+            const double moment = std::strtod(from, &end);
+            const char* const next = end + std::strspn(end, " \t,;");
+            const double value = std::strtod(next, &end);
+            ok = (end != next && std::isfinite(moment) && std::isfinite(value)) || wrong(s, about, "a line of the file is no moment and value: ", text);
+            ok = ok && keep(moment, value);
+        }
+        if (f != nullptr) {
+            std::fclose(f);
+        }
+    } else {
+        char one[kBodyLen], part[kBodyLen];
+        for (const char* q = body; ok && (q = piece(q, " ", one)) != nullptr;) {
+            double v[2];
+            const char* r = one;
+            for (int k = 0; ok && k < 2; ++k) {
+                r = piece(r, ":", part);
+                ok = (r != nullptr || wrong(s, about, "a law is written moment:value: ", one)) && real_of(s, about, part, v[k]);
+            }
+            ok = ok && (*r == '\0' || wrong(s, about, "a law is written moment:value: ", one)) && keep(v[0], v[1]);
+        }
+    }
+    ok = ok && (n > 0 || wrong(s, about, "a law without a number"));
+    double* const both = ok ? static_cast<double*>(std::malloc(2 * static_cast<std::size_t>(n) * sizeof(double))) : nullptr;
+    if (both == nullptr) {
+        std::free(t);
+        return ok ? (wrong(s, about, "out of memory"), -1) : -1;
+    }
+    for (long i = 0; i < n; ++i) {
+        both[i] = t[2 * i], both[n + i] = t[2 * i + 1];
+    }
+    std::free(t);
+    s.law[s.laws] = {0, static_cast<int>(n), both, both + n};
+    return s.laws++;
+}
+
+// on=S or on=30, on=V,Bx:0.5i, on=P:c:2: rows by their digits or by a name that stands for a matrix, times numbers.
+bool rows_of(Setup& s, const char* about, const char* text, Term& t) {
+    char one[kBodyLen], part[kBodyLen];
+    if (t.f->rows[0] != '\0') {
+        return wrong(s, about, "this function names its rows itself");
+    }
+    t.rows = 0;
+    for (const char* q = text; (q = piece(q, ",", one)) != nullptr;) {
+        const char* r = piece(one, ":", part);
+        const Word* w = nullptr;
+        cplx matrix[kMaxFill][kBlock];
+        int row = -1, count = 1;
+        cplx by{1.0, 0.0};
+        if (is_name(part)) {
+            w = config_find(s.cfg, part) != nullptr ? word_of(s, part) : nullptr;
+            if (w == nullptr || w->kind != kPoint || !w->term.f->everywhere) {
+                return w == nullptr && s.why[0] != '\0' ? false : wrong(s, about, "this name stands for no matrix, a function that is the same everywhere: ", part);
+            }
+            count = w->term.rows;
+            const double nowhere[kAxes][kBlock] = {};
+            w->term.f->at(nowhere, w->term.par, matrix);
+        } else {
+            row = row_number(part, s.box.p);
+            if (row < 0) {
+                return wrong(s, about, "a row is a string of p digits, 0 to 3, or a name: ", part);
+            }
+        }
+        while ((r = piece(r, ":", part)) != nullptr) {
+            cplx z;
+            if (!number_of(s, about, part, z)) {
+                return false;
+            }
+            by = by * z;
+        }
+        for (int k = 0; k < count; ++k) {
+            if (t.rows == kMaxFill) {
+                return wrong(s, about, "too many rows");
+            }
+            t.row[t.rows] = w != nullptr ? w->term.row[k] : row;
+            t.on[t.rows++] = w != nullptr ? by * (w->term.on[k] * matrix[w->term.f->rows[0] == '\0' ? 0 : k][0]) : by;
+        }
+    }
+    return t.rows > 0 || wrong(s, about, "no row is named after on=");
+}
+
+// Is this the name of a number that every axis has, "w" of the list ".. w*=inf .."?
+bool for_axes(const char* list, const char* name) {
+    char text[kKeyLen + 2];
+    std::snprintf(text, sizeof text, "%s*", name);
+    const char* const at = std::strstr(list, text);
+    return at != nullptr && (at == list || at[-1] == ' ');
+}
+constexpr char kVectors[] = "x";  // the centre
+
+// name=1.5 is the same number for every axis, name=1.5,2 those of the first two, the others are not given: set("name1", "1.5"), ..
+template <class Set>
+bool each_axis(Setup& s, const char* about, const char* name, const char* text, Set set) {
+    char one[kBodyLen], full[kKeyLen];
+    int count = 0;
+    for (const char* q = text; (q = piece(q, ",", one)) != nullptr;) {
+        ++count;
+    }
+    if (count > s.axes) {
+        return wrong(s, about, "a list longer than the number of axes: ", text);
+    }
+    const char* q = text;
+    for (int d = 0; d < (count > 1 ? count : s.axes); ++d) {
+        q = count > 1 || d == 0 ? piece(q, ",", one) : q;
+        std::snprintf(full, sizeof full, "%s%d", name, d + 1);
+        if (!set(full, one)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// name = text for a function that is put somewhere: a parameter, a coordinate of its centre, its rows; a number or a law.
+bool term_set(Setup& s, const char* about, Term& t, const char* name, const char* text) {
+    if (same(name, "on")) {
+        return rows_of(s, about, text, t);
+    }
+    if (among(kVectors, name) || for_axes(t.f->par, name)) {
+        return each_axis(s, about, name, text, [&](const char* one, const char* value) { return term_set(s, about, t, one, value); });
+    }
+    int par = -1;
+    char p[kKeyLen], preset[kKeyLen];
+    for (int k = 0; par_at(t.f->par, k, p, preset); ++k) {
+        par = same(p, name) ? k : par;
+    }
+    for (int d = 0; par < 0 && d < kAxes; ++d) {
+        par = name[0] == 'x' && name[1] == '1' + d && name[2] == '\0' ? kMaxPar + d : par;
+    }
+    if (par < 0) {
+        return wrong(s, about, "there is no such number: ", name);
+    }
+    const Word* const w = is_name(text) && config_find(s.cfg, text) != nullptr ? word_of(s, text) : nullptr;
+    if (table_like(text) || (w != nullptr && w->kind == kTable)) {
+        const int law = w != nullptr ? w->law : table_make(s, about, text);
+        if (law < 0) {
+            return false;
+        }
+        if (t.laws == kMaxLaws) {
+            return wrong(s, about, "too many laws on one function");
+        }
+        t.law[t.laws] = s.law[law];
+        t.law[t.laws++].par = par;
+        return true;
+    }
+    return real_of(s, about, text, par < kMaxPar ? t.par[par] : t.centre[par - kMaxPar]);
+}
+
+// The parameters of a list "height=1 w" from the text "w=2 .."; what is no parameter goes to `other`.
+template <class Other>
+bool pars_of(Setup& s, const char* about, const char* list, const char* text, double par[kMaxPar], Other other) {
+    char one[kBodyLen], name[kKeyLen], preset[kKeyLen];
+    bool given[kMaxPar] = {};
+    for (int k = 0; par_at(list, k, name, preset); ++k) {
+        cplx z{0.0, 0.0};
+        given[k] = preset[0] != '\0' && literal(preset, z);
+        par[k] = z.re;
+    }
+    auto set = [&](const char* key, const char* value) {
+        int k = 0;
+        while (par_at(list, k, name, preset) && !same(name, key)) {
+            ++k;
+        }
+        if (k == words(list)) {
+            return other(key, value);
+        }
+        given[k] = !table_like(value) && real_of(s, about, value, par[k]);
+        return given[k] || s.why[0] != '\0' ? given[k] : wrong(s, about, "a law stands in a line of its own, NAME.NUMBER = 0:1 2:3: ", key);
+    };
+    for (const char* q = text; (q = piece(q, " ", one)) != nullptr;) {
+        char* const eq = std::strchr(one, '=');
+        if (eq == nullptr) {
+            return wrong(s, about, "NAME=NUMBER is wanted: ", one);
+        }
+        *eq = '\0';
+        if (for_axes(list, one) ? !each_axis(s, about, one, eq + 1, set) : !set(one, eq + 1)) {
+            return false;
+        }
+    }
+    for (int k = 0; par_at(list, k, name, preset); ++k) {
+        if (!given[k]) {
+            return wrong(s, about, "this number has to be given: ", name);
+        }
+    }
+    return true;
+}
+
+bool point_of(Setup& s, const char* name, const char* body, Term& t) {
+    char one[kBodyLen], unit[kMaxPar] = {};
+    const char* rest = piece(body, " ", one);
+    const bool of_k = same(one, "k");
+    if (of_k && (rest = piece(rest, " ", one)) == nullptr) {
+        return wrong(s, name, "the name of a function is wanted after k");
+    }
+    const Function* const f = function_find(one);
+    if (f == nullptr) {
+        return wrong(s, name, "neither a number, a law, a function nor a name: ", one);
+    }
+    double par[kMaxPar] = {};
+    std::memset(unit, '0', static_cast<std::size_t>(s.box.p));
+    const Space space = of_k ? kK : f->everywhere ? kAny : kR;
+    const char* const why = term_make(t, s.box.p, space, *f, static_cast<const double*>(par), f->rows[0] != '\0' ? "" : unit);
+    if (why != nullptr) {
+        return wrong(s, name, why);
+    }
+    Term place = t;
+    if (!pars_of(s, name, f->par, rest, par, [&](const char* key, const char* text) { return term_set(s, name, place, key, text); })) {
+        return false;
+    }
+    t = place;
+    std::memcpy(t.par, par, sizeof par);
+    const std::size_t n = std::strlen(name);
+    for (int i = 0; i < s.cfg.n; ++i) {
+        const Line& l = s.cfg.line[i];
+        if (std::strncmp(l.key, name, n) == 0 && l.key[n] == '.' && !term_set(s, l.key, t, l.key + n + 1, l.body)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+const Word* word_of(Setup& s, const char* name) {
+    for (int i = 0; i < s.words; ++i) {
+        if (same(s.word[i].name, name)) {
+            return &s.word[i];
+        }
+    }
+    const Line* const l = config_find(s.cfg, name);
+    if (l == nullptr || among(kLines, name)) {
+        wrong(s, name, "there is no such name");
+        return nullptr;
+    }
+    if (s.depth > 16) {
+        wrong(s, name, "names that stand for each other");
+        return nullptr;
+    }
+    ++s.depth;
+    Word w{};
+    w.name = l->key;
+    bool ok = true;
+    if (table_like(l->body)) {
+        w.kind = kTable;
+        w.law = table_make(s, name, l->body);
+        ok = w.law >= 0;
+    } else if (literal(l->body, w.number)) {
+        w.kind = kNumber;
+    } else if (is_name(l->body) && function_find(l->body) == nullptr && config_find(s.cfg, l->body) != nullptr) {
+        const Word* const same_as = word_of(s, l->body);
+        ok = same_as != nullptr;
+        if (ok) {
+            w = *same_as;
+            w.name = l->key;
+        }
+    } else {
+        w.kind = kPoint;
+        ok = point_of(s, l->key, l->body, w.term);
+    }
+    --s.depth;
+    if (ok && s.words == kMaxWords) {
+        ok = wrong(s, name, "too many names");
+    }
+    if (!ok) {
+        return nullptr;
+    }
+    s.word[s.words] = w;
+    return &s.word[s.words++];
+}
+
+// ------------------------------------------------------------- phrases
+
+const Term* part_keep(Setup& s, const char* about, const Term& t) {
+    if (s.parts == kMaxParts) {
+        wrong(s, about, "too many parts");
+        return nullptr;
+    }
+    s.part[s.parts] = t;
+    return &s.part[s.parts++];
+}
+
+// O <- O times the sum of `count` products.
+bool times(Setup& s, const char* about, Operator& O, int first, const Product* by, int count) {
+    const int old = O.n;
+    Product all[kMaxTerms];
+    int n = 0;
+    for (int a = first; a < old; ++a) {
+        for (int b = 0; b < count; ++b) {
+            if (first + n == kMaxTerms || O.s[a].n + by[b].n > kMaxFactors) {
+                return wrong(s, about, "too long: a phrase is up to 16 products of up to 6 names");
+            }
+            Product& p = all[n++];
+            p = O.s[a];
+            p.by = p.by * by[b].by;
+            for (int k = 0; k < by[b].n; ++k) {
+                p.f[p.n++] = by[b].f[k];
+            }
+        }
+    }
+    std::memcpy(O.s + first, all, static_cast<std::size_t>(n) * sizeof(Product));
+    O.n = first + n;
+    return true;
+}
+
+// The sum of products that `text` says; H, eps and phi are those of function j (-1: they have no meaning yet).
+bool operator_of(Setup& s, const char* about, const char* text, int j, Operator& O) {
+    char one[kBodyLen];
+    int first = 0;        // of the products that are being multiplied
+    bool fresh = true;    // nothing of the product has been read
+    double sign = 1.0;
+    O = Operator{};
+    auto begin = [&]() {
+        first = O.n;
+        if (O.n == kMaxTerms) {
+            return wrong(s, about, "too long: a phrase is up to 16 products of up to 6 names");
+        }
+        O.s[O.n++] = {{sign, 0.0}, 0, {}};
+        return true;
+    };
+    if (!begin()) {
+        return false;
+    }
+    for (const char* q = text; (q = piece(q, " ", one)) != nullptr;) {
+        if (same(one, "+") || same(one, "-")) {
+            if (fresh && (O.n != 1 || same(one, "+") || sign < 0.0)) {
+                return wrong(s, about, "a name or a number is wanted after a sign");
+            }
+            sign = same(one, "-") ? -1.0 : 1.0;
+            if (fresh) {
+                O.s[0].by = {sign, 0.0};
+            } else if (!begin()) {
+                return false;
+            }
+            fresh = true;
+            continue;
+        }
+        Product by[kMaxTerms];
+        int count = 1;
+        by[0] = {{1.0, 0.0}, 0, {}};
+        const std::size_t length = std::strlen(one);
+        const bool adjoint = one[length - 1] == '\'';
+        one[length - (adjoint ? 1 : 0)] = '\0';
+        if (literal(one, by[0].by)) {
+            if (!fresh || adjoint) {
+                return wrong(s, about, "a number stands at the beginning of its product, and a sign between spaces: ", one);
+            }
+        } else if (among("H eps phi", one)) {
+            if (j < 0 || adjoint) {
+                return wrong(s, about, "this name has no meaning here: ", one);
+            }
+            count = 0;
+            for (int k = 0; k < s.H[j].n; ++k) {
+                if (same(one, "H") || (space_of(s.H[j].s[k]) == kK) == same(one, "eps")) {
+                    by[count++] = s.H[j].s[k];
+                }
+            }
+        } else {
+            const Word* const w = is_name(one) ? word_of(s, one) : nullptr;
+            if (w == nullptr) {
+                return s.why[0] != '\0' ? false : wrong(s, about, "neither a number nor a name: ", one);
+            }
+            if (w->kind == kTable) {
+                return wrong(s, about, "a law moves a number of a function, it is no operator: ", one);
+            }
+            if (w->kind == kNumber) {
+                by[0].by = adjoint ? conj(w->number) : w->number;
+            } else {
+                Term t = w->term;
+                t.adjoint = adjoint;
+                by[0].n = 1;
+                by[0].f[0] = adjoint ? part_keep(s, about, t) : &w->term;
+                if (by[0].f[0] == nullptr) {
+                    return false;
+                }
+            }
+        }
+        if (!times(s, about, O, first, by, count)) {
+            return false;
+        }
+        fresh = false;
+    }
+    return !fresh || wrong(s, about, "a name or a number is wanted at the end");
+}
+
+// <i| O |j>, or O alone between function 0 and itself.
+bool phrase_of(Setup& s, const Line& l, const char* name, Phrase& f) {
+    f = Phrase{};
+    f.name = name;
+    char inside[kBodyLen];
+    std::snprintf(inside, sizeof inside, "%s", l.body);
+    if (l.body[0] == '<') {
+        const char* const a = std::strchr(l.body, '|');
+        const char* const b = std::strrchr(l.body, '|');
+        const std::size_t n = std::strlen(l.body);
+        if (a == nullptr || b == a || l.body[n - 1] != '>') {
+            return wrong(s, l.key, "written <1| O |0>, with numbers of functions or the word `one`");
+        }
+        const char *const from[2] = {l.body + 1, b + 1}, *const to[2] = {a, l.body + n - 1};
+        for (int k = 0; k < 2; ++k) {
+            char who[kBodyLen];
+            long number = 0;
+            double v = 0.0;
+            copy_words(from[k], to[k], who, sizeof who);
+            if (!same(who, "one") && !(real_of(s, l.key, who, v) && whole(s, l.key, v, 0, kMaxSet - 1, number))) {
+                return false;
+            }
+            (k == 0 ? f.i : f.j) = same(who, "one") ? kConstant : static_cast<int>(number);
+        }
+        copy_words(a + 1, b, inside, sizeof inside);
+    }
+    if (f.i >= s.functions || f.j >= s.functions) {
+        return wrong(s, l.key, "there is no function of that number");
+    }
+    return operator_of(s, l.key, inside, f.j == kConstant ? (f.i == kConstant ? 0 : f.i) : f.j, f.O);
+}
+
+// ------------------------------------------------------------- the problem
+
+// The number of axes: the line `axes`, or as many as `n` has numbers. A line with a * in it is a line for every axis, "x* =
+// linear a*=1" is x1 = linear a1=1 and so on, unless the config has that line itself.
+bool axes_of(Setup& s, const Config& c) {
+    char one[kBodyLen];
+    s.axes = 0;
+    if (const Line* const l = config_find(c, "n")) {
+        for (const char* q = l->body; (q = piece(q, " ", one)) != nullptr;) {
+            ++s.axes;
+        }
+    }
+    if (const Line* const l = config_find(c, "axes")) {
+        cplx z{0.0, 0.0};
+        s.axes = literal(l->body, z) ? static_cast<int>(std::fmin(std::fabs(z.re), 99.0)) : 0;
+        if (static_cast<double>(s.axes) != z.re) {
+            s.axes = 0;
+        }
+    }
+    if (s.axes < 1 || s.axes > kAxes) {
+        return wrong(s, "axes", "a run has 1 to 6 axes: axes = 2, or a list for n");
+    }
+    s.cfg.n = 0;
+    for (int i = 0; i < c.n; ++i) {
+        const Line& l = c.line[i];
+        const bool many = std::strchr(l.key, '*') != nullptr;
+        if (same(l.key, "use")) {
+            continue;
+        }
+        if (!many && std::strchr(l.body, '*') != nullptr) {
+            return wrong(s, l.key, "a * in the body, a line for every axis, wants one in the name");
+        }
+        for (int d = 0; d < (many ? s.axes : 1); ++d) {
+            Line now = l;
+            for (char* q = now.key; many && *q != '\0'; ++q) {
+                *q = *q == '*' ? static_cast<char>('1' + d) : *q;
+            }
+            for (char* q = now.body; many && *q != '\0'; ++q) {
+                *q = *q == '*' ? static_cast<char>('1' + d) : *q;
+            }
+            if (many && config_find(c, now.key) != nullptr) {
+                continue;
+            }
+            if (s.cfg.n == kMaxLines) {
+                return wrong(s, l.key, "too many lines");
+            }
+            s.cfg.line[s.cfg.n++] = now;
+        }
+    }
+    return true;
+}
+
+bool vector_of(Setup& s, const char* key, double* v, int most, int& n) {
+    const Line* const l = config_find(s.cfg, key);
+    char one[kBodyLen];
+    n = 0;
+    if (l == nullptr) {
+        return wrong(s, key, "this line is missing");
+    }
+    for (const char* q = l->body; (q = piece(q, " ", one)) != nullptr;) {
+        if (n == most) {
+            return wrong(s, key, "too many numbers");
+        }
+        if (!real_of(s, key, one, v[n++])) {
+            return false;
+        }
+    }
+    return true;
+}
+bool box_of(Setup& s) {
+    double v[2][kAxes], p = 0.0, hbar = 1.0;
+    int count = 0;
+    long n = 0;
+    if (config_find(s.cfg, "p") == nullptr) {
+        return wrong(s, "p", "this line is missing: a function has 2^p components (use = dirac.cfg has it)");
+    }
+    if (!line_number(s, "p", 0.0, p) || !whole(s, "p", p, 0, 4, n) || !line_number(s, "hbar", 1.0, hbar)) {
+        return false;
+    }
+    s.box = Box{{}, {}, static_cast<int>(n), 1, hbar};
+    const char* const key[2] = {"n", "L"};
+    for (int k = 0; k < 2; ++k) {
+        if (!vector_of(s, key[k], v[k], kAxes, count)) {
+            return false;
+        }
+        if (count != 1 && count != s.axes) {
+            return wrong(s, key[k], "one number for every axis or a list of as many as there are axes is wanted");
+        }
+        for (int d = 1; count == 1 && d < s.axes; ++d) {
+            v[k][d] = v[k][0];
+        }
+    }
+    for (int d = 0; d < s.axes; ++d) {
+        if (!whole(s, "n", v[0][d], 1, 1 << 30, n)) {
+            return false;
+        }
+        s.box.n[d] = static_cast<int>(n);
+        s.box.L[d] = v[1][d];
+    }
+    return true;
+}
+bool time_of(Setup& s) {
+    double rows = 1.0, dt = 0.0;
+    if (!line_number(s, "span", 0.0, s.span) || !line_number(s, "rows", 1.0, rows) || !line_number(s, "dt", 0.0, dt) || !whole(s, "rows", rows, 1, 1e9, s.rows)) {
+        return false;
+    }
+    if (!(s.span >= 0.0) || !std::isfinite(s.span)) {
+        return wrong(s, "span", "a time is not below zero");
+    }
+    s.steps = 1;
+    if (s.span > 0.0) {
+        if (!(dt > 0.0)) {
+            return wrong(s, "dt", "the step is set by hand: dt = ..");
+        }
+        const double a_row = std::round(s.span / static_cast<double>(s.rows) / dt);
+        if (!(a_row < 1e15)) {
+            return wrong(s, "dt", "too many steps");
+        }
+        s.steps = a_row < 1.0 ? 1 : static_cast<long>(a_row);
+    }
+    s.dt = s.span / static_cast<double>(s.rows * s.steps);
+    return true;
+}
+bool step_of(Setup& s) {
+    if (config_find(s.cfg, "step") == nullptr) {
+        return true;
+    }
+    double v[2 * kMaxStage + 1];
+    int n = 0;
+    if (!vector_of(s, "step", v, 2 * kMaxStage + 1, n)) {
+        return false;
+    }
+    Table table{};
+    table.n = n / 2;
+    for (int k = 0; k < n; ++k) {
+        (k % 2 == 0 ? table.b[k / 2] : table.a[k / 2]) = v[k];
+    }
+    const char* const why = n % 2 == 0 ? "written b a b .. b, a local part first and last" : pose_step(*s.core, table);
+    return why == nullptr || wrong(s, "step", why);
+}
+// The equation of every function: its own line H n, or the line H.
+bool equation_of(Setup& s) {
+    char key[kKeyLen];
+    bool done[kMaxSet] = {};
+    for (int n = 0; n < s.functions; ++n) {
+        std::snprintf(key, sizeof key, "H %d", n);
+        const bool own = config_find(s.cfg, key) != nullptr;
+        const Line* const l = config_find(s.cfg, own ? key : "H");
+        if (l == nullptr) {
+            return wrong(s, key, "this function has no equation: H = ..");
+        }
+        if (done[n]) {
+            continue;
+        }
+        int which[kMaxSet], count = 0;
+        for (int m = n; m < s.functions; ++m) {
+            std::snprintf(key, sizeof key, "H %d", m);
+            if (m == n || (!own && config_find(s.cfg, key) == nullptr)) {
+                which[count++] = m;
+                done[m] = true;
+            }
+        }
+        Operator O;
+        if (!operator_of(s, l->key, l->body, -1, O)) {
+            return false;
+        }
+        Operator& H = s.H[n];
+        for (int k = 0; k < O.n; ++k) {
+            const Product& p = O.s[k];
+            if (p.by.re == 0.0 && p.by.im == 0.0) {
+                continue;
+            }
+            const char* const why = pose(*s.core, p, count, which);
+            if (why != nullptr) {
+                return wrong(s, l->key, why);
+            }
+            H.s[H.n++] = p;
+        }
+        for (int m = 1; m < count; ++m) {
+            s.H[which[m]] = H;
+        }
+    }
+    return true;
+}
+bool states_of(Setup& s) {
+    char key[kKeyLen];
+    for (int n = 0; n < s.functions; ++n) {
+        std::snprintf(key, sizeof key, n == 0 ? "psi" : "psi %d", n);
+        const Line* const l = config_find(s.cfg, key);
+        Operator O;
+        if (l == nullptr) {
+            return wrong(s, key, "the state at the start is missing: psi = ..");
+        }
+        if (!operator_of(s, l->key, l->body, n, O)) {
+            return false;
+        }
+        if (!apply(*s.core, n, {0.0, 0.0}, {1.0, 0.0}, O, kConstant, 0.0)) {
+            return wrong(s, key, refusal(*s.core));
+        }
+        const double length = std::sqrt(measure(*s.core, kOne, n, n, 0.0).re);
+        if (!(length > 0.0) || !std::isfinite(length)) {
+            return wrong(s, key, "this is no state: its length is zero or no number");
+        }
+        if (!apply(*s.core, n, {1.0 / length, 0.0}, {0.0, 0.0}, kOne, n, 0.0)) {
+            return wrong(s, key, refusal(*s.core));
+        }
+    }
+    return true;
+}
+bool jobs_of(Setup& s) {
+    for (int i = 0; i < s.cfg.n; ++i) {
+        const Line& l = s.cfg.line[i];
+        if (std::strncmp(l.key, "program ", 8) != 0) {
+            continue;
+        }
+        char name[kBodyLen];
+        const char* const rest = piece(l.body, " ", name);
+        Job j{l.key + 8, program_find(name), {}, 0};
+        if (j.program == nullptr || s.jobs == kMaxPrograms) {
+            return wrong(s, l.key, j.program == nullptr ? "there is no program of that name: " : "too many programs: ", name);
+        }
+        const bool ok = pars_of(s, l.key, j.program->par, rest, j.par, [&](const char* key, const char* text) {
+            double v = 0.0;
+            long n = 0;
+            if (!same(key, "of")) {
+                return wrong(s, l.key, "there is no such number: ", key);
+            }
+            if (!real_of(s, l.key, text, v) || !whole(s, l.key, v, 0, kMaxSet - 1, n)) {
+                return false;
+            }
+            j.of = static_cast<int>(n);
+            return j.of < s.functions || wrong(s, l.key, "there is no function of that number");
+        });
+        if (!ok) {
+            return false;
+        }
+        s.job[s.jobs++] = j;
+    }
+    return true;
+}
+bool phrases_of(Setup& s) {
+    for (int i = 0; i < s.cfg.n; ++i) {
+        const Line& l = s.cfg.line[i];
+        const bool column = std::strncmp(l.key, "column ", 7) == 0, map = std::strncmp(l.key, "map ", 4) == 0;
+        if (!column && !map) {
+            continue;
+        }
+        int& n = column ? s.columns : s.maps;
+        if (n == kMaxColumns) {
+            return wrong(s, l.key, "too many of them");
+        }
+        Phrase& f = column ? s.column[n] : s.map[n];
+        if (!phrase_of(s, l, l.key + (column ? 7 : 4), f)) {
+            return false;
+        }
+        if (column && (f.i == kConstant || f.j == kConstant)) {
+            return wrong(s, l.key, "a column stands between two functions of the run; `one` is for maps");
+        }
+        ++n;
+    }
+    return true;
+}
+// How far a law lies from the curve through every second of its numbers: 10 to 20 times what is wrong with the law itself.
+double law_doubt(const Law& l) {
+    double *const t = static_cast<double*>(std::malloc(2 * static_cast<std::size_t>(l.n) * sizeof(double))), most = 0.0;
+    if (t == nullptr || l.n < 3) {
+        std::free(t);
+        return 0.0;
+    }
+    double* const v = t + l.n;
+    int n = 0;
+    for (int i = 0; i < l.n; i += 2) {
+        t[n] = l.t[i], v[n++] = l.v[i];
+    }
+    if (l.n % 2 == 0) {
+        t[n] = l.t[l.n - 1], v[n++] = l.v[l.n - 1];
+    }
+    const Law half = {0, n, t, v};
+    for (int i = 1; i < l.n; i += 2) {
+        most = std::fmax(most, std::fabs(law_at(half, l.t[i]) - l.v[i]));
+    }
+    std::free(t);
+    return most;
+}
+void notes_of(const Setup& s, std::FILE* f) {
+    unsigned long long print = 14695981039346656037ULL;  // FNV-1a of the lines as they were run
+    for (int i = 0; i < s.cfg.n; ++i) {
+        for (const char* const text : {s.cfg.line[i].key, "=", s.cfg.line[i].body, "\n"}) {
+            for (const char* q = text; *q != '\0'; ++q) {
+                print = (print ^ static_cast<unsigned char>(*q)) * 1099511628211ULL;
+            }
+        }
+    }
+    std::fprintf(f, "## fingerprints: the problem %016llx, the kernel and its modules %s\n", print, kPrint);
+    std::fprintf(f, "## %d function%s of %d components", s.functions, s.functions == 1 ? "" : "s", 1 << s.box.p);
+    for (int d = 0; d < kAxes; ++d) {
+        if (s.box.n[d] > 1) {
+            std::fprintf(f, ", axis %d: %d points %g apart", d + 1, s.box.n[d], s.box.L[d] / s.box.n[d]);
+        }
+    }
+    std::fprintf(f, "; %.0f MB\n", setup_megabytes(s));
+    if (s.span > 0.0) {
+        std::fprintf(f, "## dt %.10g, %ld steps, a row every %ld\n", s.dt, s.rows * s.steps, s.steps);
+    }
+    for (int i = 0; i < s.cfg.n; ++i) {
+        const Line& l = s.cfg.line[i];
+        bool used = l.from_use || has_space(l.key) || std::strchr(l.key, '.') != nullptr || among(kNumbers, l.key) || among(kLines, l.key);
+        for (int k = 0; k < s.words; ++k) {
+            if (same(s.word[k].name, l.key)) {
+                used = true;
+            }
+        }
+        if (!used) {
+            std::fprintf(f, "## the name `%s` is used nowhere\n", l.key);
+        }
+    }
+    for (int k = 0; k < s.laws; ++k) {
+        std::fprintf(f, "## a law of %d numbers from t = %g to %g: the curve through every second one lies within %.2g of it\n", s.law[k].n,
+                     s.law[k].t[0], s.law[k].t[s.law[k].n - 1], law_doubt(s.law[k]));
+    }
+}
+
+}  // namespace
+
+double setup_megabytes(const Setup& s) {
+    double points = 1.0;
+    for (int d = 0; d < kAxes; ++d) {
+        points *= s.box.n[d] > 1 ? s.box.n[d] : 1;
+    }
+    return points * (1 << s.box.p) * sizeof(cplx) * (s.box.set + 2) / 1048576.0;
+}
+
+void setup_free(Setup* s) {
+    if (s != nullptr) {
+        core_free(s->core);
+        for (int k = 0; k < s->laws; ++k) {
+            std::free(const_cast<double*>(s->law[k].t));
+        }
+        std::free(s);
+    }
+}
+
+Setup* setup_make(const Config& c, std::FILE* notes, char why[kWhyLen]) {
+    Setup* const s = static_cast<Setup*>(std::calloc(1, sizeof(Setup)));
+    if (s == nullptr) {
+        std::snprintf(why, kWhyLen, "out of memory");
+        return nullptr;
+    }
+    bool ok = axes_of(*s, c);
+    s->functions = 1;
+    for (int i = 0; i < c.n; ++i) {  // the functions are those that have a state at the start
+        if (std::strncmp(c.line[i].key, "psi ", 4) == 0) {
+            const int n = std::atoi(c.line[i].key + 4) + 1;
+            s->functions = n > s->functions ? n : s->functions;
+        }
+    }
+    ok = ok && box_of(*s) && time_of(*s) && jobs_of(*s);
+    int own = 0;
+    for (int k = 0; k < s->jobs; ++k) {
+        own = s->job[k].program->own > own ? s->job[k].program->own : own;
+    }
+    if (ok) {
+        const char* reason = nullptr;
+        s->box.set = s->functions + own;
+        s->core = core_make(s->box, &reason);
+        ok = s->core != nullptr || wrong(*s, "the box", reason);
+    }
+    ok = ok && step_of(*s) && equation_of(*s) && states_of(*s) && phrases_of(*s);
+    for (int i = 0; ok && i < s->cfg.n; ++i) {  // a number for a function that is not there
+        const char *const key = s->cfg.line[i].key, *const dot = std::strchr(key, '.');
+        char name[kKeyLen];
+        std::snprintf(name, sizeof name, "%.*s", dot == nullptr ? 0 : static_cast<int>(dot - key), key);
+        ok = dot == nullptr || config_find(s->cfg, name) != nullptr || wrong(*s, key, "there is no such name: ", name);
+    }
+    if (!ok) {
+        std::memcpy(why, s->why, kWhyLen);
+        setup_free(s);
+        return nullptr;
+    }
+    if (notes != nullptr) {
+        notes_of(*s, notes);
+    }
+    return s;
+}
+
+}  // namespace kernel

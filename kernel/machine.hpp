@@ -2,6 +2,7 @@
 // The doors of the machine: the only code that knows on what it runs. Memory, a loop over the points, a sum over them,
 // the Fourier transform. This is the body for one processor.
 
+#include "doors.hpp"
 #include "factor.hpp"
 
 namespace kernel {
@@ -27,6 +28,9 @@ inline const char* grid_make(Grid& g, const int n[kAxes], const double L[kAxes])
         if (n[d] > 1 && !(L[d] > 0.0 && std::isfinite(L[d]))) {
             return "grid: the length of an axis must be positive";
         }
+        if (static_cast<double>(g.N) * n[d] > 0x1p62) {
+            return "grid: too many points";
+        }
         g.n[d] = n[d] > 1 ? n[d] : 1;
         g.L[d] = n[d] > 1 ? L[d] : 1.0;
         g.h[d] = g.L[d] / g.n[d];
@@ -37,21 +41,23 @@ inline const char* grid_make(Grid& g, const int n[kAxes], const double L[kAxes])
     return g.N >= kBlock ? nullptr : "grid: every axis is off";
 }
 
-enum Space { kR, kK };
-
-// The place of point i less the centre: in r the shortest way round the box, in k the plain difference. The wave
-// numbers are -n/2 .. n/2 - 1 times 2 pi / L, with no exception; an axis that is off has 0.
-KERNEL_HD inline void place(const Grid& g, Space s, long i, const double centre[kAxes], double x[kAxes]) {
+// The places of the points of the block at i less the centre: in r the shortest way round the box, in k the plain
+// difference. The wave numbers are -n/2 .. n/2 - 1 times 2 pi / L, with no exception. Along an axis of one point nothing
+// changes: the place is 0, and the wave vector 0 less the centre, which a vector potential across the axes in use may be.
+KERNEL_HD inline void place(const Grid& g, Space s, long i, const double centre[kAxes], double x[kAxes][kBlock]) {
     for (int d = 0; d < kAxes; ++d) {
         if (g.n[d] == 1) {
-            x[d] = 0.0;
+            for (int e = 0; e < kBlock; ++e) {
+                x[d][e] = s == kR ? 0.0 : -centre[d];
+            }
             continue;
         }
-        const long j = i / g.stride[d] % g.n[d];
-        if (s == kR) {
-            x[d] = std::remainder(-0.5 * g.L[d] + static_cast<double>(j) * g.h[d] - centre[d], g.L[d]);
-        } else {
-            x[d] = 2.0 * kPi * static_cast<double>(2 * j < g.n[d] ? j : j - g.n[d]) / g.L[d] - centre[d];
+        const double c = s == kR ? std::remainder(centre[d], g.L[d]) : centre[d], half = 0.5 * g.L[d];
+        for (int e = 0; e < kBlock; ++e) {
+            const long j = ((i + e) / g.stride[d]) & (g.n[d] - 1);  // n is a power of two
+            const double wave = 2.0 * kPi * static_cast<double>(2 * j < g.n[d] ? j : j - g.n[d]) / g.L[d] - c;
+            const double here = -half + static_cast<double>(j) * g.h[d] - c;
+            x[d][e] = s == kK ? wave : here > half ? here - g.L[d] : here < -half ? here + g.L[d] : here;
         }
     }
 }
@@ -87,7 +93,8 @@ inline void sum(long from, long N, F f, double out[M]) {
 //   forward  F(k) = sum_r f(r) e^{-i k.r},   back  f(r) = 1/N sum_k F(k) e^{+i k.r}
 //
 // Its factors are of modulus one to 1e-32 as every factor is: with a transform that keeps them as cos and sin the norm
-// drifts by about one rounding a step.
+// drifts by about one rounding a step. A product with one is rounded twice and not once, the correction first: that much
+// does not drift, and it is a sixth of the time of a step.
 
 struct Fourier {
     Unit* w[kAxes];  // w[d][j] = e^{-2 pi i j / n[d]}, j < n[d] / 2
@@ -141,16 +148,16 @@ inline void fourier_lines(cplx* a, int n, long stride, long count, const Unit* w
             a[j * stride + c] = t;
         }
     }
-    for (int len = 2; len <= n; len *= 2) {
-        for (int s = 0; s < n; s += len) {
-            for (int k = 0; k < len / 2; ++k) {
+    for (long len = 2; len <= n; len *= 2) {
+        for (long s = 0; s < n; s += len) {
+            for (long k = 0; k < len / 2; ++k) {
                 const Unit u = back ? conj(w[k * (n / len)]) : w[k * (n / len)];
                 cplx* const x = a + (s + k) * stride;
                 cplx* const y = x + len / 2 * stride;
                 for (long c = 0; c < count; ++c) {
                     const cplx z = y[c], p = x[c];
-                    const cplx v = {round_once(z.re, u.w.re, -z.im, u.w.im, z.re * u.lo.re - z.im * u.lo.im),
-                                    round_once(z.im, u.w.re, z.re, u.w.im, z.re * u.lo.im + z.im * u.lo.re)};
+                    const cplx v = {std::fma(z.re, u.w.re, std::fma(-z.im, u.w.im, z.re * u.lo.re - z.im * u.lo.im)),
+                                    std::fma(z.im, u.w.re, std::fma(z.re, u.w.im, z.re * u.lo.im + z.im * u.lo.re))};
                     x[c] = p + v;
                     y[c] = p - v;
                 }

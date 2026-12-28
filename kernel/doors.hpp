@@ -7,7 +7,8 @@
 namespace kernel {
 
 constexpr int kMaxLaws = 4;    // laws of time in one term
-constexpr int kMaxTerms = 16;  // terms of the fields, and of an operator
+constexpr int kMaxTerms = 16;  // terms of the equation, and products of an operator
+constexpr int kMaxFactors = 6; // functions in a product
 constexpr int kConstant = -1;  // the function (1, 0, .., 0) at every point: it can be read and not written
 
 // A parameter that follows time, given by numbers: a cubic through the four nearest (through all, if there are fewer).
@@ -19,51 +20,101 @@ struct Law {
     const double *t, *v;  // n moments, growing, and the values; they stay with the one who brought them
 };
 
-// A function of a point put somewhere: its parameters, its centre, its rows of the table and their coefficients.
+// Where a function lives: at the points of r, at those of k, or anywhere, a matrix that is the same at every point and goes
+// with whatever stands beside it.
+enum Space { kR, kK, kAny };
+
+// A function of a point put somewhere: whether its point is a place or a wave vector, its parameters, its centre, its
+// rows of the table and their coefficients. `adjoint` puts the adjoint matrix in place of the matrix.
 struct Term {
     const Function* f;
+    Space space;
+    bool adjoint;
     double par[kMaxPar], centre[kAxes];
-    int rows, row[kMaxFill];
+    int p, rows, row[kMaxFill];  // the rows are numbers of p digits
     cplx on[kMaxFill];  // what the function gives for a row is multiplied by this
     int laws;
     Law law[kMaxLaws];
 };
 // nullptr, or the reason. p is the number of digits of a row. `on` names the rows of a function that gives one number.
-const char* term_make(Term& t, int p, const Function& f, const double* par, const char* on = "");
+const char* term_make(Term& t, int p, Space space, const Function& f, const double* par, const char* on = "");
 template <class M>
-const char* term_make(Term& t, int p, const Function& f, const M& par, const char* on = "") {
+const char* term_make(Term& t, int p, Space space, const Function& f, const M& par, const char* on = "") {
     double v[kMaxPar] = {};
     static_assert(sizeof(M) <= sizeof v, "a module has up to kMaxPar parameters");
+    if (sizeof(M) != sizeof(double) * static_cast<std::size_t>(words(f.par))) {
+        return "these are the numbers of another function";
+    }
     std::memcpy(v, &par, sizeof par);
-    return term_make(t, p, f, static_cast<const double*>(v), on);  // an array would choose this template again
+    return term_make(t, p, space, f, static_cast<const double*>(v), on);  // an array would choose this template again
 }
 
-// An operator is a sum of products P(r) Q(k); nullptr stands for one.
+// An operator is a sum of products: a number and functions of a point, of r and of k in any order. The last one written
+// acts first, as in P(r) Q(k) psi. A product of none is the number.
 struct Product {
-    const Term *r, *k;
+    cplx by;
+    int n;
+    const Term* f[kMaxFactors];
 };
+// Is it a function of k? One of matrices alone counts as one of r.
+inline Space space_of(const Product& p) {
+    Space s = kR;
+    for (int k = 0; k < p.n; ++k) {
+        s = p.f[k]->space == kK ? kK : s;
+    }
+    return s;
+}
 struct Operator {
     int n;
-    Product s[kMaxTerms + 1];
+    Product s[kMaxTerms];
 };
-inline constexpr Operator kOne = {1, {{nullptr, nullptr}}};
+inline constexpr Operator kOne = {1, {{{1.0, 0.0}, 0, {}}}};
 
 struct Core;
 
-// n steps of dt from the time t for the functions named; the others stand still.
-bool advance(Core& c, const int* which, int count, double t, double dt, long n);
+// n steps of dt for the functions named; the others stand still. Step q goes from the time q dt, and `first` is the number
+// of the first: n steps and n more are then the same as 2 n.
+bool advance(Core& c, const int* which, int count, long first, double dt, long n);
 // psi_i <- a psi_i + b O psi_j.
 bool apply(Core& c, int i, cplx a, cplx b, const Operator& O, int j, double t);
 // < psi_i | O | psi_j >.
 cplx measure(Core& c, const Operator& O, int i, int j, double t);
-// A program hands in its answer, and the core puts it into the equation. At the time t the claim is the curve
-// P = sum_j a_j psi_j with dP/dt = sum_j d_j psi_j; returned is the length of i hbar dP/dt - H P. A level is one
-// function with a = 1 and d = -i E / hbar: r = |H psi - E psi|, and where the fields are real a level of this grid
-// lies within r of E.
-double claim(Core& c, int count, const int* which, const cplx* a, const cplx* d, double t);
+// A program hands in its answer for function n, and the core puts it into the equation of that function. At the time t the
+// claim is the curve P = sum_j a_j psi_j with i hbar dP/dt = sum_j e_j psi_j; returned is |i hbar dP/dt - H_n P| / |P|, an
+// energy. A level is one function with a = 1 and e = E: r = |H psi - E psi| / |psi|, and where the fields are real a level
+// of this grid lies within r of E.
+double claim(Core& c, int n, int count, const int* which, const cplx* a, const cplx* e, double t);
 
-// The right-hand side of the equation for function n, eps_n + phi_n, as an operator.
+// The right-hand side of the equation for function n, the sum of its terms, as an operator.
 Operator hamiltonian(const Core& c, int n);
+// What a program is told: the function it works on, functions of its own beside it, and the moment whose fields it is to take.
+struct Task {
+    int x;
+    const int* own;
+    double hbar, t;
+    void* who;  // ran it
+    void (*say)(void* who, const char* name, double value);  // tells a number to the reader
+    bool (*going)(void* who);                                // false: stop
+};
+// A program is a struct of doubles, its parameters by name, with `bool run(Core& c, const Task& w, double* E) const`: false
+// if it stopped or a door refused. What it leaves in w.x it may claim to be a level of the energy E; whoever ran it asks the
+// core about it. With E left as it was, not a number, it claims nothing.
+struct Program {
+    const char* name;
+    const char* par;
+    int own;  // functions of its own
+    bool (*run)(Core& c, const Task& w, const double* p, double* E);
+};
+template <class M>
+bool call_program(Core& c, const Task& w, const double* p, double* E) {
+    M m;
+    std::memcpy(&m, p, sizeof m);
+    return m.run(c, w, E);
+}
+#define KERNEL_PROGRAM(M, name, own, par)                                                                \
+    inline constexpr ::kernel::Program k##M = {name, par, own, ::kernel::call_program<M>};               \
+    static_assert(sizeof(M) == sizeof(double) * ::kernel::words(par) && ::kernel::words(par) <= ::kernel::kMaxPar, name ": one name for every number")
+
 // Why the last door refused: `advance` and `apply` return false then, `measure` and `claim` a number that is none.
 // What was asked for could not be computed; no door judges physics. After a refusal in the middle of a step the
 // function is at no moment, and the run is over.

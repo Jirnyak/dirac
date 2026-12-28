@@ -1,0 +1,130 @@
+#pragma once
+// The shell: a problem written as lines of text, posed to the core, run and read. The console program and the window are
+// both callers of these functions.
+//
+// A line is `NAME = BODY`; a later line of the same name takes the place of the earlier one, number by number, and `none`
+// takes it away.
+// Names stand for five things:
+//
+//   c = 137.035999177                       a number; complex: 2i, 1-0.5i; also inf
+//   ramp = 0:0 1:0.5 2:0.7                  a law of time, moments and values; or @file with two columns
+//   hill = gauss height=0.6 w=1.5 x=3       a function of the point r (functions/), put somewhere: parameters by name, the
+//                                           centre x, and on=ROW:NUMBER,.. its rows of the table
+//   electron = k dirac m=m c=c hbar=hbar    the same of the point k
+//   hill.height = 0.7                       one number of a function, or a law for it: hill.height = ramp
+//
+// The number of axes is a number, `axes = 2`, 1 to 6. What every axis has, a width, a wave vector, a centre, the points and
+// the length of the box, is given once for all of them, w=1.5, or as a list, w=1.5,2, with the axes after its end as if not given; w2 is
+// that of the second axis alone.
+// A line with a * is a line for every axis: x* = linear a*=1.
+//
+// Everything else is one phrase, an operator: a sum of products of names and numbers, as on paper. The last name of a
+// product acts first; f' is the adjoint of f; a number stands at the beginning of its product.
+//
+//   H = electron + hill - 3i edge           the equation i hbar d(psi)/dt = H psi: every product is one of functions
+//                                           of r or one of functions of k
+//   H 1 = ..                                of function 1 alone; `H 1 = 0` stands still
+//   psi = free packet                       the state at the start, put to the constant (1, 0, .., 0) and brought to length one
+//   column s = free B3 free'                < psi | O | psi >, the real part, at every row
+//   column amplitude = <1| 1 |0>            between two functions
+//   map rho = 1                             the same with its point left free
+//   map V = <one| phi |one>                 the constant in place of psi
+//
+// In a phrase the core names H, its part of k `eps` and its part of r `phi`. The other lines:
+//
+//   use = FILE                              the lines of that file, in this place
+//   p, hbar, axes, n, L                     2^p components; the axes, their points (a power of two, or 1: off) and lengths
+//   span, rows, dt                          the time of the run, rows after the first, the step (the nearest that fits
+//                                           between two rows)
+//   step = 0.5 1 0.5                        the order of the factors, b a b ..: local and free parts of dt
+//   program NAME = level guess=-3 of=0      a program (programs/) that works on a function before the run
+//   series, maps                            files for the columns and for the maps of the last state
+
+#include "core.hpp"
+
+#include <cstdio>
+
+namespace kernel {
+
+constexpr int kKeyLen = 48, kBodyLen = 463, kMaxLines = 256, kWhyLen = 320;
+constexpr int kMaxWords = 192, kMaxParts = 256, kMaxColumns = 64, kMaxPrograms = 8, kMaxTables = 64;
+
+struct Line {
+    char key[kKeyLen], body[kBodyLen];
+    bool from_use;  // of a file named by `use`
+};
+struct Config {
+    int n;
+    Line line[kMaxLines];
+};
+// One line of text, or a file of them. Relative names of files are taken from `dir`. False with the reason in `why`.
+bool config_line(Config& c, const char* text, const char* dir, char why[kWhyLen]);
+bool config_read(Config& c, const char* path, char why[kWhyLen]);
+// Every line there is, with `before` in front of it; or as it was given: the files that it uses and the lines beside them.
+void config_write(const Config& c, std::FILE* f, const char* before, bool as_given = false);
+const Line* config_find(const Config& c, const char* key);
+
+const Function* function_find(const char* name);
+const Program* program_find(const char* name);
+void modules_write(std::FILE* f);
+// Parameter k of a list "height=1 w*=inf": its name, and its default as text (empty if it has none). False past the end.
+bool par_at(const char* list, int k, char name[kKeyLen], char preset[kKeyLen]);
+
+enum WordKind { kNumber, kTable, kPoint };
+struct Word {
+    const char* name;
+    WordKind kind;
+    cplx number;
+    int law;    // of a table: its number in Setup::law
+    Term term;  // of a function
+};
+struct Phrase {
+    const char* name;
+    int i, j;
+    Operator O;
+};
+struct Job {
+    const char* name;
+    const Program* program;
+    double par[kMaxPar];
+    int of;
+};
+
+// A problem as it is posed. It is not copied: its operators point into it.
+struct Setup {
+    Config cfg;
+    Core* core;
+    Box box;
+    int axes;
+    int functions;  // of the config; those of the programs come after them
+    int words, parts, laws, columns, maps, jobs;
+    Word word[kMaxWords];
+    Term part[kMaxParts];  // adjoints
+    Law law[kMaxTables];
+    Operator H[kMaxSet];
+    Phrase column[kMaxColumns], map[kMaxColumns];
+    Job job[kMaxPrograms];
+    double span, dt;
+    long rows, steps;  // steps between two rows
+    int depth;
+    char why[kWhyLen];
+};
+// nullptr with the reason in `why`. Notes for the reader go to `notes`, which may be nullptr.
+Setup* setup_make(const Config& c, std::FILE* notes, char why[kWhyLen]);
+void setup_free(Setup* s);
+double setup_megabytes(const Setup& s);
+
+// Whoever runs a problem. All but `row` may be nullptr.
+struct Watch {
+    void* who;
+    bool (*row)(void* who, Setup& s, long step, double t, const double* value);  // the columns; false: stop
+    bool (*going)(void* who, long step, long steps);                             // before every step; false: stop
+    void (*say)(void* who, const char* text);                                    // a line for the reader
+};
+// The programs, then the run with its rows, then the passport. False with the reason in s.why, an empty one if it was
+// told to stop.
+bool setup_run(Setup& s, const Watch& w);
+// The maps of the present state, a density a point, as a table with commas.
+bool maps_write(Setup& s, double t, std::FILE* f);
+
+}  // namespace kernel
