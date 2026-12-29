@@ -77,7 +77,7 @@ const struct {
               {"mx", "spin_at_rest 1", 1}, {"my", "spin_at_rest 2", 1}, {"mz", "spin_at_rest 3", 1},
               {"lx", "orbital 1", 1}, {"ly", "orbital 2", 1}, {"lz", "orbital 3", 1},
               {"n1", "density standard 1", 1}, {"n2", "density standard 2", 1}, {"n3", "density standard 3", 1}, {"n4", "density standard 4", 1},
-              {"e1", "density free 1", 1}, {"e2", "density free 2", 1}, {"e3", "density free 3", 1}, {"e4", "density free 4", 1},
+              {"e1", "density energy 1", 1}, {"e2", "density energy 2", 1}, {"e3", "density energy 3", 1}, {"e4", "density energy 4", 1},
               {"probe_norm", "behind", 0}, {"probe_sz", "behind_s3", 0}, {"probe_flux", "inflow", 0}, {"absorbed", "density", 3}};
 
 }  // namespace

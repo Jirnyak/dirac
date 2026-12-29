@@ -202,7 +202,7 @@ void test_column(const std::string& file) {
     const cplx column[4] = {{1, 0}, {0, 0.5}, {0, 0}, {-2, 0}};
     const double length = std::sqrt(5.25 * 1.5 * std::sqrt(std::acos(-1.0)));  // the integral of exp(-x^2 / w^2) is w sqrt(pi)
     const int along[kAxes] = {kKeep, kSum, kSum, kSum, kSum, kSum};
-    for (const std::string basis : {"free", "standard", "weyl"}) {
+    for (const std::string basis : {"energy", "standard", "weyl"}) {
         static Config c;
         char why[kWhyLen] = "";
         c = Config{};

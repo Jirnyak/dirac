@@ -56,6 +56,8 @@ bool look_at(Setup& s, int n, double t, double* line, Passport& p, long row) {
 // The programs, before the run. False if one was refused or told to stop.
 bool jobs_run(Setup& s, const Watch& w, Runner& run) {
     char text[512];
+    const Line* const claims = config_find(s.cfg, "claims");
+    bool claimed = false;
     for (int k = 0; k < s.jobs; ++k) {
         const Job& j = s.job[k];
         int own[kMaxSet];
@@ -75,9 +77,17 @@ bool jobs_run(Setup& s, const Watch& w, Runner& run) {
             }
             std::snprintf(text, sizeof text, "%s: function %d is claimed to be a level, E = %.15g; the core finds |H psi - E psi| = %.2g", j.name, j.of, E, r);
             say_text(w, text);
+            if (claims != nullptr) {
+                std::FILE* const f = std::fopen(claims->body, claimed ? "ab" : "wb");
+                const bool good = f != nullptr ? claim_write(s, j, E, r, f) : wrong(s, "claims", "cannot open the file ", claims->body);
+                if ((f != nullptr && std::fclose(f) != 0) || !good) {
+                    return s.why[0] != '\0' ? false : wrong(s, "claims", "the file could not be written");
+                }
+                claimed = true;
+            }
         }
     }
-    return true;
+    return claims == nullptr || claimed || wrong(s, "claims", "no program claims anything");
 }
 void passport_say(const Setup& s, const Watch& w, const Passport& p, int n) {
     char text[512];

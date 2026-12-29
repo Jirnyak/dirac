@@ -56,10 +56,10 @@ product like any other. It writes a packet, psi = B^+ w f, and reads a run, B^+ 
 step never sees it. The state is one and a basis only a way to write it: a run made wholly in
 another basis and taken back is the same run. *(checked: 1e-13 inside Klein's step,
 1e-12 after 6000 steps in a well)* Numbers alone do not say which way they are
-written, so a packet names its basis, and there is no default: `free`, `standard`,
+written, so a packet names its basis, and there is no default: `energy`, `standard`,
 `weyl` are three lines of `dirac.cfg`, and none is special. `standard`, B = 1, names
 the signs of beta and Sigma_z: |psi_a|^2 is a quarter of the sum of the rows 1, beta,
-Sigma_z and beta Sigma_z, each with its sign. `free` names the signs of the energy
+Sigma_z and beta Sigma_z, each with its sign. `energy` names the signs of the kinetic energy
 and of the mean spin. "An electron with its spin up" is a word of that
 basis and no notion of the kernel: where a field acts, its weight changes. The
 weights add up to one in every basis; the squares add up to |psi(k)|^2 at every k,
@@ -142,9 +142,11 @@ core prints the bound; `dt` is set by hand.
   with the exponent of field times time. A law of time is a table of numbers, so
   the step and the check read the same law; the passport prints how far the curve through
   all of them lies from the one through every second.
-- A claim goes to a file as numbers, psi with the fields and the kinetic operator at the points. A second
-  program that shares no line with the core multiplies them and computes the same residual. It knows no
-  formula of a module. *(tried: 32 lines saw five spoilt cores)*
+- A claim goes to a file as numbers, `claims = FILE`: psi, and the functions of the equation at the points, taken from
+  their modules anew and not asked of the core. A second program that shares no line with the kernel, `dirac_check`,
+  multiplies them with matrices and a transform of its own and computes the same residual, with the rounding there can
+  be in it. It knows no formula of a module. *(built for a level, tools/check.cpp: one problem in 1D, 2D and 3D each, a pair,
+  Schroedinger, fields from a file; of thirteen cores that were spoilt where H psi is made it saw every one)*
   Neither says that a module is the physics that was meant.
 
 ## 2. Doors
@@ -198,7 +200,7 @@ phrase, the operator of A2, says all the rest:
     hill.x = 0:3 20:-17                      a number of it follows time
 
     column = 1 0 0 0                         a column, any 2^p numbers
-    psi = free packet column                 the state at the start: basis, function of the point, column, all named
+    psi = energy packet column                 the state at the start: basis, function of the point, column, all named
     H   = kinetic + hill - 3i edge           the equation; the last one catches what comes to the edge
     see density = 1, basis w1 basis', ..     a question: over time the norm, over r or k the density, whole, and the share
                                              that each number of the state has in it, in each of `bases`
@@ -210,7 +212,7 @@ arrow, the eight lines of the table in A2, and no basis is a part of it, for the
 The *record* is the numbers psi is written in; their shares in the density are those of the vectors of a basis, on
 each of which some quantities have one value for certain. So sum_a (value of Q on a) |psi_a|^2 is < Q >
 for the quantities that name the basis. Sigma and B Sigma B^+ are two quantities, not one in two bases:
-the spin, and with `free` the spin in the frame of the electron.
+the spin, and with `energy` the spin in the frame of the electron.
 Which part, and over what, time, places or wave vectors, is chosen by whoever looks; the window asks a run
 that is over as well, since its film is psi itself. *(built; asked later, a question has the bits it has
 when the run is asked)* Beside the questions stands what is there itself and is no mean, seen over
@@ -279,7 +281,7 @@ put off (one reader). Five of them need a force, each at a point.
 | a module can be computed | a tool calls it at points of its own choice, k = 0 among them: finite, follows its units, its jumps printed; a velocity given with a kinetic operator against the differences of that operator |
 | a module is what was asked for | its ask |
 | the core does not change under a module | `tools/against.sh`, run by run against src/ *(built)* |
-| the core is right | a turned problem gives the turned run; exact laws and closed forms, the asks of its own rows; the second checker |
+| the core is right | a turned problem gives the turned run; exact laws and closed forms, the asks of its own rows; the second checker, tools/check.cpp *(built)* |
 
 An **ask** is one line, written before the module by somebody else: a question, its
 closed form, the ranges of the parameters, the printed source. A tool picks the
@@ -316,7 +318,7 @@ reason named. Good solutions stay.
 | 1 | the table of 4^p in r and k, complex; the step as a table; N functions; the doors; the level *(built)* | the factor against its series in extended precision for p = 0 to 3; no drift; five runs of src/ to rounding; orders 2 and 4; two levels found by a program and judged by the core; five spoilt cores seen |
 | 2 | the shell: configs, questions, the passport; the window on it *(built)* | every line of tools/suite.txt agrees with src/, each difference with its reason named and tried (kernel/configs/suite.txt); the pair and the three on a line posed by a config alone |
 | 3 | the state in a file: `keep = FILE`; a function of a point given by numbers from a file *(built)* | n + n steps equal 2n bit for bit, stopped anywhere, with a law, a program before the run and an absorber; numbers in place of a formula give the same run (tests/test_keep.cpp) |
-| 4 | the second checker | both checkers judge a level alike, and see a spoilt core |
+| 4 | the second checker *(built, for a level)* | both checkers judge a level alike, and see a spoilt core |
 | 5 | src/ goes, its window with it | each of its good solutions is carried over or let go by name; its last commit stays the judge of the later rungs |
 | 6 | the bound on a run | it is nowhere below the error where the answer is known (a resonance, a pulse, Klein's step); halving the step divides it by 2 to the order of the table, down to a floor that is printed |
 | 7 | the force at a point | functions mixed by a unitary matrix and then run are the run and then mixed; two functions under exchange against their closed form; Soler's soliton through every row; the order of the table is kept; no drift |

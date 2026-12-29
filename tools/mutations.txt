@@ -74,3 +74,6 @@ k_map_numbers @ of a file of several numbers a point the first is taken for all 
 k_map_twice @ a file that gives a point twice is taken @ kernel/pose.cpp @ s#if \(r\.there\[at\]\)#if (false)#
 k_map_kept @ a run that is kept does not look at the numbers of a file @ kernel/keep.cpp @ s#k < s\.maps; \+\+k#k < 0; ++k#
 k_psi_imaginary @ the imaginary part of psi itself has the other sign @ kernel/pose.cpp @ s#: cplx\{0\.0, -1\.0\}, 1, \{reads\}#: cplx{0.0, 1.0}, 1, {reads}#
+k_sigma_y @ sigma_y has the other sign @ kernel/factor.hpp @ s#\{\{1\.0, 0\.0\}, \{0\.0, -1\.0\}, \{-1\.0, 0\.0\}, \{0\.0, 1\.0\}\}#{{1.0, 0.0}, {0.0, 1.0}, {-1.0, 0.0}, {0.0, -1.0}}#
+k_centre_k @ the centre of a function of k is forgotten @ kernel/machine.hpp @ s#/ g\.L\[d\] - c;#/ g.L[d];#
+k_claim_small @ the core calls a claim a thousand times better than it is @ kernel/core.cpp @ s#return std::sqrt\(overlap\(c, c\.work, c\.work, kR\)\.re / length\);#return 1e-3 * std::sqrt(overlap(c, c.work, c.work, kR).re / length);#

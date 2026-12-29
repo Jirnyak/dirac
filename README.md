@@ -60,12 +60,14 @@ The simulator needs nothing but a C++17 compiler. The window is optional:
     ./build/dirac kernel/configs/barrier.cfg maps=a.csv                    # what is seen, point by point, at the end
     ./build/dirac kernel/configs/barrier.cfg "hill = @a.csv column=hill"   # a function given by the numbers of a file
     ./build/dirac kernel/configs/helix_spin.cfg threads=8                  # by eight threads, the same to the last bit
+    ./build/dirac kernel/configs/ring_current.cfg span=0 claims=ring.claim  # what a program claims to be a level, as numbers
+    ./build/dirac_check ring.claim                                         # judged by a program that shares nothing with the kernel
     ./build/dirac --help                                                   # the functions and programs there are
 
 A config is the equation in words: names for numbers and for functions of a point, and phrases made
-of them, `H = kinetic + hill`, `psi = free packet column`, `see density = 1`. The state at the start is a function
+of them, `H = kinetic + hill`, `psi = energy packet column`, `see density = 1`. The state at the start is a function
 of the point, one number at each, times a column, any four numbers: `column = 1 0 0 0`. They are coordinates, and
-their basis is always named: `free`, `standard`, `weyl`, or a line of your own. A line
+their basis is always named: `energy`, `standard`, `weyl`, or a line of your own. A line
 `see` is a question to the state; its answer is one number at every row, or a density over places or wave vectors.
 The language stands at the head of `kernel/shell.hpp`, the names of the Dirac equation in `kernel/configs/dirac.cfg`.
 What a run says of itself (norm, energy, the share at the seam of the box and on the shortest wave of

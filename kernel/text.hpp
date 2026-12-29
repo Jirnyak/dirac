@@ -100,9 +100,9 @@ inline bool literal(const char* s, cplx& out) {
 }
 
 inline constexpr char kNumbers[] = "axes p hbar span rows dt threads";                            // lines that are one number
-inline constexpr char kLines[] = "n L bases step series maps keep H psi";                 // and those that are none
+inline constexpr char kLines[] = "n L bases step series maps keep claims H psi";          // and those that are none
 inline constexpr char kNamed[] = "see program";                                      // words that a name follows
-inline constexpr char kTaken[] = "eps phi basis k use none inf nan i see program";  // no names
+inline constexpr char kTaken[] = "eps phi basis use none inf nan i see program";  // no names
 
 // FNV-1a: a number that tells one text, or one row of bytes, from another.
 constexpr unsigned long long kPrintStart = 14695981039346656037ULL;

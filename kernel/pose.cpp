@@ -268,10 +268,11 @@ bool pars_of(Setup& s, const char* about, const char* list, const char* text, do
 
 bool point_of(Setup& s, const char* name, const char* body, Term& t) {
     char one[kBodyLen], unit[kMaxPar] = {};
-    const char* rest = piece(body, " ", one);
-    const bool of_k = same(one, "k");
-    if (of_k && (rest = piece(rest, " ", one)) == nullptr) {
-        return wrong(s, name, "the name of a function is wanted after k");
+    const char* const rest = piece(body, " ", one);
+    char* const of = std::strstr(one, "(k)");
+    const bool of_k = of != nullptr && of[3] == '\0';
+    if (of_k) {
+        *of = '\0';
     }
     const Function* const f = function_find(one);
     if (f == nullptr) {
@@ -525,7 +526,7 @@ bool column_like(const Setup& s, const char* body) {
     char one[kBodyLen];
     cplx z;
     return has_space(body) && piece(body, " ", one) != nullptr
-           && (literal(one, z) || (is_name(one) && !same(one, "k") && function_find(one) == nullptr && config_find(s.cfg, one) != nullptr));
+           && (literal(one, z) || (is_name(one) && function_find(one) == nullptr && config_find(s.cfg, one) != nullptr));
 }
 bool column_of(Setup& s, const char* name, const char* body, cplx column[kMaxD]) {
     char one[kBodyLen];

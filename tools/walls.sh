@@ -37,6 +37,8 @@ sees kernel/keep.hpp text.hpp
 sees kernel/keep.cpp keep.hpp modules_print.hpp
 sees kernel/pose.cpp keep.hpp modules_print.hpp
 sees kernel/run.cpp keep.hpp
+sees kernel/claim.cpp keep.hpp
+sees tools/check.cpp
 sees kernel/main.cpp shell.hpp
 sees window/session.hpp ../kernel/shell.hpp
 sees window/sheet.hpp ../kernel/shell.hpp

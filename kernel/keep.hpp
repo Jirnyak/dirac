@@ -21,4 +21,8 @@ bool kept_write(Setup& s, long step, const Piece* piece, int pieces);
 // The pieces of the run that kept_look found, of the same lengths.
 bool kept_read(Setup& s, const Piece* piece, int pieces);
 
+// What a program claims, a level of the energy E for which the core has found |H psi - E psi| = r: psi and the functions of the
+// equation at the points as numbers, one claim after another in the file. False with the reason.
+bool claim_write(Setup& s, const Job& j, double E, double r, std::FILE* f);
+
 }  // namespace kernel

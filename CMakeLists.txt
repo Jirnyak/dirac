@@ -42,7 +42,7 @@ add_custom_command(OUTPUT ${kernel_print}/modules_print.hpp DEPENDS ${kernel_fil
     COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/print.sh ${kernel_print}/modules_print.hpp ${kernel_files})
 # No contraction of a product and a sum by the compiler: the numbers of a run are then those of the text, whatever the
 # compiler.
-add_library(dirac_kernel STATIC kernel/core.cpp kernel/config.cpp kernel/pose.cpp kernel/keep.cpp kernel/run.cpp ${kernel_print}/modules_print.hpp)
+add_library(dirac_kernel STATIC kernel/core.cpp kernel/config.cpp kernel/pose.cpp kernel/keep.cpp kernel/claim.cpp kernel/run.cpp ${kernel_print}/modules_print.hpp)
 target_include_directories(dirac_kernel PRIVATE ${kernel_print})
 add_executable(dirac kernel/main.cpp)
 add_executable(dirac_kernel_test tests/test_kernel.cpp)
@@ -55,7 +55,9 @@ if(NOT MSVC)
 endif()
 # The kernel against src/, run by run (tools/against.sh).
 add_executable(dirac_against tools/against.cpp)
+add_executable(dirac_check tools/check.cpp)
 target_link_libraries(dirac_against PRIVATE dirac_flags)
+target_link_libraries(dirac_check PRIVATE dirac_flags)
 foreach(part factor series catch norm barrier klein well parts moving turned pair order level chain units clocks named doors free threads asked)
     add_test(NAME kernel_${part} COMMAND dirac_kernel_test ${part})
 endforeach()
@@ -84,8 +86,14 @@ foreach(part barrier moving_barrier absorber pair_on_a_line well ring_current re
 endforeach()
 add_test(NAME kernel_refuses_numbers_of_nothing COMMAND dirac ${CMAKE_CURRENT_SOURCE_DIR}/kernel/configs/free.cfg "psi = packet packet column")
 set_tests_properties(kernel_refuses_numbers_of_nothing PROPERTIES PASS_REGULAR_EXPRESSION "psi: numbers of what")
-add_test(NAME kernel_refuses_a_state_without_numbers COMMAND dirac ${CMAKE_CURRENT_SOURCE_DIR}/kernel/configs/free.cfg "psi = free packet")
+add_test(NAME kernel_refuses_a_state_without_numbers COMMAND dirac ${CMAKE_CURRENT_SOURCE_DIR}/kernel/configs/free.cfg "psi = energy packet")
 set_tests_properties(kernel_refuses_a_state_without_numbers PROPERTIES PASS_REGULAR_EXPRESSION "psi: which numbers")
+
+# The second checker: what a program claims, judged by a program that shares nothing with the kernel (tools/check.cpp).
+foreach(claim level schroedinger numbers plane ring pair space)
+    add_test(NAME kernel_claim_${claim} WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/written
+        COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/claims.sh $<TARGET_FILE:dirac> $<TARGET_FILE:dirac_check> ${CMAKE_CURRENT_SOURCE_DIR}/kernel/configs ${claim})
+endforeach()
 
 # Where the norm of a run goes, summed without rounding (tools/norm.cpp).
 add_executable(dirac_norm tools/norm.cpp)

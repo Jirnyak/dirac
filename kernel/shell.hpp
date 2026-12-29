@@ -11,7 +11,7 @@
 //   hill = gauss height=0.6 w=1.5 x=3       a function of the point r (functions/), put somewhere: parameters by name, the
 //                                           centre x, and on=ROW:NUMBER,.. its rows of the table; of a function that gives
 //                                           several numbers a row for each, where they are to be others than its own
-//   kinetic = k dirac m=m c=c hbar=hbar     the same of the point k
+//   kinetic = dirac(k) m=m c=c hbar=hbar    the same of the wave vector: one of places has no mark
 //   hill.height = 0.7                       one number of a function, or a law for it: hill.height = ramp
 //   cloud = @file on=S                      a function given by its numbers at the points of the grid. The file is a table with
 //                                           commas, as `maps` writes it: its first line x1,x2,cloud, or k1,.. for one of k, then
@@ -31,7 +31,7 @@
 //   H = kinetic + hill - 3i edge            the equation i hbar d(psi)/dt = H psi: every product is one of functions
 //                                           of r or one of functions of k
 //   H 1 = ..                                of function 1 alone; `H 1 = 0` stands still
-//   psi = free packet column                the state at the start, read from its end: a column, times a function of the point, one
+//   psi = energy packet column                the state at the start, read from its end: a column, times a function of the point, one
 //                                           number at each, and these are its numbers in a basis, one of `bases`. All that is in
 //                                           it is named: every product begins with a basis and ends with a column. The sum of the
 //                                           products is brought to length one
@@ -49,7 +49,7 @@
 // In a phrase the core names H, its part of k `eps` and its part of r `phi`. The other lines:
 //
 //   use = FILE                              the lines of that file, in this place
-//   bases = free standard weyl              what the word `basis` of a question stands for, one after another
+//   bases = energy standard weyl            what the word `basis` of a question stands for, one after another
 //   p, hbar, axes, n, L                     2^p components; the axes, their points (a power of two, or 1: off) and lengths
 //   span, rows, dt                          the time of the run, rows after the first, the step (the nearest that fits
 //                                           between two rows)
@@ -58,6 +58,7 @@
 //   program NAME = level guess=-3 of=0      a program (programs/) that works on a function before the run
 //   series, maps                            files for what is seen: as numbers at every row, and point by point at the end, with
 //                                           the functions of r that the equation is made of and psi itself, Re psi and Im psi
+//   claims = FILE                           what the programs claim, as numbers, for the second checker: dirac_check FILE
 //   keep = FILE                             where the run is kept, at every row and when it is told to stop; a run that is there
 //                                           goes on, to the bit as if it had not stopped, and span may be longer by then
 
@@ -116,7 +117,7 @@ struct Phrase {
     Side i, j;  // functions; a column on the left: what is seen is no mean but the numbers themselves (setup_given)
     Operator O;
 };
-// "density", "spin 3", "density free 1".
+// "density", "spin 3", "density energy 1".
 void phrase_name(const Phrase& f, char out[3 * kKeyLen]);
 struct Job {
     const char* name;
