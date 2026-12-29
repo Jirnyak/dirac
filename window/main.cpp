@@ -9,8 +9,9 @@
 // place that H is made of, and how the question that says H alone changes.
 //
 //   --and          another problem, run after the first one, which is kept beside it
-//   --see          a panel, in place of those: density/x, along one axis density/x1, energy/t or its change energy/dt,
-//                  spin/3/x1 for one part of an arrow, psi/free/1/k for a number of the state in a basis
+//   --see          a panel, in place of those: NAME/OVER, where NAME is a question of the problem, `see NAME = ..`, and OVER is
+//                  t, dt (its change), x, k, or axes of them, x1, k12; of a question that has them its basis and its part
+//                  stand between the two: NAME/BASIS/PART/OVER
 //   --run          run at once          --shot FILE    when the runs are over, write the window to FILE and leave
 
 #include "session.hpp"
@@ -172,7 +173,7 @@ void panel_drop(App& app, int which) {
 }
 
 void tip(const char* text) {
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+    if (text[0] != '\0' && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
         ImGui::SetTooltip("%s", text);
     }
 }
@@ -277,6 +278,7 @@ void numbers(App& app) {
         char fresh[kBodyLen] = "";
         std::size_t n = 0;
         bool changed = false, any = false;
+        const bool listed = std::strspn(l.body, "0123456789.,+-ie ") == std::strlen(l.body) && std::strchr(l.body, ' ') != nullptr;  // numbers alone
         int at = 0;
         for (const char* s = l.body; *s != '\0';) {  // word by word, with what stands between
             const std::size_t gap = std::strspn(s, " "), word = std::strcspn(s + gap, " ");
@@ -318,7 +320,15 @@ void numbers(App& app) {
                 any = true;
             } else {
                 n += static_cast<std::size_t>(std::snprintf(fresh + n, sizeof fresh - n, "%s%.*s", n > 0 ? " " : "", static_cast<int>(word), from));
-                if (at == 0 && from == l.body && l.body[word] != '\0' && std::strchr(l.body, '=') != nullptr) {
+                if (listed) {
+                    ImGui::TextDisabled("%.*s", static_cast<int>(word), from);  // a complex number of a list: changed in the lines
+                    any = true;
+                } else if (number != from && !rows) {  // a name in place of digits: k=c
+                    ImGui::TextDisabled("%.*s", static_cast<int>(name), from);
+                    ImGui::SameLine(ImGui::GetFontSize() * 4.5f);
+                    ImGui::Text("%.*s", static_cast<int>(from + word - number), number);
+                    any = true;
+                } else if (at == 0 && from == l.body && l.body[word] != '\0' && std::strchr(l.body, '=') != nullptr) {
                     ImGui::TextDisabled("%.*s", static_cast<int>(word), from);  // the name of the function
                 }
             }
@@ -441,7 +451,7 @@ void panel_problem(App& app, const Status& st, const ImVec2& pos, const ImVec2& 
         }
         ImGui::EndCombo();
     }
-    tip("a file in place of the problem; `over it` lays its lines over the problem: schroedinger.cfg makes of a problem of the\nDirac equation the same one of the Schroedinger equation");
+    tip("a file in place of the problem; `over it` lays its lines over the problem: a line of the same name takes the place of the earlier one");
     ImGui::BeginDisabled(st.busy || app.bad);
     if (ImGui::Button("Run", ImVec2(wide * 0.3f, 0.0f))) {
         char label[96];
@@ -712,9 +722,15 @@ bool panel_choose(App& app, int which, const Setup& eye) {
     bool& change = app.panel[which].change;
     const Question was = q;
     const int parts = parts_in(eye, q);
-    bool based = false;
-    for (int m = 0; m < eye.sees; ++m) based = based || (eye.see[m].basis != nullptr && std::strcmp(eye.see[m].name, q.name) == 0);
-    const float shares = 4.0f + (based ? 3.0f : 0.0f) + (parts > 1 ? 1.8f : 0.0f) + 2.8f;  // of the lists that there are
+    bool based = false, one = false;  // it is asked in bases; without one
+    const char* first = "";
+    for (int m = eye.sees - 1; m >= 0; --m) {
+        const Phrase& see = eye.see[m];
+        if (std::strcmp(see.name, q.name) != 0) continue;
+        based = based || see.basis != nullptr, one = one || see.basis == nullptr;
+        first = see.basis != nullptr ? see.basis : first;
+    }
+    const float shares = 4.0f + (based && q.basis[0] != '\0' ? 3.0f : 0.0f) + (parts > 1 || based ? 1.8f : 0.0f) + 2.8f;  // of the lists that there are
     const float room = ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() - 4.0f * ImGui::GetStyle().ItemSpacing.x;
     const float share = std::fmin(room / shares, 2.4f * ImGui::GetFontSize());
     ImGui::SetNextItemWidth(4.0f * share);
@@ -722,7 +738,7 @@ bool panel_choose(App& app, int which, const Setup& eye) {
         for (int m = 0; m < eye.sees; ++m) {
             const Phrase& see = eye.see[m];
             if (m > 0 && std::strcmp(see.name, eye.see[m - 1].name) == 0) continue;  // another part, or another basis
-            if (m > 0 && (see.i == kConstant) != (eye.see[m - 1].i == kConstant)) ImGui::Separator();  // what is given
+            if (m > 0 && (see.i.column != nullptr) != (eye.see[m - 1].i.column != nullptr)) ImGui::Separator();  // no means: what is there itself
             if (ImGui::Selectable(see.name, std::strcmp(see.name, q.name) == 0)) {
                 std::snprintf(q.name, sizeof q.name, "%s", see.name);
                 q.part = 0;
@@ -735,7 +751,28 @@ bool panel_choose(App& app, int which, const Setup& eye) {
         ImGui::EndCombo();
     }
     tip(words_of(eye, q.name));
-    if (based) {
+    // Which part of it, and then in which basis the parts are taken: the whole is the same in all of them, and has none.
+    const bool whole = based && q.basis[0] == '\0';
+    if (parts > 1 || whole) {
+        Question in = q;
+        if (whole) std::snprintf(in.basis, sizeof in.basis, "%s", first);
+        const int count = parts_in(eye, in);
+        const Question here = settled(eye, q);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(1.8f * share);
+        if (ImGui::BeginCombo("##part", whole ? "whole" : here.part == 0 ? "all" : std::to_string(here.part).c_str())) {
+            if (one && ImGui::Selectable("whole", whole)) q.basis[0] = '\0', q.part = 0;
+            for (int k = here.axis[1] > 0 ? 1 : 0; k <= count; ++k) {  // a plane shows one
+                if (ImGui::Selectable(k == 0 ? "all" : std::to_string(k).c_str(), !whole && k == here.part)) {
+                    q = in;
+                    q.part = k;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        tip("which part of it: one, as they stand in its line, or all");
+    }
+    if (based && !whole) {
         ImGui::SameLine();
         ImGui::SetNextItemWidth(3.0f * share);
         if (ImGui::BeginCombo("##basis", q.basis)) {
@@ -748,19 +785,7 @@ bool panel_choose(App& app, int which, const Setup& eye) {
             }
             ImGui::EndCombo();
         }
-        tip("the basis that the state is written in");
-    }
-    if (parts > 1) {
-        const Question here = settled(eye, q);
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(1.8f * share);
-        if (ImGui::BeginCombo("##part", here.part == 0 ? "all" : std::to_string(here.part).c_str())) {
-            for (int k = here.axis[1] > 0 ? 1 : 0; k <= parts; ++k) {  // a plane shows one
-                if (ImGui::Selectable(k == 0 ? "all" : std::to_string(k).c_str(), k == here.part)) q.part = k;
-            }
-            ImGui::EndCombo();
-        }
-        tip("which part: of an arrow its direction, of the state its number");
+        tip("the basis that the parts are taken in");
     }
     ImGui::SameLine();
     ImGui::SetNextItemWidth(2.8f * share);
@@ -1005,7 +1030,7 @@ void own_question(App& app) {
     if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         return;
     }
-    ImGui::TextDisabled("< psi | O | psi >, with the names of the config: hill,  x1 x1 - 4,  or parts: B1, B2, B3");
+    ImGui::TextDisabled("O of < psi | O | psi >: a phrase of names of the problem, or several with commas between them, its parts");
     const float wide = 28.0f * ImGui::GetFontSize();
     ImGui::SetNextItemWidth(wide);
     ImGui::InputText("name", app.own_name, sizeof app.own_name);
@@ -1075,8 +1100,7 @@ void load_font(float pixels) {
     io.Fonts->AddFontDefault(&plain);
 }
 
-// A panel as the command line has it: a question, its basis and its part if it has them, and over what: energy/t, its change
-// energy/dt, density/x over the places there are, spin/3/x1 along one axis of them, psi/free/1/k12 in a plane of wave vectors.
+// A panel as the command line has it: NAME/BASIS/PART/OVER, without the two in the middle if the question has none.
 bool panel_read(App& app, const std::string& text) {
     Question q{};
     std::string over;
@@ -1147,7 +1171,7 @@ int main(int argc, char** argv) {
         } else if (std::strcmp(a, "--and") == 0 && asked + 1 < kMaxTakes) {
             ++asked;
         } else if (std::strcmp(a, "--see") == 0 && i + 1 < argc) {
-            if (!panel_read(app, argv[++i])) fail("--see wants a question, its basis and its part if it has them, and t, dt, x, k or axes of them: --see density/x1 --see psi/free/1/k");
+            if (!panel_read(app, argv[++i])) fail("--see NAME/OVER, or NAME/BASIS/PART/OVER of a question that has them; OVER is t, dt, x, k, or axes: x1, k12");
         } else if (std::strncmp(a, "--", 2) == 0) {
             fail("dirac_window [FILE | LINE] .. [--and [FILE | LINE] ..] [--see QUESTION] .. [--run] [--shot FILE.bmp]");
         } else {
@@ -1167,10 +1191,8 @@ int main(int argc, char** argv) {
             }
         }
     }
-    if (app.path[0] == '\0' && std::filesystem::exists("kernel/configs")) {
-        std::snprintf(app.path, sizeof app.path, "kernel/configs/barrier.cfg");
-        if (!sheet_open(queue[0], app.path)) fail("cannot open kernel/configs/barrier.cfg");
-        std::snprintf(labels[0], sizeof labels[0], "barrier");
+    if (app.path[0] == '\0' && std::filesystem::exists("kernel/configs")) {  // nothing is opened: the list shows what there is
+        std::snprintf(app.path, sizeof app.path, "kernel/configs/");
     }
     app.chosen = app.panels > 0;
     app.keep = asked > 0;

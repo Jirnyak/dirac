@@ -182,7 +182,9 @@ void test_phrases(const std::string& file) {
     holds("hill / 2i is -0.5i hill", answer("c").re == answer("d").re && answer("c").im == answer("d").im);
     const int asked = s->sees, along[kAxes] = {kKeep, kSum, kSum, kSum, kSum, kSum};
     setup_given(*s);
-    holds("one function is given, by its name", s->sees == asked + 1 && std::strcmp(s->see[asked].name, "hill") == 0);
+    int functions = 0;
+    for (int k = asked; k < s->sees; ++k) functions += std::strstr(s->see[k].name, " psi") == nullptr ? 1 : 0;
+    holds("one function is given, by its name", functions == 1 && std::strcmp(s->see[asked].name, "hill") == 0);
     double value[64], off = 0.0;
     const Phrase& f = s->see[asked];
     ok = look(*s->core, f.O, f.i, f.j, 0.0, kR, along, value);
@@ -191,7 +193,48 @@ void test_phrases(const std::string& file) {
         off = std::fmax(off, std::fabs(value[i] / (20.0 / 64) - 0.6 * std::exp(-x * x / 4.5)));
     }
     holds("and it is 0.6 exp(-x^2 / 2 w^2)", ok && off < 1e-15, std::to_string(off));
+
     setup_free(s);
+}
+
+// Read in the basis that it is written in, psi at the start is the packet times the column, whichever basis that is.
+void test_column(const std::string& file) {
+    const cplx column[4] = {{1, 0}, {0, 0.5}, {0, 0}, {-2, 0}};
+    const double length = std::sqrt(5.25 * 1.5 * std::sqrt(std::acos(-1.0)));  // the integral of exp(-x^2 / w^2) is w sqrt(pi)
+    const int along[kAxes] = {kKeep, kSum, kSum, kSum, kSum, kSum};
+    for (const std::string basis : {"free", "standard", "weyl"}) {
+        static Config c;
+        char why[kWhyLen] = "";
+        c = Config{};
+        bool ok = config_read(c, file.c_str(), why);
+        for (const std::string& l : {std::string("n = 64"), std::string("L = 20"), std::string("c = 1"), std::string("packet = gauss w=1.5 k=2 x=-1"), std::string("column = 1 0.5i 0 -2"), "psi = " + basis + " packet column"}) {
+            ok = ok && config_line(c, l.c_str(), "", why);
+        }
+        Setup* const s = ok ? setup_make(c, nullptr, why) : nullptr;
+        if (s == nullptr) {
+            holds(("psi written in " + basis).c_str(), false, why);
+            continue;
+        }
+        const int asked = s->sees;
+        setup_given(*s);
+        double value[64], off = 0.0;
+        int seen = 0;
+        for (int k = asked; k < s->sees; ++k) {
+            const Phrase& f = s->see[k];
+            if (f.basis == nullptr || basis != f.basis) continue;
+            ok = ok && look(*s->core, f.O, f.i, f.j, 0.0, kR, along, value);
+            ++seen;
+            for (int i = 0; i < 64; ++i) {
+                const double x = std::remainder(-10.0 + i * 20.0 / 64 + 1.0, 20.0);
+                const cplx z = (std::exp(-x * x / 4.5) / length) * (expi(2.0 * x) * column[f.part - 1]);
+                off = std::fmax(off, std::fabs(value[i] / (20.0 / 64) - (f.name[0] == 'R' ? z.re : z.im)));
+            }
+        }
+        char far[32];
+        std::snprintf(far, sizeof far, "%.1e", off);
+        holds(("psi written in " + basis + " and read in it is the packet times the column").c_str(), ok && seen == 8 && off < 24 * 0x1p-52, far);  // four transforms of six levels
+        setup_free(s);
+    }
 }
 
 // A function given point by point is the function: the same run, bit for bit, whatever the order of the lines of its file.
@@ -243,7 +286,7 @@ void test_numbers(const std::string& at) {
         body.push_back(text(x) + "," + text(e, 0.3 * e) + "," + text(0.0, x * e) + "," + text(-0.25 * e) + "," + text(0.125 * e, -e));
     }
     write("numbers.psi", "x1,a,b,c,d", body, 1);
-    const Told state = run(at + "barrier.cfg", with(line, {"start = @numbers.psi on=V,B1,B0,A1", "psi = standard start", "H = 0", "span = 0"}));
+    const Told state = run(at + "barrier.cfg", with(line, {"start = @numbers.psi on=V,B1,B0,A1", "psi = standard start column", "H = 0", "span = 0"}));
     double off = state.psi.empty() ? 1.0 : 0.0, length = 0.0;
     cplx want[4][128];
     for (int i = 0; i < 128; ++i) {
@@ -353,6 +396,7 @@ int main(int argc, char** argv) {
         test_refusals(at + "barrier.cfg");
     } else if (what == "phrases") {
         test_phrases(at + "barrier.cfg");
+        test_column(at + "barrier.cfg");
     } else if (what == "numbers") {
         test_numbers(at);
     } else if (what == "step") {

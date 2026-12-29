@@ -28,15 +28,16 @@ constexpr int kAxes = 6;      // the most a grid can have: the place of one part
 constexpr int kMaxPar = 16;   // parameters of a function
 constexpr int kBlock = 8;     // points taken together: the innermost loop runs over them
 constexpr int kMaxFill = 16;  // rows of the table that one function fills
+constexpr int kMaxP = 4;      // digits of a row
+constexpr int kMaxD = 1 << kMaxP;  // components
 
 // A function of a point: from the displacement x to its centre (in r the shortest way round the
 // box, in k the plain difference) and its parameters it gives complex coefficients on the rows of
-// the table that it names. A field, a kinetic operator, a region, a basis and an initial packet are
-// all of this one kind.
+// the table that it names. A field, a kinetic operator, a region, a basis and the form of an initial
+// state are all of this one kind.
 //
 // A row is a string of digits, one for every Pauli matrix of the product: 0 the unit, 1 2 3 the
-// three matrices. For the Dirac equation in space the first digit is rho, the second sigma:
-// 00 the unit, 30 beta, 11 12 13 alpha, 01 02 03 the spin.
+// three matrices. What a row means in physics is said where an equation is written, in a config.
 struct Function {
     bool everywhere;   // the same at every point, of r and of k alike: a matrix
     const char* name;

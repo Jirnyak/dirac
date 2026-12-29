@@ -82,8 +82,10 @@ foreach(part barrier moving_barrier absorber pair_on_a_line well ring_current re
     add_test(NAME kernel_keep_${part} WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/written
         COMMAND dirac_keep_test ${CMAKE_CURRENT_SOURCE_DIR}/kernel/configs ${part})
 endforeach()
-add_test(NAME kernel_refuses_numbers_of_nothing COMMAND dirac ${CMAKE_CURRENT_SOURCE_DIR}/kernel/configs/free.cfg "psi = packet")
+add_test(NAME kernel_refuses_numbers_of_nothing COMMAND dirac ${CMAKE_CURRENT_SOURCE_DIR}/kernel/configs/free.cfg "psi = packet packet column")
 set_tests_properties(kernel_refuses_numbers_of_nothing PROPERTIES PASS_REGULAR_EXPRESSION "psi: numbers of what")
+add_test(NAME kernel_refuses_a_state_without_numbers COMMAND dirac ${CMAKE_CURRENT_SOURCE_DIR}/kernel/configs/free.cfg "psi = free packet")
+set_tests_properties(kernel_refuses_a_state_without_numbers PROPERTIES PASS_REGULAR_EXPRESSION "psi: which numbers")
 
 # Where the norm of a run goes, summed without rounding (tools/norm.cpp).
 add_executable(dirac_norm tools/norm.cpp)

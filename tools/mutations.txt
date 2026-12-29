@@ -30,7 +30,7 @@ envelope_norm @ the envelope of a packet is not normalised before it is added @ 
 k_hbar_step @ the factor forgets hbar @ kernel/core.cpp @ s#const double tau = dt / c\.hbar;#const double tau = dt;#
 k_hbar_dirac @ the kinetic operator forgets hbar @ kernel/functions/dirac.hpp @ s#out\[2 \+ d\] = \{hbar \* c \* k\[d\], 0\.0\}#out[2 + d] = {c * k[d], 0.0}#
 k_hbar_free @ the free solutions forget hbar @ kernel/functions/dirac.hpp @ s#hc = hbar \* c;#hc = c;#
-k_conjugate @ a number is the conjugate of what it is @ kernel/core.cpp @ s#conj\(f\[a \* c\.g\.N \+ i \+ e\]\) \* g\[i \+ e\] :#f[a * c.g.N + i + e] * conj(g[i + e]) :#
+k_conjugate @ a number is the conjugate of what it is @ kernel/core.cpp @ s#conj\(f != nullptr \? f\[a \* c\.g\.N \+ i \+ e\] : column\[a\]\) \* g\[i \+ e\];#(f != nullptr ? f[a * c.g.N + i + e] : column[a]) * conj(g[i + e]);#
 k_product_order @ the first function of a product acts first @ kernel/core.cpp @ s#for \(int k = s\.n - 1; k >= 0; --k\) \{#for (int k = 0; k < s.n; ++k) {#
 k_adjoint @ the adjoint of a function is the function @ kernel/core.cpp @ s#t\.adjoint \? conj\(z\) : z;#z;#
 k_shortest_wave @ the shortest wave is +n/2 @ kernel/machine.hpp @ s#2 \* j < g\.n\[d\] \? j#2 * j <= g.n[d] ? j#
@@ -73,3 +73,4 @@ k_map_waves @ the wave vectors below zero of a file stand at the wrong end @ ker
 k_map_numbers @ of a file of several numbers a point the first is taken for all rows @ kernel/core.cpp @ s#t\.map \+ q \* g\.N \+ i#t.map + i#
 k_map_twice @ a file that gives a point twice is taken @ kernel/pose.cpp @ s#if \(r\.there\[at\]\)#if (false)#
 k_map_kept @ a run that is kept does not look at the numbers of a file @ kernel/keep.cpp @ s#k < s\.maps; \+\+k#k < 0; ++k#
+k_psi_imaginary @ the imaginary part of psi itself has the other sign @ kernel/pose.cpp @ s#: cplx\{0\.0, -1\.0\}, 1, \{reads\}#: cplx{0.0, 1.0}, 1, {reads}#

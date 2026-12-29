@@ -18,7 +18,7 @@ mkdir -p "$OUT/laws" || exit 2
 rm -f "$OUT"/*.verdict
 
 # what the runs share, and the formulas of src/laws as numbers
-printf 'c = 10\nn = 1 1 64\nL = 1 1 40\npacket = gauss w=2.1213203435596424 k=1\npsi = free packet\n' > "$OUT/line.cfg"
+printf 'c = 10\nn = 1 1 64\nL = 1 1 40\npacket = gauss w=2.1213203435596424 k=1\ncolumn = 1 0 0 0\npsi = free packet column\n' > "$OUT/line.cfg"
 law() {  # NAME END NUMBERS FORMULA in t
     awk "BEGIN { pi = atan2(0, -1); for (i = 0; i < $3; ++i) { t = $2 * i / ($3 - 1); printf \"%.17g %.17g\\n\", t, $4 } }" > "$OUT/laws/$1"
 }

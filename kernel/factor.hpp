@@ -15,8 +15,6 @@
 namespace kernel {
 
 constexpr double kPi = 3.14159265358979323846;
-constexpr int kMaxP = 4;             // Pauli matrices in a product
-constexpr int kMaxD = 1 << kMaxP;    // components
 constexpr int kMaxQ = kMaxD * kMaxD; // rows of the table
 
 // ------------------------------------------------------------- a number as value and correction

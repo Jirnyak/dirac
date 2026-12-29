@@ -37,11 +37,12 @@ const char* pose_step(Core& c, const Table& table);
 // The value of a law, with no question whether it holds.
 double law_at(const Law& l, double t);
 
-// For whoever looks. psi_i^+ (O psi_j), the real part, point by point of r or of k: along the axes with at[d] = kKeep,
+// For whoever looks. i^+ (O j), the real part, point by point of r or of k: along the axes with at[d] = kKeep,
 // the first running fastest, summed over those with kSum, at one point of the others. The numbers add up to < psi_i | O | psi_j >;
-// divided by the spacing of the axes that are kept they are a density. No psi is written.
+// divided by the spacing of the axes that are kept they are a density. A column on the left is the same at every point that is
+// looked at: (0, 1, 0, 0) gives the second number of O psi_j itself. No psi is written.
 constexpr int kKeep = -1, kSum = -2;
-bool look(Core& c, const Operator& O, int i, int j, double t, Space space, const int at[kAxes], double* out);
+bool look(Core& c, const Operator& O, Side i, Side j, double t, Space space, const int at[kAxes], double* out);
 // The first `count` psi as numbers; returned are their bytes, and nullptr asks for these alone. state_in puts them into another
 // core of the same box, or into this one.
 long state_out(const Core& c, int count, cplx* psi);

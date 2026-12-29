@@ -4,19 +4,21 @@
 //
 // A line is `NAME = BODY`; a later line of the same name takes the place of the earlier one, number by number, and `none`
 // takes it away.
-// Names stand for five things:
+// Names stand for six things:
 //
 //   c = 137.035999177                       a number; complex: 2i, 1-0.5i; also inf
 //   ramp = 0:0 1:0.5 2:0.7                  a law of time, moments and values; or @file with two columns
 //   hill = gauss height=0.6 w=1.5 x=3       a function of the point r (functions/), put somewhere: parameters by name, the
 //                                           centre x, and on=ROW:NUMBER,.. its rows of the table; of a function that gives
 //                                           several numbers a row for each, where they are to be others than its own
-//   electron = k dirac m=m c=c hbar=hbar    the same of the point k
+//   kinetic = k dirac m=m c=c hbar=hbar     the same of the point k
 //   hill.height = 0.7                       one number of a function, or a law for it: hill.height = ramp
 //   cloud = @file on=S                      a function given by its numbers at the points of the grid. The file is a table with
 //                                           commas, as `maps` writes it: its first line x1,x2,cloud, or k1,.. for one of k, then
 //                                           a line for every point, in any order; a number may be complex. Of a file of
 //                                           several columns, column=density says which, and column=a,b with on=V,B1 takes two
+//   column = 1 0 0 0                        a column, a number for every component, 2^p of them, complex if they are to be. The same
+//                                           column goes for a problem of a smaller p if what is cut off are zeros
 //
 // The number of axes is a number, `axes = 2`, 1 to 6. What every axis has, a width, a wave vector, a centre, the points and
 // the length of the box, is given once for all of them, w=1.5, or as a list, w=1.5,2, with the axes after its end as if not given; w2 is
@@ -26,11 +28,13 @@
 // Everything else is one phrase, an operator: a sum of products of names and numbers, as on paper. The last name of a
 // product acts first; f' is the adjoint of f; a number stands at the beginning of its product, or behind it and a / : D eps / hbar.
 //
-//   H = electron + hill - 3i edge           the equation i hbar d(psi)/dt = H psi: every product is one of functions
+//   H = kinetic + hill - 3i edge            the equation i hbar d(psi)/dt = H psi: every product is one of functions
 //                                           of r or one of functions of k
 //   H 1 = ..                                of function 1 alone; `H 1 = 0` stands still
-//   psi = free packet                       the state at the start: a packet, and the basis its numbers are written in, which is
-//                                           always named; put to the constant (1, 0, .., 0) and brought to length one
+//   psi = free packet column                the state at the start, read from its end: a column, times a function of the point, one
+//                                           number at each, and these are its numbers in a basis, one of `bases`. All that is in
+//                                           it is named: every product begins with a basis and ends with a column. The sum of the
+//                                           products is brought to length one
 //
 // And what is asked of the state, < psi | O | psi >, the mean of O, the real part. It has a name, and whoever asks takes it as
 // one number, at every row, or point by point of r or of k, a density whose sum is that number.
@@ -38,8 +42,8 @@
 //   see density = 1                         a quantity; no basis is a part of it, for it is the same in all
 //   see spin = B1, B2, B3                   one of several parts: an arrow has three
 //   see x = x*                              a part for every axis
-//   see psi = basis w1 basis', basis w2 ..  the record of the state, its numbers in a basis, by their weights: asked in each
-//                                           of `bases`
+//   see density = 1, basis w1 basis', ..    a part with the word `basis` is asked in each of `bases`, one without it once: the
+//                                           whole, and what each number of the state in a basis has of it
 //   see amplitude = <1| 1 |0>               between two functions
 //
 // In a phrase the core names H, its part of k `eps` and its part of r `phi`. The other lines:
@@ -53,7 +57,7 @@
 //   step = 0.5 1 0.5                        the order of the factors, b a b ..: local and free parts of dt
 //   program NAME = level guess=-3 of=0      a program (programs/) that works on a function before the run
 //   series, maps                            files for what is seen: as numbers at every row, and point by point at the end, with
-//                                           the functions of r that the equation is made of
+//                                           the functions of r that the equation is made of and psi itself, Re psi and Im psi
 //   keep = FILE                             where the run is kept, at every row and when it is told to stop; a run that is there
 //                                           goes on, to the bit as if it had not stopped, and span may be longer by then
 
@@ -64,7 +68,7 @@
 namespace kernel {
 
 constexpr int kKeyLen = 48, kBodyLen = 463, kMaxLines = 256, kWhyLen = 320;
-constexpr int kMaxWords = 192, kMaxParts = 256, kMaxSees = 64, kMaxPrograms = 8, kMaxTables = 64;
+constexpr int kMaxWords = 192, kMaxParts = 256, kMaxSees = 128, kMaxPrograms = 8, kMaxTables = 64;
 
 struct Line {
     char key[kKeyLen], body[kBodyLen];
@@ -92,13 +96,14 @@ void modules_write(std::FILE* f);
 // Parameter k of a list "height=1 w*=inf": its name, and its default as text (empty if it has none). False past the end.
 bool par_at(const char* list, int k, char name[kKeyLen], char preset[kKeyLen]);
 
-enum WordKind { kNumber, kTable, kPoint };
+enum WordKind { kNumber, kTable, kPoint, kColumn };
 struct Word {
     const char* name;
     WordKind kind;
     cplx number;
     int law;    // of a table: its number in Setup::law
     Term term;  // of a function
+    cplx column[kMaxD];
 };
 struct Map {    // of a function that is given by numbers
     cplx* v;
@@ -108,10 +113,10 @@ struct Map {    // of a function that is given by numbers
 struct Phrase {
     const char *name, *basis;  // of a question, and the basis it is asked in; nullptr: there is none in it
     int part;                  // 1, 2, ..; 0: it has no parts
-    int i, j;  // functions; kConstant on both sides: what is given is seen, and no state (setup_given)
+    Side i, j;  // functions; a column on the left: what is seen is no mean but the numbers themselves (setup_given)
     Operator O;
 };
-// "density", "spin 3", "psi free 1".
+// "density", "spin 3", "density free 1".
 void phrase_name(const Phrase& f, char out[3 * kKeyLen]);
 struct Job {
     const char* name;
@@ -140,7 +145,9 @@ struct Setup {
     int depth;
     const Word* basis;  // while a question is posed: what `basis` stands for, and whether the question has that word
     bool reads;
+    bool begins;  // while a state is posed: a column has a meaning
     long from;  // the step at which the file of `keep` has this run; -1: it has none
+    char itself[2][kMaxSet][16];  // names: Re psi, Im psi, Re psi 1, ..
     char note[kWhyLen], why[kWhyLen];
 };
 // nullptr with the reason in `why`. Notes for the reader go to `notes`, which may be nullptr.
@@ -150,7 +157,8 @@ double setup_megabytes(const Setup& s);
 // The questions of c that the problem has not got, with the names they need, are added to it: the state can be asked later than
 // it was run. What it has already stays. False with the reason in `why`, and then nothing is added.
 bool setup_see(Setup& s, const Config& c, char why[kWhyLen]);
-// Every function of r that the equation is made of can be seen as well, by its own name: the last questions there are.
+// What is there itself and no mean of anything can be seen as well, over places: every function of r that the equation is made of,
+// by its own name, and psi, the real and the imaginary part of its numbers in each of `bases`. The last questions there are.
 void setup_given(Setup& s);
 
 // Whoever runs a problem. All but `row` may be nullptr.

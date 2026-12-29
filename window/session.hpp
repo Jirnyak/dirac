@@ -70,11 +70,11 @@ inline bool same_question(const Question& a, const Question& b) {
     return a.over == b.over && a.part == b.part && a.axis[0] == b.axis[0] && a.axis[1] == b.axis[1] && std::strcmp(a.name, b.name) == 0
            && std::strcmp(a.basis, b.basis) == 0;
 }
-// Is it a function that the equation is made of, and no question to the state? It is seen over places.
+// Is it something itself, a function that the equation is made of or psi, and no mean? It is seen over places.
 inline bool is_given(const Setup& s, const Question& q) {
     for (int m = 0; m < s.sees; ++m) {
         if (std::strcmp(s.see[m].name, q.name) == 0) {
-            return s.see[m].i == kConstant;
+            return s.see[m].i.column != nullptr;
         }
     }
     return false;

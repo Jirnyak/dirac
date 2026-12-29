@@ -520,6 +520,30 @@ bool map_of(Setup& s, const char* name, const char* body, Term& t) {
     return ok;
 }
 
+// Several numbers, the first of them written out or by name.
+bool column_like(const Setup& s, const char* body) {
+    char one[kBodyLen];
+    cplx z;
+    return has_space(body) && piece(body, " ", one) != nullptr
+           && (literal(one, z) || (is_name(one) && !same(one, "k") && function_find(one) == nullptr && config_find(s.cfg, one) != nullptr));
+}
+bool column_of(Setup& s, const char* name, const char* body, cplx column[kMaxD]) {
+    char one[kBodyLen];
+    int count = 0;
+    for (const char* q = body; (q = piece(q, " ", one)) != nullptr; ++count) {
+        cplx z;
+        if (!number_of(s, name, one, z)) {
+            return false;
+        }
+        if (count < 1 << s.box.p) {
+            column[count] = z;
+        } else if (z.re != 0.0 || z.im != 0.0) {
+            return wrong(s, name, "a column has a number for every component, 2^p of them, and what is beyond is no zero: ", one);
+        }
+    }
+    return count >= 1 << s.box.p || wrong(s, name, "a column has a number for every component, 2^p of them");
+}
+
 const Word* word_of(Setup& s, const char* name) {
     for (int i = 0; i < s.words; ++i) {
         if (same(s.word[i].name, name)) {
@@ -555,6 +579,9 @@ const Word* word_of(Setup& s, const char* name) {
             w = *same_as;
             w.name = l->key;
         }
+    } else if (column_like(s, l->body)) {
+        w.kind = kColumn;
+        ok = column_of(s, l->key, l->body, w.column);
     } else {
         w.kind = kPoint;
         ok = point_of(s, l->key, l->body, w.term);
@@ -675,7 +702,7 @@ bool operator_of(Setup& s, const char* about, const char* text, int j, Operator&
         } else {
             const bool basis = same(one, "basis");  // the one the question is being asked in
             if (basis && s.basis == nullptr) {
-                return wrong(s, about, "the word `basis` stands in a question, and the line bases = free standard says which there are");
+                return wrong(s, about, "the word `basis` stands in a question, and no line bases = .. says which there are");
             }
             s.reads = s.reads || basis;
             const Word* const w = basis ? s.basis : is_name(one) ? word_of(s, one) : nullptr;
@@ -684,6 +711,9 @@ bool operator_of(Setup& s, const char* about, const char* text, int j, Operator&
             }
             if (w->kind == kTable) {
                 return wrong(s, about, "a law moves a number of a function, it is no operator: ", one);
+            }
+            if (w->kind == kColumn && (!s.begins || adjoint)) {
+                return wrong(s, about, "a column stands at the end of psi = .. and nowhere else: ", one);
             }
             if (w->kind == kNumber) {
                 by[0].by = adjoint ? conj(w->number) : w->number;
@@ -735,10 +765,12 @@ bool sides_of(Setup& s, const Line& l, int at[2], char inside[kBodyLen]) {
     return true;
 }
 
-// The parts of a question, one after another; a part with a * is one for every axis.
-bool parts_of(Setup& s, const Line& l, const int at[2], const char* inside) {
-    const bool many = std::strpbrk(inside, ",*") != nullptr;
+// The parts of a question, one after another; a part with a * is one for every axis. Those with the word `basis` are counted by
+// themselves, and one without it is the same in every basis: `again` it is not asked.
+bool parts_of(Setup& s, const Line& l, const int at[2], const char* inside, bool again) {
     const int first = s.sees;
+    int count[2] = {};
+    bool many[2] = {};
     char text[kBodyLen];
     for (const char* q = inside; (q = piece(q, ",", text)) != nullptr;) {
         const bool axes = std::strchr(text, '*') != nullptr;
@@ -754,20 +786,27 @@ bool parts_of(Setup& s, const Line& l, const int at[2], const char* inside) {
             Phrase& f = s.see[s.sees];
             f = Phrase{};
             f.i = at[0], f.j = at[1];
-            if (!operator_of(s, l.key, one, f.j, f.O)) {
+            s.reads = false;
+            if (!operator_of(s, l.key, one, at[1], f.O)) {
                 return false;
             }
+            if (again && !s.reads) {
+                continue;
+            }
             f.name = l.key + 4;
-            f.part = many ? s.sees - first + 1 : 0;
+            f.basis = s.reads ? s.basis->name : nullptr;
+            f.part = ++count[s.reads ? 1 : 0];
+            many[s.reads ? 1 : 0] = axes || f.part > 1;
             ++s.sees;
         }
     }
     for (int k = first; k < s.sees; ++k) {
-        s.see[k].basis = s.reads ? s.basis->name : nullptr;
+        s.see[k].part = many[s.see[k].basis != nullptr ? 1 : 0] ? s.see[k].part : 0;
     }
+    s.reads = count[1] > 0;
     return true;
 }
-// One more question to the state. One that holds the word `basis` is asked in each of `bases`.
+// One more question to the state, in each of `bases` if it holds the word `basis`.
 bool see_of(Setup& s, const Line& l) {
     char one[kBodyLen] = "", inside[kBodyLen];
     int at[2];
@@ -776,14 +815,14 @@ bool see_of(Setup& s, const Line& l) {
     }
     const Line* const all = config_find(s.cfg, "bases");
     const char* rest = all != nullptr ? piece(all->body, " ", one) : nullptr;
-    bool ok = true;
+    bool ok = true, again = false;
     do {
         s.basis = rest != nullptr ? word_of(s, one) : nullptr;
-        s.reads = false;
         if (rest != nullptr && (s.basis == nullptr || s.basis->kind != kPoint)) {
             return s.why[0] != '\0' ? false : wrong(s, "bases", "a basis is a function of a point: ", one);
         }
-        ok = parts_of(s, l, at, inside);
+        ok = parts_of(s, l, at, inside, again);
+        again = true;
         rest = rest != nullptr ? piece(rest, " ", one) : nullptr;
     } while (ok && s.reads && rest != nullptr);
     s.basis = nullptr;
@@ -862,7 +901,7 @@ bool box_of(Setup& s) {
     int count = 0;
     long n = 0;
     if (config_find(s.cfg, "p") == nullptr) {
-        return wrong(s, "p", "this line is missing: a function has 2^p components (use = dirac.cfg has it)");
+        return wrong(s, "p", "this line is missing: a function has 2^p components");
     }
     if (!line_number(s, "p", 0.0, p) || !whole(s, "p", p, 0, 4, n) || !line_number(s, "hbar", 1.0, hbar)) {
         return false;
@@ -980,6 +1019,33 @@ bool equation_of(Setup& s) {
     }
     return true;
 }
+// The word that a factor of a phrase was written as; nullptr: it is an adjoint.
+const Word* word_with(const Setup& s, const Term* t) {
+    for (int k = 0; k < s.words; ++k) {
+        if (&s.word[k].term == t) {
+            return &s.word[k];
+        }
+    }
+    return nullptr;
+}
+// All that is in a state is named: its product begins with a basis and ends with a column, the only one. Returned is that one,
+// nullptr with the reason.
+const Word* state_column(Setup& s, const char* key, const Product& p) {
+    const Line* const bases = config_find(s.cfg, "bases");
+    const Word* const first = p.n > 0 ? word_with(s, p.f[0]) : nullptr;
+    if (first == nullptr || bases == nullptr || !among(bases->body, first->name)) {
+        wrong(s, key, "numbers of what? a product begins with a basis, a name of the line bases = ..: psi = BASIS FUNCTION COLUMN");
+        return nullptr;
+    }
+    for (int k = 0; k < p.n; ++k) {
+        const Word* const w = word_with(s, p.f[k]);
+        if ((w != nullptr && w->kind == kColumn) != (k == p.n - 1)) {
+            wrong(s, key, "which numbers? a product ends with a column, a line of 2^p numbers: psi = BASIS FUNCTION COLUMN");
+            return nullptr;
+        }
+    }
+    return word_with(s, p.f[p.n - 1]);
+}
 bool states_of(Setup& s) {
     char key[kKeyLen];
     for (int n = 0; n < s.functions; ++n) {
@@ -989,16 +1055,21 @@ bool states_of(Setup& s) {
         if (l == nullptr) {
             return wrong(s, key, "the state at the start is missing: psi = ..");
         }
-        if (!operator_of(s, l->key, l->body, n, O)) {
+        s.begins = true;
+        const bool read = operator_of(s, l->key, l->body, n, O);
+        s.begins = false;
+        if (!read) {
             return false;
         }
         for (int k = 0; k < O.n; ++k) {
-            if (O.s[k].n < 2) {
-                return wrong(s, key, "numbers of what? a packet names the basis that its numbers are written in, as in psi = free packet");
+            const Word* const last = state_column(s, key, O.s[k]);
+            if (last == nullptr) {
+                return false;
             }
-        }
-        if (!apply(*s.core, n, {0.0, 0.0}, {1.0, 0.0}, O, kConstant, 0.0)) {
-            return wrong(s, key, refusal(*s.core));
+            --O.s[k].n;  // the functions, and what they are put to
+            if (!apply(*s.core, n, {k == 0 ? 0.0 : 1.0, 0.0}, {1.0, 0.0}, {1, {O.s[k]}}, last->column, 0.0)) {
+                return wrong(s, key, refusal(*s.core));
+            }
         }
         const double length = std::sqrt(measure(*s.core, kOne, n, n, 0.0).re);
         if (!(length > 0.0) || !std::isfinite(length)) {
@@ -1143,6 +1214,42 @@ bool setup_see(Setup& s, const Config& c, char why[kWhyLen]) {
     std::free(all);
     return ok;
 }
+// The columns that take one number each. Of a matrix that is the unit one any of them gives the number it is multiplied by.
+struct Units {
+    cplx of[kMaxD][kMaxD];
+};
+constexpr Units units_make() {
+    Units u{};
+    for (int a = 0; a < kMaxD; ++a) {
+        u.of[a][a].re = 1.0;
+    }
+    return u;
+}
+constexpr Units kUnits = units_make();
+void psi_given(Setup& s) {
+    const Line* const bases = config_find(s.cfg, "bases");
+    char one[kBodyLen];
+    for (int im = 0; im < 2; ++im) {
+        for (int n = 0; n < s.functions; ++n) {
+            std::snprintf(s.itself[im][n], sizeof s.itself[im][n], n == 0 ? "%s psi" : "%s psi %d", im == 0 ? "Re" : "Im", n);
+            for (const char* q = bases != nullptr ? bases->body : ""; (q = piece(q, " ", one)) != nullptr;) {
+                const Word* const w = word_of(s, one);
+                if (w == nullptr || w->kind != kPoint || s.parts == kMaxParts) {
+                    s.why[0] = '\0';  // a basis that nobody has asked for
+                    continue;
+                }
+                Term back = w->term;
+                back.adjoint = true;
+                const Term* const reads = part_keep(s, one, back);
+                const int numbers = 1 << s.box.p;
+                for (int a = 0; a < numbers && s.sees < kMaxSees; ++a) {
+                    Phrase& f = s.see[s.sees++];
+                    f = Phrase{s.itself[im][n], w->name, numbers > 1 ? a + 1 : 0, kUnits.of[a], n, {1, {{im == 0 ? cplx{1.0, 0.0} : cplx{0.0, -1.0}, 1, {reads}}}}};
+                }
+            }
+        }
+    }
+}
 void setup_given(Setup& s) {
     for (int w = 0; w < s.words; ++w) {
         const Term& t = s.word[w].term;
@@ -1168,10 +1275,11 @@ void setup_given(Setup& s) {
             f = Phrase{};
             f.name = s.word[w].name;
             f.part = numbers > 1 ? part + 1 : 0;
-            f.i = f.j = kConstant;
+            f.i = f.j = kUnits.of[0];
             f.O = Operator{1, {{{1.0, 0.0}, 1, {part_keep(s, f.name, alone)}}}};
         }
     }
+    psi_given(s);
 }
 double setup_megabytes(const Setup& s) {
     double points = 1.0;

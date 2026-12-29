@@ -9,7 +9,6 @@ namespace kernel {
 constexpr int kMaxLaws = 4;    // laws of time in one term
 constexpr int kMaxTerms = 16;  // terms of the equation, and products of an operator
 constexpr int kMaxFactors = 6; // functions in a product
-constexpr int kConstant = -1;  // the function (1, 0, .., 0) at every point: it can be read and not written
 
 // A parameter that follows time, given by numbers: a cubic through the four nearest (through all, if there are fewer).
 // Where they come from is the business of whoever brings them. Outside them the law has no value: they have to hold
@@ -77,15 +76,24 @@ struct Operator {
 };
 inline constexpr Operator kOne = {1, {{{1.0, 0.0}, 0, {}}}};
 
+// What an operator stands between: psi_n, or a column, the same 2^p numbers at every point, which are the caller's.
+struct Side {
+    int n = 0;
+    const cplx* column = nullptr;
+    constexpr Side() = default;
+    constexpr Side(int function) : n(function) {}
+    constexpr Side(const cplx* numbers) : column(numbers) {}
+};
+
 struct Core;
 
 // n steps of dt for the functions named; the others stand still. Step q goes from the time q dt, and `first` is the number
 // of the first: n steps and n more are then the same as 2 n.
 bool advance(Core& c, const int* which, int count, long first, double dt, long n);
-// psi_i <- a psi_i + b O psi_j.
-bool apply(Core& c, int i, cplx a, cplx b, const Operator& O, int j, double t);
-// < psi_i | O | psi_j >.
-cplx measure(Core& c, const Operator& O, int i, int j, double t);
+// psi_i <- a psi_i + b O j.
+bool apply(Core& c, int i, cplx a, cplx b, const Operator& O, Side j, double t);
+// < i | O | j >.
+cplx measure(Core& c, const Operator& O, Side i, Side j, double t);
 // A program hands in its answer for function n, and the core puts it into the equation of that function. At the time t the
 // claim is the curve P = sum_j a_j psi_j with i hbar dP/dt = sum_j e_j psi_j; returned is |i hbar dP/dt - H_n P| / |P|, an
 // energy. A level is one function with a = 1 and e = E: r = |H psi - E psi| / |psi|, and where the fields are real a level

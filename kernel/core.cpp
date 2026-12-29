@@ -368,30 +368,30 @@ bool usable(Core& c, const Term& term, double t) {
     return why == nullptr || refuse(c, why);
 }
 
-// to <- psi_j, or the constant.
-void copy(Core& c, cplx* to, int j) {
-    const cplx* const from = j != kConstant ? function(c, j) : nullptr;
+// to <- psi_j, or the column at every point.
+void copy(Core& c, cplx* to, Side j) {
+    const cplx* const from = j.column == nullptr ? function(c, j.n) : nullptr;
     loop(*c.team, size(c), [&](long i) {
         for (int e = 0; e < kBlock; ++e) {
-            to[i + e] = from != nullptr ? from[i + e] : cplx{i < c.g.N ? 1.0 : 0.0, 0.0};
+            to[i + e] = from != nullptr ? from[i + e] : j.column[i / c.g.N];
         }
     });
 }
 
 // psi_j over the wave vectors, in c.work. It stays there: of all that a state is asked one transform is made. Whatever changes a
 // psi or needs the room says that nobody stands there any more.
-const cplx* over_k(Core& c, int j) {
-    if (c.in_work != j) {
+const cplx* over_k(Core& c, Side j) {
+    if (j.column != nullptr || c.in_work != j.n) {
         copy(c, c.work, j);
         transform_all(c, c.work, false);
-        c.in_work = j;
+        c.in_work = j.column == nullptr ? j.n : kNobody;
     }
     return c.work;
 }
 
-// more <- the functions of a product put to psi_j, without its number; `now` says over which points it stands then. It begins
+// more <- the functions of a product put to j, without its number; `now` says over which points it stands then. It begins
 // where the first function that acts wants it, and a product that wants nothing where `now` said. `kept`: c.work is free.
-bool put(Core& c, const Product& s, int j, double t, bool kept, Space& now) {
+bool put(Core& c, const Product& s, Side j, double t, bool kept, Space& now) {
     for (int k = 0; k < s.n; ++k) {  // the last one that has a space acts first
         now = s.f[k]->space != kAny ? s.f[k]->space : now;
     }
@@ -419,8 +419,8 @@ bool put(Core& c, const Product& s, int j, double t, bool kept, Space& now) {
     return true;
 }
 
-// work <- work + by O psi_j.
-bool add_operator(Core& c, cplx by, const Operator& O, int j, double t) {
+// work <- work + by O j.
+bool add_operator(Core& c, cplx by, const Operator& O, Side j, double t) {
     for (int q = 0; q < O.n; ++q) {
         Space now = kR;
         if (!put(c, O.s[q], j, t, false, now)) {
@@ -439,14 +439,14 @@ bool add_operator(Core& c, cplx by, const Operator& O, int j, double t) {
     return true;
 }
 
-// < f | g > over the points of r, or of k, where a sum is N times that over r. No f is the constant.
-cplx overlap(const Core& c, const cplx* f, const cplx* g, Space space) {
+// < f | g > over the points of r, or of k, where a sum is N times that over r. Without f the column stands there.
+cplx overlap(const Core& c, const cplx* f, const cplx* g, Space space, const cplx* column = nullptr) {
     cplx all{0.0, 0.0};
-    for (int a = 0; a < (f != nullptr ? components(c) : 1); ++a, g += c.g.N) {
+    for (int a = 0; a < components(c); ++a, g += c.g.N) {
         double part[2] = {};
         sum<2>(*c.team, c.g.N, [&](long i, double out[2]) {
             for (int e = 0; e < kBlock; ++e) {
-                const cplx z = f != nullptr ? conj(f[a * c.g.N + i + e]) * g[i + e] : g[i + e];
+                const cplx z = conj(f != nullptr ? f[a * c.g.N + i + e] : column[a]) * g[i + e];
                 out[0] += z.re;
                 out[1] += z.im;
             }
@@ -461,15 +461,15 @@ void clear(Core& c) {
     c.in_work = kNobody;
 }
 
-bool there(Core& c, int n, bool read_only) {
+bool there(Core& c, Side j, bool read_only) {
     if (c.over) {
         return refuse(c, "the run is over: a step was refused in the middle");
     }
-    return (n >= 0 && n < c.set) || (read_only && n == kConstant) || refuse(c, "there is no function of that number");
+    return (j.column != nullptr ? read_only : j.n >= 0 && j.n < c.set) || refuse(c, "there is no function of that number");
 }
 
-// Function i as it stands on the left of a product, over the points where that ended.
-const cplx* left(Core& c, int i, Space now) { return now == kK ? over_k(c, i) : i != kConstant ? function(c, i) : nullptr; }
+// What stands on the left of a product, over the points where that ended; nullptr: the column itself.
+const cplx* left(Core& c, Side i, Space now) { return now == kK ? over_k(c, i) : i.column == nullptr ? function(c, i.n) : nullptr; }
 
 }  // namespace
 
@@ -680,7 +680,7 @@ bool advance(Core& c, const int* which, int count, long first, double dt, long n
     return true;
 }
 
-bool apply(Core& c, int i, cplx a, cplx b, const Operator& O, int j, double t) {
+bool apply(Core& c, int i, cplx a, cplx b, const Operator& O, Side j, double t) {
     clear(c);
     if (!there(c, i, false) || !there(c, j, true) || !add_operator(c, b, O, j, t)) {
         return false;
@@ -698,7 +698,7 @@ bool apply(Core& c, int i, cplx a, cplx b, const Operator& O, int j, double t) {
     return none[0] == 0.0 || refuse(c, kNone);
 }
 
-cplx measure(Core& c, const Operator& O, int i, int j, double t) {
+cplx measure(Core& c, const Operator& O, Side i, Side j, double t) {
     cplx all{0.0, 0.0};
     if (!there(c, i, true) || !there(c, j, true)) {
         return {NAN, NAN};
@@ -708,7 +708,7 @@ cplx measure(Core& c, const Operator& O, int i, int j, double t) {
         if (!put(c, O.s[q], j, t, true, now)) {
             return {NAN, NAN};
         }
-        all = all + O.s[q].by * overlap(c, left(c, i, now), c.more, now);
+        all = all + O.s[q].by * overlap(c, left(c, i, now), c.more, now, i.column);
     }
     if (!std::isfinite(all.re) || !std::isfinite(all.im)) {
         refuse(c, kNone);
@@ -731,7 +731,7 @@ Operator hamiltonian(const Core& c, int n) {
     return h;
 }
 
-bool look(Core& c, const Operator& O, int i, int j, double t, Space space, const int at[kAxes], double* out) {
+bool look(Core& c, const Operator& O, Side i, Side j, double t, Space space, const int at[kAxes], double* out) {
     if (!there(c, i, true) || !there(c, j, true)) {
         return false;
     }
@@ -756,7 +756,7 @@ bool look(Core& c, const Operator& O, int i, int j, double t, Space space, const
         if (now != space) {
             transform_all(c, c.more, now == kK);
         }
-        const cplx* const f = left(c, i, space);
+        const cplx* const f = i.column == nullptr ? left(c, i, space) : nullptr;
         const cplx by = O.s[q].by;
         share(*c.team, points, [&](long from, long to, int) {
             for (long p = from; p < to; ++p) {
@@ -769,9 +769,9 @@ bool look(Core& c, const Operator& O, int i, int j, double t, Space space, const
                 long here = first;
                 double sum = 0.0;
                 for (long r = 0; r < rest; ++r) {
-                    for (long a = here; a < (f != nullptr ? size(c) : c.g.N); a += c.g.N) {
-                        const cplx z = by * c.more[a];
-                        sum += f != nullptr ? f[a].re * z.re + f[a].im * z.im : z.re;
+                    for (long a = here; a < size(c); a += c.g.N) {
+                        const cplx z = by * c.more[a], w = f != nullptr ? f[a] : i.column[a / c.g.N];
+                        sum += w.re * z.re + w.im * z.im;
                     }
                     for (int k = 0; k < sums; ++k) {  // the next point of the axes that are summed
                         const int d = summed[k];

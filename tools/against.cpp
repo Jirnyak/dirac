@@ -71,13 +71,13 @@ double at(const Table& t, const char* name, long row) {
 const struct {
     const char *old, *now;
     int sort;
-} kPairs[] = {{"t", "t", 0}, {"norm", "density", 0}, {"energy", "energy", 1}, {"kinetic", "kinetic", 1}, {"potential", "potential", 1},
+} kPairs[] = {{"t", "t", 0}, {"norm", "density", 0}, {"energy", "energy", 1}, {"kinetic", "kinetic_energy", 1}, {"potential", "potential_energy", 1},
               {"x", "x 1", 1}, {"y", "x 2", 1}, {"z", "x 3", 1}, {"wx", "x 1", 2}, {"wy", "x 2", 2}, {"wz", "x 3", 2},
               {"vx", "current 1", 1}, {"vy", "current 2", 1}, {"vz", "current 3", 1}, {"sx", "spin 1", 1}, {"sy", "spin 2", 1}, {"sz", "spin 3", 1},
               {"mx", "spin_at_rest 1", 1}, {"my", "spin_at_rest 2", 1}, {"mz", "spin_at_rest 3", 1},
               {"lx", "orbital 1", 1}, {"ly", "orbital 2", 1}, {"lz", "orbital 3", 1},
-              {"n1", "psi standard 1", 1}, {"n2", "psi standard 2", 1}, {"n3", "psi standard 3", 1}, {"n4", "psi standard 4", 1},
-              {"e1", "psi free 1", 1}, {"e2", "psi free 2", 1}, {"e3", "psi free 3", 1}, {"e4", "psi free 4", 1},
+              {"n1", "density standard 1", 1}, {"n2", "density standard 2", 1}, {"n3", "density standard 3", 1}, {"n4", "density standard 4", 1},
+              {"e1", "density free 1", 1}, {"e2", "density free 2", 1}, {"e3", "density free 3", 1}, {"e4", "density free 4", 1},
               {"probe_norm", "behind", 0}, {"probe_sz", "behind_s3", 0}, {"probe_flux", "inflow", 0}, {"absorbed", "density", 3}};
 
 }  // namespace

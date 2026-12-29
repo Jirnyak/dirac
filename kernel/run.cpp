@@ -96,7 +96,7 @@ void passport_say(const Setup& s, const Watch& w, const Passport& p, int n) {
 }
 
 // The same problem goes beside the run with a longer step, and the passport says how far its answers were from those of the run.
-// Not twice as long: what a step has wrong because it turns the phase of 2 m c^2 nearly a whole number of times, twice the step
+// Not twice as long: what a step has wrong because it turns the phase of a gap between energies nearly a whole number of times, twice the step
 // has wrong as well, by the same amount, and nothing would be seen. Longer by the golden ratio, the number that is farthest from
 // all fractions: a step and its partner are never both near such a one. So many steps a row it takes for `steps` of the run.
 long fewer(long steps) { return std::lround(static_cast<double>(steps) * 0.5 * (std::sqrt(5.0) - 1.0)); }
@@ -223,7 +223,7 @@ bool setup_run(Setup& s, const Watch& w) {
         }
         for (int k = 0; ok && row > 0 && less < s.steps && k < s.sees; ++k) {
             const Phrase& f = s.see[k];
-            const double other = measure(*s.core, f.O, f.i == kConstant ? f.i : s.functions + f.i, f.j == kConstant ? f.j : s.functions + f.j, t).re;
+            const double other = measure(*s.core, f.O, s.functions + f.i.n, s.functions + f.j.n, t).re;  // no column is asked for over time
             doubt[k] = std::fmax(doubt[k], std::fabs(other - value[k]));
             ok = std::isfinite(other) || refused(f.name);
         }

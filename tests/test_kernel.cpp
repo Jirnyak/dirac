@@ -68,9 +68,10 @@ Term wave(int p, const Function& f, const M& par) { return term(p, f, par, "", 0
 Operator op(const Term& t) { return {1, {{kUnit, 1, {&t}}}}; }
 const char* pose(Core& c, const Term& t, int count = 0, const int* which = nullptr) { return kernel::pose(c, Product{kUnit, 1, {&t}}, count, which); }
 
+constexpr cplx kFirst[kMaxD] = {{1.0, 0.0}};  // a column: the rows of a packet make another of it
 // psi_n = the packet, turned by the basis if there is one, of norm one.
 void start(Core& c, int n, const Term& packet, const Term* basis) {
-    if (!apply(c, n, kZero, kUnit, op(packet), kConstant, 0.0)) need(refusal(c));
+    if (!apply(c, n, kZero, kUnit, op(packet), kFirst, 0.0)) need(refusal(c));
     if (basis != nullptr && !apply(c, n, kZero, kUnit, op(*basis), n, 0.0)) need(refusal(c));
     if (!apply(c, n, {1.0 / std::sqrt(measure(c, kOne, n, n, 0.0).re), 0.0}, kZero, kOne, n, 0.0)) need(refusal(c));
 }
@@ -579,7 +580,7 @@ void test_chain() {
     back.adjoint = turned.adjoint = true;
     const Operator whole = {1, {{kUnit, 2, {&basis, &pack}}}}, rest = {1, {{kUnit, 3, {&basis, &spin, &back}}}}, both = {1, {{kUnit, 2, {&hill, &eps}}}},
                    other = {1, {{kUnit, 2, {&eps, &turned}}}};
-    if (!apply(*c, 0, kZero, kUnit, whole, kConstant, 0.0)) need(refusal(*c));
+    if (!apply(*c, 0, kZero, kUnit, whole, kFirst, 0.0)) need(refusal(*c));
     if (!apply(*c, 0, {1.0 / std::sqrt(measure(*c, kOne, 0, 0, 0.0).re), 0.0}, kZero, kOne, 0, 0.0)) need(refusal(*c));
     below("the spin of the rest frame, less one", measure(*c, rest, 0, 0, 0.0).re - 1.0, 1e-14);
     holds("< Sigma_z > itself is less", measure(*c, op(spin), 0, 0, 0.0).re < 0.99);
@@ -764,7 +765,7 @@ void test_free() {
         const Term plane = term(2, kGauss, bell(1, kInf, kInf, kInf, k1, k2, 0), s.row);
         const int zero = 0;
         const cplx E{s.E, 0.0};
-        if (!apply(*c, 0, kZero, kUnit, {1, {{kUnit, 3, {&free1, &free2, &plane}}}}, kConstant, 0.0)) need(refusal(*c));
+        if (!apply(*c, 0, kZero, kUnit, {1, {{kUnit, 3, {&free1, &free2, &plane}}}}, kFirst, 0.0)) need(refusal(*c));
         below(s.name, claim(*c, 0, 1, &zero, &kUnit, &E, 0.0), 1e-12);
     }
     Term t;
@@ -914,7 +915,7 @@ void test_doors() {
     const int none = 2, zero = 0;
     const char* why;
     Term t;
-    holds("a function that is not there", !advance(*c, &none, 1, 0, 1e-3, 1) && !apply(*c, kConstant, kUnit, kUnit, kOne, 0, 0) && !std::isfinite(measure(*c, kOne, 0, 2, 0).re));
+    holds("a function that is not there", !advance(*c, &none, 1, 0, 1e-3, 1) && !apply(*c, -1, kUnit, kUnit, kOne, 0, 0) && !std::isfinite(measure(*c, kOne, 0, 2, 0).re));
     const int twice_named[2] = {0, 0};
     holds("a function named twice for one step", !advance(*c, twice_named, 2, 0, 1e-3, 1));
     holds("a term of other matrices, numbers of another function", pose(*c, term(1, kUniform, Uniform{1}, "3")) != nullptr && term_make(t, 2, kR, kDirac, Uniform{1}) != nullptr);

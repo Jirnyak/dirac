@@ -185,7 +185,7 @@ Contraction of a product and a sum is off in every compiler.
 
 | kind | what it gives | serves as |
 |---|---|---|
-| function of a point | `(x or k, p) -> up to 4^p complex numbers`; names the rows it fills, or gives one number and the line names them | field, kinetic operator, region, basis, initial packet |
+| function of a point | `(x or k, p) -> up to 4^p complex numbers`; names the rows it fills, or gives one number and the line names them | field, kinetic operator, region, basis, form of the initial state |
 | program | doors in order and arithmetic on what they return; it ends in a claim | stationary states, spectra, self-consistency |
 
 A function of a point is pure and sees no door; a program adds no term to A3. All else is
@@ -197,23 +197,29 @@ phrase, the operator of A2, says all the rest:
     hill   = gauss height=0.6 w=1.5
     hill.x = 0:3 20:-17                      a number of it follows time
 
-    psi = free packet                        the state at the start, in the basis of the free solutions
-    H   = electron + hill - 3i edge          the equation; the last one catches what comes to the edge
-    see density = 1                          a question: over time the norm, over r or k the density
+    column = 1 0 0 0                         a column, any 2^p numbers
+    psi = free packet column                 the state at the start: basis, function of the point, column, all named
+    H   = kinetic + hill - 3i edge           the equation; the last one catches what comes to the edge
+    see density = 1, basis w1 basis', ..     a question: over time the norm, over r or k the density, whole, and the share
+                                             that each number of the state has in it, in each of `bases`
     see inflow = -2i D eps / hbar            what comes into the shape D, no gradient and no velocity
     see spin = B1, B2, B3                    an arrow, one question of three parts
-    see psi = basis w1 basis', basis w2 ..   the record of the state: its weights in each of `bases`
 
 What is asked is of two kinds. A *quantity* is an operator, and its answer the mean of it: a number or an
 arrow, the eight lines of the table in A2, and no basis is a part of it, for the mean is the same in all.
-The *record* is the numbers psi is written in; their weights are the shares of the vectors of a basis, on
+The *record* is the numbers psi is written in; their shares in the density are those of the vectors of a basis, on
 each of which some quantities have one value for certain. So sum_a (value of Q on a) |psi_a|^2 is < Q >
 for the quantities that name the basis. Sigma and B Sigma B^+ are two quantities, not one in two bases:
 the spin, and with `free` the spin in the frame of the electron.
 Which part, and over what, time, places or wave vectors, is chosen by whoever looks; the window asks a run
 that is over as well, since its film is psi itself. *(built; asked later, a question has the bits it has
-when the run is asked)* Beside the questions stand the functions that the equation is made of: each is seen
-over places by its own name, whatever row it stands on, and no state is in it. *(built)*
+when the run is asked)* Beside the questions stands what is there itself and is no mean, seen over
+places: every function that the equation is made of, by its own name, whatever row it stands on, and psi, the real and
+the imaginary part of its numbers in each of `bases`. *(built)*
+
+An operator stands between two sides, and a side is a function psi_n or a column, the same 2^p numbers at every
+point: the start is `basis function` put to a column, and a number of psi is a column on the left. No column is
+special to the core, and it has none of its own. *(built)*
 
 All that one state is asked shares one transform of it, and each product is summed over the points where
 it ends, r or k. *(built; against twice the digits both ways are right to the last one)*
