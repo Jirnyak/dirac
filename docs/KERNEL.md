@@ -142,8 +142,9 @@ core prints the bound; `dt` is set by hand.
   with the exponent of field times time. A law of time is a table of numbers, so
   the step and the check read the same law; the passport prints how far the curve through
   all of them lies from the one through every second.
-- A claim goes to a file as numbers. A second program that shares no line with the
-  core computes the same residual. *(tried: 32 lines saw five spoilt cores)*
+- A claim goes to a file as numbers, psi with the fields and the kinetic operator at the points. A second
+  program that shares no line with the core multiplies them and computes the same residual. It knows no
+  formula of a module. *(tried: 32 lines saw five spoilt cores)*
   Neither says that a module is the physics that was meant.
 
 ## 2. Doors
@@ -232,8 +233,14 @@ given once for all of them or as a list: `dirac well.cfg axes=3` is the round we
 
 There is no arithmetic on measured numbers in a line: an answer is < O > itself, not divided by the
 norm, and a mean, a width, an angle belong to whoever reads it. Where the numbers of a law come
-from is not the kernel's business. A function of a point that is given by numbers on the grid,
-from a file, comes with rung 3: the answer point by point, the field in and the state kept are one format.
+from is not the kernel's business.
+
+A function of a point may be given by its numbers at the points of the grid, `cloud = @file on=S`: a field,
+a kinetic operator over k, a state. It stands in a phrase like any other, and `pulse cloud` makes it follow
+time. The file is what `maps` writes, places and columns, so the answer of one run is a field of the next. Each line
+belongs to the nearest point; a file that has not every point once is refused, and how far its places lie from the
+points is printed and not judged. Nothing is interpolated: another grid wants another file. *(built; a field, a
+kinetic operator and a formula of the same numbers are the same run, bit for bit)*
 
 A run is psi, the number of its step and what it has told; the core holds nothing else from step to step. The line
 `keep = FILE` keeps it at every row and where it is told to stop, and the same command goes on with it. A run
@@ -302,7 +309,7 @@ reason named. Good solutions stay.
 |---|---|---|
 | 1 | the table of 4^p in r and k, complex; the step as a table; N functions; the doors; the level *(built)* | the factor against its series in extended precision for p = 0 to 3; no drift; five runs of src/ to rounding; orders 2 and 4; two levels found by a program and judged by the core; five spoilt cores seen |
 | 2 | the shell: configs, questions, the passport; the window on it *(built)* | every line of tools/suite.txt agrees with src/, each difference with its reason named and tried (kernel/configs/suite.txt); the pair and the three on a line posed by a config alone |
-| 3 | the state in a file *(built: `keep = FILE`; a function of a point given by numbers from a file is not)* | n + n steps equal 2n bit for bit, stopped anywhere, with a law, a program before the run and an absorber (tests/test_keep.cpp) |
+| 3 | the state in a file: `keep = FILE`; a function of a point given by numbers from a file *(built)* | n + n steps equal 2n bit for bit, stopped anywhere, with a law, a program before the run and an absorber; numbers in place of a formula give the same run (tests/test_keep.cpp) |
 | 4 | the second checker | both checkers judge a level alike, and see a spoilt core |
 | 5 | src/ goes, its window with it | each of its good solutions is carried over or let go by name; its last commit stays the judge of the later rungs |
 | 6 | the bound on a run | it is nowhere below the error where the answer is known (a resonance, a pulse, Klein's step); halving the step divides it by 2 to the order of the table, down to a floor that is printed |

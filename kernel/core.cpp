@@ -59,6 +59,12 @@ const char* term_check(const Core& c, const Term& t) {
     if (t.p != c.p) {
         return "a term is made of other matrices than this run";
     }
+    if (t.gives > 1 && t.rows != t.gives) {
+        return "a row is wanted for every number that the function gives";
+    }
+    if (t.map != nullptr && (t.points != c.g.N || t.laws > 0)) {
+        return t.laws > 0 ? "a law moves a number of a formula, and this function is given point by point" : "the numbers of this function are those of another grid";
+    }
     for (int l = 0; l < t.laws; ++l) {
         const Law& law = t.law[l];
         if (law.n < 1 || law.par < 0 || law.par >= kMaxPar + kAxes || (law.par >= words(t.f->par) && law.par < kMaxPar)) {
@@ -142,11 +148,17 @@ void moment_make(const Core& c, Moment& m, int n, const Part* const* part, doubl
 void term_at(const Grid& g, const Term& t, long i, cplx v[kMaxFill][kBlock]) {
     double x[kAxes][kBlock];
     cplx one[kMaxFill][kBlock];
-    const int next = t.f->rows[0] == '\0' ? 0 : 1;  // one number for all its rows, or a number for each
-    if (!t.f->everywhere) {
-        place(g, t.space, i, t.centre, x);
+    const int next = t.gives == 1 ? 0 : 1;  // one number for all its rows, or a number for each
+    if (t.map != nullptr) {
+        for (int q = 0; q < t.gives; ++q) {
+            std::memcpy(one[q], t.map + q * g.N + i, sizeof one[q]);
+        }
+    } else {
+        if (!t.f->everywhere) {
+            place(g, t.space, i, t.centre, x);
+        }
+        t.f->at(x, t.par, one);
     }
-    t.f->at(x, t.par, one);
     for (int q = 0; q < t.rows; ++q) {
         for (int e = 0; e < kBlock; ++e) {
             const cplx z = t.on[q] * one[q * next][e];
@@ -468,6 +480,7 @@ const char* term_make(Term& t, int p, Space space, const Function& f, const doub
     t.f = &f;
     t.space = space;
     t.p = p;
+    t.gives = f.rows[0] != '\0' ? words(f.rows) : 1;
     std::memcpy(t.par, par, static_cast<std::size_t>(words(f.par)) * sizeof(double));
     const char* s = on[0] != '\0' ? on : f.rows;
     do {  // for p = 0 the one row is the empty string
@@ -480,7 +493,19 @@ const char* term_make(Term& t, int p, Space space, const Function& f, const doub
         t.on[t.rows++] = {1.0, 0.0};
         s += p;
     } while (*s != '\0');
-    return f.rows[0] == '\0' || t.rows == words(f.rows) ? nullptr : "a row is wanted for every number that the function gives";
+    return t.gives == 1 || t.rows == t.gives ? nullptr : "a row is wanted for every number that the function gives";
+}
+void term_map(Term& t, int p, Space space, const cplx* map, long points, int gives) {
+    static constexpr Function kMap = {false, "", "", "", nullptr};
+    t = Term{};
+    t.f = &kMap;
+    t.space = space;
+    t.p = p;
+    t.gives = gives;
+    t.map = map;
+    t.points = points;
+    t.rows = gives == 1 ? 1 : 0;
+    t.on[0] = {1.0, 0.0};
 }
 
 void core_free(Core* c) {

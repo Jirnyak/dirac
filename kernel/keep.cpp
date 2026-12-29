@@ -21,12 +21,15 @@ bool line_of(const Setup& s, int i, char out[kKeyLen + kBodyLen + 8]) {
     std::snprintf(out, kKeyLen + kBodyLen + 8, "%s = %s", l.key, l.body);
     return !among("span rows dt threads series maps keep", l.key);
 }
-// The numbers of the laws, which may stand in files.
+// The numbers of the laws and of the functions that are given point by point, which may stand in files.
 unsigned long long laws_of(const Setup& s) {
     unsigned long long print = kPrintStart;
     for (int k = 0; k < s.laws; ++k) {
         print = print_on(print, s.law[k].t, static_cast<std::size_t>(s.law[k].n) * sizeof(double));
         print = print_on(print, s.law[k].v, static_cast<std::size_t>(s.law[k].n) * sizeof(double));
+    }
+    for (int k = 0; k < s.maps; ++k) {
+        print = print_on(print, s.map[k].v, static_cast<std::size_t>(s.map[k].count) * sizeof(cplx));
     }
     return print;
 }
@@ -86,7 +89,7 @@ bool kept_look(Setup& s) {
         ++i;
     }
     if (laws != laws_of(s)) {
-        return other(s, "other numbers of a law", "the numbers of its file");
+        return other(s, "other numbers in a file that is named", "those that stand in it now");
     }
     // The same step written as another span over other rows is the same but for two roundings.
     if (steps != s.steps || std::fabs(dt - s.dt) > 2.0 * (std::nextafter(dt, INFINITY) - dt)) {

@@ -13,6 +13,10 @@
 //                                           several numbers a row for each, where they are to be others than its own
 //   electron = k dirac m=m c=c hbar=hbar    the same of the point k
 //   hill.height = 0.7                       one number of a function, or a law for it: hill.height = ramp
+//   cloud = @file on=S                      a function given by its numbers at the points of the grid. The file is a table with
+//                                           commas, as `maps` writes it: its first line x1,x2,cloud, or k1,.. for one of k, then
+//                                           a line for every point, in any order; a number may be complex. Of a file of
+//                                           several columns, column=density says which, and column=a,b with on=V,B1 takes two
 //
 // The number of axes is a number, `axes = 2`, 1 to 6. What every axis has, a width, a wave vector, a centre, the points and
 // the length of the box, is given once for all of them, w=1.5, or as a list, w=1.5,2, with the axes after its end as if not given; w2 is
@@ -48,7 +52,8 @@
 //   threads                                 how many do the work, 1 without the line: the numbers are the same to the last bit
 //   step = 0.5 1 0.5                        the order of the factors, b a b ..: local and free parts of dt
 //   program NAME = level guess=-3 of=0      a program (programs/) that works on a function before the run
-//   series, maps                            files for what is seen: as numbers at every row, and point by point at the end
+//   series, maps                            files for what is seen: as numbers at every row, and point by point at the end, with
+//                                           the functions of r that the equation is made of
 //   keep = FILE                             where the run is kept, at every row and when it is told to stop; a run that is there
 //                                           goes on, to the bit as if it had not stopped, and span may be longer by then
 
@@ -76,6 +81,10 @@ bool config_read(Config& c, const char* path, char why[kWhyLen]);
 // Every line there is, with `before` in front of it.
 void config_write(const Config& c, std::FILE* f, const char* before);
 const Line* config_find(const Config& c, const char* key);
+// The length of the name of the file in a body @FILE NAME=.., which ends before the first word that gives something a value.
+std::size_t file_length(const char* body);
+// Over what the function is that such a body gives point by point: 'x', 'k', or 0 if it is none, a law for one.
+char map_over(const char* body);
 
 const Function* function_find(const char* name);
 const Program* program_find(const char* name);
@@ -90,6 +99,11 @@ struct Word {
     cplx number;
     int law;    // of a table: its number in Setup::law
     Term term;  // of a function
+};
+struct Map {    // of a function that is given by numbers
+    cplx* v;
+    long count;
+    double off;  // how far the places in the file are from the points of the grid at most, in spacings
 };
 struct Phrase {
     const char *name, *basis;  // of a question, and the basis it is asked in; nullptr: there is none in it
@@ -113,10 +127,11 @@ struct Setup {
     Box box;
     int axes;
     int functions;  // of the config; as many more go beside them with a longer step, and lend their room to the programs before
-    int words, parts, laws, sees, jobs;
+    int words, parts, laws, maps, sees, jobs;
     Word word[kMaxWords];
     Term part[kMaxParts];  // adjoints
     Law law[kMaxTables];
+    Map map[kMaxTables];
     Operator H[kMaxSet];
     Phrase see[kMaxSees];
     Job job[kMaxPrograms];

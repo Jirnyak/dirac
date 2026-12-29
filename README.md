@@ -57,6 +57,8 @@ The simulator needs nothing but a C++17 compiler. The window is optional:
     ./build/dirac kernel/configs/well.cfg axes=3                           # a plane problem in space
     ./build/dirac kernel/configs/pair_on_a_line.cfg                        # two electrons on a line, one function of both places
     ./build/dirac kernel/configs/helix_spin.cfg keep=helix.kept            # kept as it goes; stopped, it goes on by the same command
+    ./build/dirac kernel/configs/barrier.cfg maps=a.csv                    # what is seen, point by point, at the end
+    ./build/dirac kernel/configs/barrier.cfg "hill = @a.csv column=hill"   # a function given by the numbers of a file
     ./build/dirac kernel/configs/helix_spin.cfg threads=8                  # by eight threads, the same to the last bit
     ./build/dirac --help                                                   # the functions and programs there are
 

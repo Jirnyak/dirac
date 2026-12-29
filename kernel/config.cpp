@@ -155,6 +155,17 @@ bool config_read_at(Config& c, const char* path, bool from_use, int depth, char 
 
 }  // namespace
 
+std::size_t file_length(const char* body) {
+    std::size_t end = std::strcspn(body, " \t");
+    for (std::size_t gap = 0, word = 0; body[end] != '\0'; end += gap + word) {
+        gap = std::strspn(body + end, " \t"), word = std::strcspn(body + end + gap, " \t");
+        if (word == 0 || std::memchr(body + end + gap, '=', word) != nullptr) {
+            break;
+        }
+    }
+    return end - 1;
+}
+
 bool config_line(Config& c, const char* text, const char* dir, char why[kWhyLen]) { return config_line_at(c, text, dir, false, 0, why); }
 bool config_read(Config& c, const char* path, char why[kWhyLen]) { return config_read_at(c, path, false, 0, why); }
 void config_write(const Config& c, std::FILE* f, const char* before) {

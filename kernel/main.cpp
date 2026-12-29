@@ -76,7 +76,12 @@ int main(int argc, char** argv) {
         std::signal(SIGINT, on_signal);
         std::signal(SIGTERM, on_signal);
     }
-    if (!setup_run(*s, watch) || (maps != nullptr && !maps_write(*s, s->span, maps))) {
+    bool good = setup_run(*s, watch);
+    if (good && maps != nullptr) {
+        setup_given(*s);
+        good = maps_write(*s, s->span, maps);
+    }
+    if (!good) {
         std::fflush(stdout);
         stop(s->why[0] != '\0' ? s->why : "the run is not at its end");
     }

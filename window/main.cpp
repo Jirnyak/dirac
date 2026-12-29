@@ -371,7 +371,7 @@ void panels_open(App& app) {
         std::snprintf(word, sizeof word, "%.*s", static_cast<int>(n), q);
         const Line* const l = config_find(c, word);
         std::snprintf(function, sizeof function, "%.*s", l != nullptr ? static_cast<int>(std::strcspn(l->body, " ")) : 0, l != nullptr ? l->body : "");
-        field = l != nullptr && function_find(function) != nullptr ? l->key : field;  // one of k begins with the word k
+        field = l != nullptr && (function_find(function) != nullptr || map_over(l->body) == 'x') ? l->key : field;  // one of k begins with the word k
         q += n + std::strspn(q + n, " ");
     }
     app.panels = 0;

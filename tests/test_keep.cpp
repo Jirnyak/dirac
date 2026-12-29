@@ -194,6 +194,115 @@ void test_phrases(const std::string& file) {
     setup_free(s);
 }
 
+// A function given point by point is the function: the same run, bit for bit, whatever the order of the lines of its file.
+void test_numbers(const std::string& at) {
+    const auto write = [](const char* path, const std::string& head, const std::vector<std::string>& body, std::size_t step) {
+        std::FILE* const f = std::fopen(path, "w");
+        std::fprintf(f, "# a remark\n%s\n\n", head.c_str());
+        for (std::size_t i = 0; i < body.size(); ++i) std::fprintf(f, "%s\n", body[i * step % body.size()].c_str());  // step is odd, the lines a power of two
+        std::fclose(f);
+    };
+    const auto text = [](double re, double im = 0.0) {
+        char out[80];
+        im == 0.0 ? std::snprintf(out, sizeof out, "%.17g", re) : std::snprintf(out, sizeof out, "%.17g%+.17gi", re, im);
+        return std::string(out);
+    };
+    const auto near_by = [](double u, double L) { return u > 0.5 * L ? u - L : u < -0.5 * L ? u + L : u; };  // the shortest way round
+
+    // a well in a plane, with a matrix; the axes have other numbers of points
+    std::vector<std::string> body;
+    for (int i = 0; i < 32; ++i)
+        for (int j = 0; j < 16; ++j) {
+            const double x = -8.0 + i * 0.5, y = -6.0 + j * 0.75, u = near_by(x - 1.0, 16.0), v = near_by(y + 2.0, 12.0);
+            body.push_back(text(y) + " , " + text(x) + ",7," + text(-2.0 * std::exp(0.0 - u * u / (2.0 * 1.5 * 1.5) - v * v / (2.0 * 1.5 * 1.5))));
+        }
+    write("numbers.well", "x2, x1, other, the well", body, 77);
+    const std::vector<std::string> plane = {"n = 32 16", "L = 16 12", "span = 0.05", "rows = 2", "dt = 0.005"};
+    const Told formula = run(at + "well.cfg", with(plane, {"well = gauss height=-2 w=1.5 x=1,-2 on=S,B1"}));
+    const Told given = run(at + "well.cfg", with(plane, {"well = @numbers.well column=the_well on=S,B1"}));
+    holds("a well in a plane, on two rows of the table", same_bits(given, formula), formula.why + given.why);
+    const Told by_lines = run(at + "well.cfg", with(plane, {"well = @numbers.well", "well.on = S,B1", "well.column = the_well"}));
+    holds("the same, its rows and its column in lines of their own", same_bits(by_lines, formula), by_lines.why);
+
+    // the kinetic operator over k: five numbers a point
+    const double pi = 3.14159265358979323846, c = 10.0;
+    body.clear();
+    for (int j = -64; j < 64; ++j) {
+        const double k = 2.0 * pi * j / 20.0;
+        body.push_back(text(k) + "," + text(-c * c) + "," + text(c * c) + "," + text(c * k) + ",0,0");
+    }
+    write("numbers.eps", "k1,V,S,A1,A2,A3", body, 51);
+    const std::vector<std::string> line = {"c = 10", "n = 128", "L = 20", "packet.x = -4", "span = 0.05", "rows = 2", "dt = 0.005"};
+    const Told dirac = run(at + "barrier.cfg", line), table = run(at + "barrier.cfg", with(line, {"H = other + hill", "other = @numbers.eps on=V,S,A1,A2,A3"}));
+    holds("the kinetic operator over k", same_bits(table, dirac), dirac.why + table.why);
+
+    // a state of four complex numbers a point
+    body.clear();
+    for (int i = 0; i < 128; ++i) {
+        const double x = -10.0 + i * 20.0 / 128, e = std::exp(-x * x / 2.0);
+        body.push_back(text(x) + "," + text(e, 0.3 * e) + "," + text(0.0, x * e) + "," + text(-0.25 * e) + "," + text(0.125 * e, -e));
+    }
+    write("numbers.psi", "x1,a,b,c,d", body, 1);
+    const Told state = run(at + "barrier.cfg", with(line, {"start = @numbers.psi on=V,B1,B0,A1", "psi = standard start", "H = 0", "span = 0"}));
+    double off = state.psi.empty() ? 1.0 : 0.0, length = 0.0;
+    cplx want[4][128];
+    for (int i = 0; i < 128; ++i) {
+        const double x = -10.0 + i * 20.0 / 128, e = std::exp(-x * x / 2.0);
+        want[0][i] = {e, 0.3 * e}, want[1][i] = {0.0, x * e}, want[2][i] = {-0.25 * e, 0.0}, want[3][i] = {0.125 * e, -e};
+        for (const auto& w : want) length += norm2(w[i]) * 20.0 / 128;
+    }
+    for (int a = 0; a < 4 && !state.psi.empty(); ++a)
+        for (int i = 0; i < 128; ++i) off = std::fmax(off, std::sqrt(norm2(state.psi[static_cast<std::size_t>(128 * a + i)] - 1.0 / std::sqrt(length) * want[a][i])));
+    holds("a state given by four complex numbers a point", off < 1e-15, state.why + " " + text(off));
+
+    // what a run shows point by point is a file of this kind
+    static Config cfg;
+    char why[kWhyLen] = "";
+    cfg = Config{};
+    bool ok = config_read(cfg, (at + "barrier.cfg").c_str(), why);
+    for (const std::string& l : with(line, {"span = 0"})) ok = ok && config_line(cfg, l.c_str(), "", why);
+    Setup* const s = ok ? setup_make(cfg, nullptr, why) : nullptr;
+    if (s != nullptr) {
+        setup_given(*s);
+        std::FILE* const f = std::fopen("numbers.maps", "w");
+        ok = maps_write(*s, 0.0, f);
+        std::fclose(f);
+        setup_free(s);
+    }
+    const Told again = run(at + "barrier.cfg", with(line, {"hill = @numbers.maps column=hill"}));
+    double most = again.done && ok ? 0.0 : 1.0;
+    for (std::size_t i = 0; i < again.psi.size(); ++i) most = std::fmax(most, std::sqrt(norm2(again.psi[i] - dirac.psi[i])));
+    holds("a field written by `maps` and read again", most < 1e-15, again.why + " " + text(most));
+
+    const auto no = [&](const char* what, const std::vector<std::string>& more, const char* reason) {
+        const Told t = run(at + "barrier.cfg", with(line, more));
+        holds(what, !t.done && t.why.find(reason) != std::string::npos, t.why);
+    };
+    const std::string hill = "hill = @numbers.maps column=hill";
+    no("refused: a grid of more points", {hill, "n = 256"}, "not all points");
+    no("refused: a grid of fewer points", {hill, "n = 64"}, "given twice");
+    no("refused: a shorter box", {hill, "L = 10"}, "outside of the grid");
+    no("refused: other axes", {hill, "axes = 2", "n = 128 8"}, "no places along an axis");
+    no("refused: a column that is not there", {"hill = @numbers.maps column=hil"}, "no such column: hil");
+    no("refused: two columns and no rows", {"hill = @numbers.maps column=hill,density"}, "a row is wanted");
+    no("refused: a centre", {hill + " x=1"}, "and no x");
+    write("numbers.bad", "x1,hill", {"-10,1", "-9,one"}, 1);
+    no("refused: a word for a number, with its line", {"hill = @numbers.bad"}, "line 5");
+
+    // a run that is kept knows the numbers of the file
+    std::remove("numbers.kept");
+    const std::vector<std::string> keep = {"keep = numbers.kept", "hill = @numbers.one"};
+    body.clear();
+    for (int i = 0; i < 128; ++i) body.push_back(text(-10.0 + i * 20.0 / 128) + ",0.5");
+    write("numbers.one", "x1,hill", body, 1);
+    holds("a run with a function from a file is kept", run(at + "barrier.cfg", with(line, keep)).done);
+    holds("and it goes on", run(at + "barrier.cfg", with(line, keep)).done);
+    body[60] += "1";
+    write("numbers.one", "x1,hill", body, 1);
+    no("refused: the same file with another number in it", keep, "other numbers in a file");
+    for (const char* f : {"numbers.well", "numbers.eps", "numbers.psi", "numbers.maps", "numbers.bad", "numbers.one", "numbers.kept"}) std::remove(f);
+}
+
 void test_refusals(const std::string& file) {
     const std::vector<std::string> lines = {"n = 64", "span = 0.2", "rows = 4", "dt = 0.01", "keep = refused.kept"};
     std::remove("refused.kept");
@@ -244,6 +353,8 @@ int main(int argc, char** argv) {
         test_refusals(at + "barrier.cfg");
     } else if (what == "phrases") {
         test_phrases(at + "barrier.cfg");
+    } else if (what == "numbers") {
+        test_numbers(at);
     } else if (what == "step") {
         test_step(at + "barrier.cfg");
     } else {

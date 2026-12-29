@@ -72,9 +72,12 @@ int table_make(Setup& s, const char* about, const char* body) {
     };
     bool ok = s.laws < kMaxTables || wrong(s, about, "too many laws");
     if (ok && body[0] == '@') {
-        std::FILE* const f = std::fopen(body + 1, "r");
-        char text[256];
-        ok = f != nullptr || wrong(s, about, "cannot open the file ", body + 1);
+        char text[kBodyLen];
+        const std::size_t length = file_length(body);
+        std::snprintf(text, sizeof text, "%.*s", static_cast<int>(length), body + 1);
+        std::FILE* const f = std::fopen(text, "r");
+        ok = f != nullptr || wrong(s, about, "cannot open the file ", text);
+        ok = ok && (body[1 + length] == '\0' || wrong(s, about, "nothing stands behind the file of a law:", body + 1 + length));
         while (ok && std::fgets(text, sizeof text, f) != nullptr) {
             char* end = nullptr;
             const char* const from = text + std::strspn(text, " \t");
@@ -152,10 +155,10 @@ bool rows_of(Setup& s, const char* about, const char* text, Term& t) {
                 return wrong(s, about, "too many rows");
             }
             t.row[t.rows] = w != nullptr ? w->term.row[k] : row;
-            t.on[t.rows++] = w != nullptr ? by * (w->term.on[k] * matrix[w->term.f->rows[0] == '\0' ? 0 : k][0]) : by;
+            t.on[t.rows++] = w != nullptr ? by * (w->term.on[k] * matrix[w->term.gives == 1 ? 0 : k][0]) : by;
         }
     }
-    return (t.f->rows[0] == '\0' ? t.rows > 0 : t.rows == words(t.f->rows)) || wrong(s, about, "a row is wanted for every number that the function gives: on=", text);
+    return (t.gives == 1 ? t.rows > 0 : t.rows == t.gives) || wrong(s, about, "a row is wanted for every number that the function gives: on=", text);
 }
 
 // Is this the name of a number that every axis has, "w" of the list ".. w*=inf .."?
@@ -297,6 +300,226 @@ bool point_of(Setup& s, const char* name, const char* body, Term& t) {
     return t.rows > 0 || wrong(s, name, why);
 }
 
+// ------------------------------------------------------------- a function given point by point
+
+constexpr int kMapLine = 1 << 14, kMapCell = 3 * kKeyLen;
+
+// The next cell of a line, without the blanks around it; nullptr at the end of the line, and if the cell is too long.
+const char* cell_of(const char* s, char out[kMapCell]) {
+    const std::size_t n = std::strcspn(s, ",\n");
+    return *s == '\0' || !copy_words(s, s + n, out, kMapCell) ? nullptr : s + n + (s[n] != '\0' ? 1 : 0);
+}
+// The axis of a column of places, x1 or k1; -1: it is none.
+int axis_in(const char* cell) { return (cell[0] == 'x' || cell[0] == 'k') && cell[1] >= '1' && cell[1] < '1' + kAxes && cell[2] == '\0' ? cell[1] - '1' : -1; }
+// The next line with something in it, and its number. False at the end of the file.
+bool map_line(std::FILE* f, char text[kMapLine], long& number) {
+    while (std::fgets(text, kMapLine, f) != nullptr) {
+        ++number;
+        const char c = text[std::strspn(text, " \t\r")];
+        if (c != '#' && c != '\n' && c != '\0') {
+            return true;
+        }
+    }
+    return false;
+}
+}  // namespace
+
+// Such a file begins with the name of an axis, and a law with a number.
+char map_over(const char* body) {
+    char path[kBodyLen], cell[kMapCell];
+    static char text[kMapLine];
+    std::snprintf(path, sizeof path, "%.*s", body[0] == '@' ? static_cast<int>(file_length(body)) : 0, body + 1);
+    std::FILE* const f = path[0] != '\0' ? std::fopen(path, "r") : nullptr;
+    long number = 0;
+    const char over = f != nullptr && map_line(f, text, number) && cell_of(text, cell) != nullptr && axis_in(cell) >= 0 ? cell[0] : '\0';
+    if (f != nullptr) {
+        std::fclose(f);
+    }
+    return over;
+}
+
+namespace {
+
+// A blank in the name of a column, "spin 3", is written _ in a line.
+bool same_column(const char* column, const char* word) {
+    for (; *column != '\0' && (*column == *word || (*column == ' ' && *word == '_')); ++column, ++word) {
+    }
+    return *column == '\0' && *word == '\0';
+}
+
+struct Reader {  // of a file that is a map
+    std::FILE* f;
+    char text[kMapLine];
+    long line;
+    Space space;
+    int places, axis[kAxes];            // the first columns
+    int columns, number[kMapLine / 2];  // the others, and which number of the function each is; -1: none
+    int gives;
+    cplx* v;
+    bool* there;
+};
+// The first line: the places, and which of the other columns are taken, those that `take` names or all.
+bool map_head(Setup& s, const char* about, const char* take, Reader& r) {
+    char cell[kMapCell], word[kBodyLen], named[kMaxFill][kBodyLen];
+    int wanted = 0;
+    bool on[kAxes] = {}, found[kMaxFill] = {};
+    for (const char* q = take; (q = piece(q, ",", word)) != nullptr; ++wanted) {
+        if (wanted == kMaxFill) {
+            return wrong(s, about, "too many columns");
+        }
+        std::memcpy(named[wanted], word, sizeof word);
+    }
+    if (!map_line(r.f, r.text, r.line) || std::strchr(r.text, '\n') == nullptr) {
+        return wrong(s, about, "the first line of the file names its columns: x1,x2,NAME");
+    }
+    for (const char* q = r.text; (q = cell_of(q, cell)) != nullptr;) {
+        const int d = r.columns == 0 ? axis_in(cell) : -1;
+        if (d >= 0) {
+            const Space space = cell[0] == 'k' ? kK : kR;
+            if (on[d] || s.box.n[d] < 2 || (r.places > 0 && space != r.space)) {
+                return wrong(s, about, "the places of the file are not over the axes of this problem: ", cell);
+            }
+            r.space = space, on[d] = true, r.axis[r.places++] = d;
+            continue;
+        }
+        int& number = r.number[r.columns++];
+        number = wanted == 0 ? r.gives++ : -1;
+        for (int k = 0; k < wanted; ++k) {
+            if (!found[k] && number < 0 && same_column(cell, named[k])) {
+                number = k, found[k] = true, ++r.gives;
+            }
+        }
+    }
+    for (int d = 0; d < kAxes; ++d) {
+        if (s.box.n[d] > 1 && !on[d]) {
+            return wrong(s, about, "the file has no places along an axis of this problem");
+        }
+    }
+    for (int k = 0; k < wanted; ++k) {
+        if (!found[k]) {
+            return wrong(s, about, "the file has no such column: ", named[k]);
+        }
+    }
+    return (r.gives > 0 && r.gives <= kMaxFill) || wrong(s, about, "1 to 16 columns are taken from a file: column=NAME,..");
+}
+// A line for every point, in any order: each belongs to the point of the grid that is nearest, and no point has two or none. How
+// far the places are from the points is told to the reader.
+bool map_body(Setup& s, const char* about, Reader& r, long points, double& off) {
+    char cell[kMapCell];
+    long lines = 0;
+    const auto here = [&](const char* reason) {
+        std::snprintf(cell, sizeof cell, "%ld", r.line);
+        return wrong(s, about, reason, cell);
+    };
+    for (; map_line(r.f, r.text, r.line); ++lines) {
+        const char* q = r.text;
+        long at = 0;
+        for (int k = 0; k < r.places; ++k) {
+            const int d = r.axis[k], n = s.box.n[d];
+            cplx z{0.0, 0.0};
+            q = cell_of(q, cell);
+            if (q == nullptr || !literal(cell, z) || z.im != 0.0) {
+                return here("no place where one is wanted in the file, line ");
+            }
+            const double u = r.space == kR ? (z.re / s.box.L[d] + 0.5) * n : z.re * s.box.L[d] / (2.0 * 3.14159265358979323846);
+            const double j = std::round(u), least = r.space == kR ? 0.0 : -0.5 * n;
+            if (!(j >= least && j < least + n)) {
+                return here("a place outside of the grid of this problem in the file, line ");
+            }
+            off = std::fmax(off, std::fabs(u - j));
+            long stride = 1;
+            for (int e = 0; e < d; ++e) {
+                stride *= s.box.n[e] > 1 ? s.box.n[e] : 1;
+            }
+            at += stride * ((static_cast<long>(j) + n) % n);
+        }
+        if (r.there[at]) {
+            return here("a point of the grid is given twice in the file, the second time in line ");
+        }
+        r.there[at] = true;
+        for (int k = 0; k < r.columns; ++k) {
+            cplx z{0.0, 0.0};
+            q = q != nullptr ? cell_of(q, cell) : nullptr;
+            if (q == nullptr || (r.number[k] >= 0 && (!literal(cell, z) || !std::isfinite(z.re) || !std::isfinite(z.im)))) {
+                return here("a number is wanted for every column of the file, line ");
+            }
+            if (r.number[k] >= 0) {
+                r.v[r.number[k] * points + at] = z;
+            }
+        }
+        if (*q != '\0') {
+            return here("more numbers than there are columns in the file, line ");
+        }
+    }
+    if (std::ferror(r.f) != 0 || lines != points) {
+        std::snprintf(cell, sizeof cell, "%ld of %ld", lines, points);
+        return wrong(s, about, "the file has not all points of the grid: ", cell);
+    }
+    return true;
+}
+// @FILE column=NAME,.. on=ROW,..
+bool map_of(Setup& s, const char* name, const char* body, Term& t) {
+    char path[kBodyLen], one[kBodyLen], take[kBodyLen] = "", on[kBodyLen] = "";
+    const std::size_t length = file_length(body), n = std::strlen(name);
+    auto set = [&](const char* key, const char* value) {
+        char* const to = same(key, "column") ? take : same(key, "on") ? on : nullptr;
+        if (to != nullptr) {
+            std::snprintf(to, kBodyLen, "%s", value);
+        }
+        return to != nullptr || wrong(s, name, "a function that is given point by point has a column= and an on=, and no ", key);
+    };
+    std::snprintf(path, sizeof path, "%.*s", static_cast<int>(length), body + 1);
+    for (const char* q = body + 1 + length; (q = piece(q, " ", one)) != nullptr;) {
+        char* const eq = std::strchr(one, '=');
+        if (eq == nullptr) {
+            return wrong(s, name, "NAME=.. is wanted: ", one);
+        }
+        *eq = '\0';
+        if (!set(one, eq + 1)) {
+            return false;
+        }
+    }
+    for (int i = 0; i < s.cfg.n; ++i) {
+        const Line& l = s.cfg.line[i];
+        if (std::strncmp(l.key, name, n) == 0 && l.key[n] == '.' && !set(l.key + n + 1, l.body)) {
+            return false;
+        }
+    }
+    long points = 1;
+    for (int d = 0; d < kAxes; ++d) {
+        points *= s.box.n[d] > 1 ? s.box.n[d] : 1;
+    }
+    Reader* const r = static_cast<Reader*>(std::calloc(1, sizeof(Reader)));
+    bool ok = (r != nullptr || wrong(s, name, "out of memory")) && (s.maps < kMaxTables || wrong(s, name, "too many files"));
+    if (ok) {
+        r->f = std::fopen(path, "r");
+        ok = r->f != nullptr || wrong(s, name, "cannot open the file ", path);
+    }
+    ok = ok && map_head(s, name, take, *r);
+    if (ok) {
+        r->v = static_cast<cplx*>(std::calloc(static_cast<std::size_t>(r->gives * points), sizeof(cplx)));
+        r->there = static_cast<bool*>(std::calloc(static_cast<std::size_t>(points), sizeof(bool)));
+        ok = (r->v != nullptr && r->there != nullptr) || wrong(s, name, "out of memory");
+    }
+    double off = 0.0;
+    ok = ok && map_body(s, name, *r, points, off);
+    if (ok) {
+        term_map(t, s.box.p, r->space, r->v, points, r->gives);
+        s.map[s.maps++] = {r->v, r->gives * points, off};
+        r->v = nullptr;
+        ok = on[0] != '\0' ? rows_of(s, name, on, t) : r->gives == 1 || wrong(s, name, "a row is wanted for every column: on=..");
+    }
+    if (r != nullptr) {
+        if (r->f != nullptr) {
+            std::fclose(r->f);
+        }
+        std::free(r->v);
+        std::free(r->there);
+        std::free(r);
+    }
+    return ok;
+}
+
 const Word* word_of(Setup& s, const char* name) {
     for (int i = 0; i < s.words; ++i) {
         if (same(s.word[i].name, name)) {
@@ -316,7 +539,10 @@ const Word* word_of(Setup& s, const char* name) {
     Word w{};
     w.name = l->key;
     bool ok = true;
-    if (table_like(l->body)) {
+    if (map_over(l->body) != '\0') {
+        w.kind = kPoint;
+        ok = map_of(s, l->key, l->body, w.term);
+    } else if (table_like(l->body)) {
         w.kind = kTable;
         w.law = table_make(s, name, l->body);
         ok = w.law >= 0;
@@ -880,6 +1106,9 @@ void notes_of(const Setup& s, std::FILE* f) {
         std::fprintf(f, "## a law of %d numbers from t = %g to %g: the curve through every second one lies within %.2g of it\n", s.law[k].n,
                      s.law[k].t[0], s.law[k].t[s.law[k].n - 1], law_doubt(s.law[k]));
     }
+    for (int k = 0; k < s.maps; ++k) {
+        std::fprintf(f, "## a function from a file, %ld numbers: its places lie within %.2g spacings of the points of the grid\n", s.map[k].count, s.map[k].off);
+    }
 }
 
 }  // namespace
@@ -928,7 +1157,7 @@ void setup_given(Setup& s) {
         for (int k = 0; k < s.sees; ++k) {
             taken = taken || same(s.see[k].name, s.word[w].name);
         }
-        const int numbers = t.f != nullptr && t.f->rows[0] != '\0' ? t.rows : 1;
+        const int numbers = t.gives;
         for (int part = 0; in && !taken && part < numbers && s.sees < kMaxSees && s.parts < kMaxParts; ++part) {
             Term alone = t;  // the function itself, whatever it stands on: this number of it on the unit row, put to the constant
             alone.rows = numbers;
@@ -949,7 +1178,11 @@ double setup_megabytes(const Setup& s) {
     for (int d = 0; d < kAxes; ++d) {
         points *= s.box.n[d] > 1 ? s.box.n[d] : 1;
     }
-    return points * (1 << s.box.p) * sizeof(cplx) * (s.box.set + 2) / 1048576.0;
+    double numbers = points * (1 << s.box.p) * (s.box.set + 2);
+    for (int k = 0; k < s.maps; ++k) {
+        numbers += static_cast<double>(s.map[k].count);
+    }
+    return numbers * sizeof(cplx) / 1048576.0;
 }
 
 void setup_free(Setup* s) {
@@ -957,6 +1190,9 @@ void setup_free(Setup* s) {
         core_free(s->core);
         for (int k = 0; k < s->laws; ++k) {
             std::free(const_cast<double*>(s->law[k].t));
+        }
+        for (int k = 0; k < s->maps; ++k) {
+            std::free(s->map[k].v);
         }
         std::free(s);
     }

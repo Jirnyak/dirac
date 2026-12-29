@@ -126,7 +126,8 @@ inline bool sheet_save(Sheet& s, const std::string& path) {
     for (std::size_t at = 0; moved.dir != s.dir && detail::row_next(moved.text, at, r);) {
         const bool law = r.body < r.body_end && moved.text[r.body] == '@';
         if (law || r.key == "use") {
-            const std::size_t from = r.body + (law ? 1 : 0), was = r.body_end - from;
+            const std::size_t from = r.body + (law ? 1 : 0), whole = r.body_end - from;
+            const std::size_t was = law ? file_length(moved.text.substr(r.body, r.body_end - r.body).c_str()) : whole;
             const std::string name = detail::named_from(moved.text.substr(from, was), s.dir, moved.dir);
             moved.text.replace(from, was, name);
             at = at - was + name.size();

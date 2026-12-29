@@ -31,14 +31,20 @@ struct Term {
     Space space;
     bool adjoint;
     double par[kMaxPar], centre[kAxes];
+    int gives;                   // numbers at a point: one for all rows, or as many as there are rows
     int p, rows, row[kMaxFill];  // the rows are numbers of p digits
     cplx on[kMaxFill];  // what the function gives for a row is multiplied by this
     int laws;
     Law law[kMaxLaws];
+    const cplx* map;    // the numbers themselves in place of a formula, [number][point]; they stay with the one who brought them
+    long points;
 };
 // nullptr, or the reason. p is the number of digits of a row. `on` names the rows: of a function that gives one number all that
 // it stands on, of one that gives several a row for each, in place of its own.
 const char* term_make(Term& t, int p, Space space, const Function& f, const double* par, const char* on = "");
+// A function that is given by its numbers at all points of the grid, the first axis running fastest, those of k from zero up and
+// then from below. It has no centre and no parameters. With one number it stands on the unit row, with several on none yet.
+void term_map(Term& t, int p, Space space, const cplx* map, long points, int gives);
 template <class M>
 const char* term_make(Term& t, int p, Space space, const Function& f, const M& par, const char* on = "") {
     double v[kMaxPar] = {};

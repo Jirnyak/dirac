@@ -291,13 +291,13 @@ bool maps_write(Setup& s, double t, std::FILE* f) {
         comma = "\n";
         for (int d = 0; d < kAxes; ++d) {
             if (s.box.n[d] > 1) {
-                std::fprintf(f, "%s%.10g", comma, -0.5 * s.box.L[d] + static_cast<double>(rest % s.box.n[d]) * (s.box.L[d] / s.box.n[d]));
+                std::fprintf(f, "%s%.17g", comma, -0.5 * s.box.L[d] + static_cast<double>(rest % s.box.n[d]) * (s.box.L[d] / s.box.n[d]));
                 rest /= s.box.n[d];
                 comma = ",";
             }
         }
         for (int k = 0; k < s.sees; ++k) {
-            std::fprintf(f, ",%.10g", all[k * N + i] / cell);
+            std::fprintf(f, ",%.17g", all[k * N + i] / cell);
         }
     }
     std::fprintf(f, "\n");

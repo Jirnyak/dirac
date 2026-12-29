@@ -68,3 +68,8 @@ k_over_k_sum @ a sum over wave vectors is taken for one over places @ kernel/cor
 k_stale_step @ a state that has made a step is asked as it was @ kernel/core.cpp @ s#^    c\.in_work = kNobody;$#    ;#
 k_divide @ a product is multiplied by the number it is divided by @ kernel/pose.cpp @ s#\(1\.0 / size\) \* \(O\.s\[k\]\.by \* conj\(z\)\)#O.s[k].by * z#
 k_given_rows @ a function that is given is seen with the matrix it stands on @ kernel/pose.cpp @ s#alone\.row\[q\] = 0, alone\.on#alone.on#
+k_map_stride @ the points of a file are counted along the wrong axis first @ kernel/pose.cpp @ s#stride \*= s\.box\.n\[e\] > 1 \? s\.box\.n\[e\] : 1;#stride *= s.box.n[kAxes - 1 - e] > 1 ? s.box.n[kAxes - 1 - e] : 1;#
+k_map_waves @ the wave vectors below zero of a file stand at the wrong end @ kernel/pose.cpp @ s#\(\(static_cast<long>\(j\) \+ n\) % n\)#(static_cast<long>(j - least))#
+k_map_numbers @ of a file of several numbers a point the first is taken for all rows @ kernel/core.cpp @ s#t\.map \+ q \* g\.N \+ i#t.map + i#
+k_map_twice @ a file that gives a point twice is taken @ kernel/pose.cpp @ s#if \(r\.there\[at\]\)#if (false)#
+k_map_kept @ a run that is kept does not look at the numbers of a file @ kernel/keep.cpp @ s#k < s\.maps; \+\+k#k < 0; ++k#

@@ -78,7 +78,7 @@ add_test(NAME kernel_saved WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/written
 # A run that is stopped and goes on, and what is no run to go on with.
 add_executable(dirac_keep_test tests/test_keep.cpp)
 target_link_libraries(dirac_keep_test PRIVATE dirac_flags dirac_kernel)
-foreach(part barrier moving_barrier absorber pair_on_a_line well ring_current refusals step phrases)
+foreach(part barrier moving_barrier absorber pair_on_a_line well ring_current refusals step phrases numbers)
     add_test(NAME kernel_keep_${part} WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/written
         COMMAND dirac_keep_test ${CMAKE_CURRENT_SOURCE_DIR}/kernel/configs ${part})
 endforeach()

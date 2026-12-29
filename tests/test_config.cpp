@@ -17,7 +17,7 @@ std::string lines(const Config& c) {
     for (int i = 0; i < c.n; ++i) {
         const Line& l = c.line[i];
         const bool law = l.body[0] == '@';
-        all += std::string(l.key) + " = " + (law ? std::filesystem::weakly_canonical(l.body + 1).string() : l.body) + "\n";
+        all += std::string(l.key) + " = " + (law ? std::filesystem::weakly_canonical(std::string(l.body + 1, file_length(l.body))).string() + (l.body + 1 + file_length(l.body)) : l.body) + "\n";
     }
     return all;
 }
@@ -42,9 +42,10 @@ bool same_problem(const std::string& path) {
     // a line that is there and one that is not: only the one is another, and the other comes at the end
     const Line* const n = config_find(file, "rows");
     changed = file;
-    ok = ok && config_line(changed, "rows = 7", "", why) && config_line(changed, "a_law = @a_law", s.dir.c_str(), why);
+    ok = ok && config_line(changed, "rows = 7", "", why) && config_line(changed, "a_law = @a_law", s.dir.c_str(), why) && config_line(changed, "a_map = @a map  column=b on=S", s.dir.c_str(), why);
     sheet_set(s, "rows", "7");
     sheet_set(s, "a_law", "@a_law");
+    sheet_set(s, "a_map", "@a map  column=b on=S");
     std::string was = before;
     if (n != nullptr && !n->from_use) {
         const std::size_t at = was.find("\nrows") + 1, body = was.find_first_not_of(" =", at + 4);
@@ -52,7 +53,7 @@ bool same_problem(const std::string& path) {
     } else {
         was += "rows = 7\n";
     }
-    ok = ok && s.text == was + "a_law = @a_law\n" && sheet_read(s, text, why) && lines(text) == lines(changed);
+    ok = ok && s.text == was + "a_law = @a_law\na_map = @a map  column=b on=S\n" && sheet_read(s, text, why) && lines(text) == lines(changed);
 
     // into another folder, where the files it names are as far as they are; over itself it is no other file
     std::filesystem::remove(there);
