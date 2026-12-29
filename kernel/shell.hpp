@@ -20,7 +20,7 @@
 // A line with a * is a line for every axis: x* = linear a*=1.
 //
 // Everything else is one phrase, an operator: a sum of products of names and numbers, as on paper. The last name of a
-// product acts first; f' is the adjoint of f; a number stands at the beginning of its product.
+// product acts first; f' is the adjoint of f; a number stands at the beginning of its product, or behind it and a / : D eps / hbar.
 //
 //   H = electron + hill - 3i edge           the equation i hbar d(psi)/dt = H psi: every product is one of functions
 //                                           of r or one of functions of k
@@ -37,7 +37,6 @@
 //   see psi = basis w1 basis', basis w2 ..  the record of the state, its numbers in a basis, by their weights: asked in each
 //                                           of `bases`
 //   see amplitude = <1| 1 |0>               between two functions
-//   see field = <standard| phi |standard>   the first vector of a basis in place of psi
 //
 // In a phrase the core names H, its part of k `eps` and its part of r `phi`. The other lines:
 //
@@ -95,7 +94,7 @@ struct Word {
 struct Phrase {
     const char *name, *basis;  // of a question, and the basis it is asked in; nullptr: there is none in it
     int part;                  // 1, 2, ..; 0: it has no parts
-    int i, j;
+    int i, j;  // functions; kConstant on both sides: what is given is seen, and no state (setup_given)
     Operator O;
 };
 // "density", "spin 3", "psi free 1".
@@ -136,6 +135,8 @@ double setup_megabytes(const Setup& s);
 // The questions of c that the problem has not got, with the names they need, are added to it: the state can be asked later than
 // it was run. What it has already stays. False with the reason in `why`, and then nothing is added.
 bool setup_see(Setup& s, const Config& c, char why[kWhyLen]);
+// Every function of r that the equation is made of can be seen as well, by its own name: the last questions there are.
+void setup_given(Setup& s);
 
 // Whoever runs a problem. All but `row` may be nullptr.
 struct Watch {

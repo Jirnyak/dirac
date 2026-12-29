@@ -199,7 +199,7 @@ phrase, the operator of A2, says all the rest:
     psi = free packet                        the state at the start, in the basis of the free solutions
     H   = electron + hill - 3i edge          the equation; the last one catches what comes to the edge
     see density = 1                          a question: over time the norm, over r or k the density
-    see inflow = -2i D eps                   what comes into the shape D, no gradient and no velocity
+    see inflow = -2i D eps / hbar            what comes into the shape D, no gradient and no velocity
     see spin = B1, B2, B3                    an arrow, one question of three parts
     see psi = basis w1 basis', basis w2 ..   the record of the state: its weights in each of `bases`
 
@@ -211,7 +211,11 @@ for the quantities that name the basis. Sigma and B Sigma B^+ are two quantities
 the spin, and with `free` the spin in the frame of the electron.
 Which part, and over what, time, places or wave vectors, is chosen by whoever looks; the window asks a run
 that is over as well, since its film is psi itself. *(built; asked later, a question has the bits it has
-when the run is asked)*
+when the run is asked)* Beside the questions stand the functions that the equation is made of: each is seen
+over places by its own name, whatever row it stands on, and no state is in it. *(built)*
+
+All that one state is asked shares one transform of it, and each product is summed over the points where
+it ends, r or k. *(built; against twice the digits both ways are right to the last one)*
 
 A field, a kinetic operator, a region, an absorber, a basis, an equation are no notions of the
 shell: each is a name in a phrase. The names of the table (V, S, A1, B3) are lines of a file too.

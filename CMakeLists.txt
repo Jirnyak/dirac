@@ -56,7 +56,7 @@ endif()
 # The kernel against src/, run by run (tools/against.sh).
 add_executable(dirac_against tools/against.cpp)
 target_link_libraries(dirac_against PRIVATE dirac_flags)
-foreach(part factor series catch norm barrier klein well parts moving turned pair order level chain units clocks named doors free threads)
+foreach(part factor series catch norm barrier klein well parts moving turned pair order level chain units clocks named doors free threads asked)
     add_test(NAME kernel_${part} COMMAND dirac_kernel_test ${part})
 endforeach()
 
@@ -65,7 +65,7 @@ add_test(NAME kernel_walls COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/walls.sh
 file(GLOB kernel_configs CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/kernel/configs/*.cfg)
 foreach(cfg ${kernel_configs})
     get_filename_component(name ${cfg} NAME_WE)
-    if(name MATCHES "^(dirac|schroedinger|detector|orbital|orbital3)$")
+    if(name MATCHES "^(dirac|schroedinger|detector|orbital)$")
         continue()  # files of names, laid under a problem or over it
     endif()
     add_test(NAME kernel_config_${name} WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/written
@@ -78,7 +78,7 @@ add_test(NAME kernel_saved WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/written
 # A run that is stopped and goes on, and what is no run to go on with.
 add_executable(dirac_keep_test tests/test_keep.cpp)
 target_link_libraries(dirac_keep_test PRIVATE dirac_flags dirac_kernel)
-foreach(part barrier moving_barrier absorber pair_on_a_line well ring_current refusals step)
+foreach(part barrier moving_barrier absorber pair_on_a_line well ring_current refusals step phrases)
     add_test(NAME kernel_keep_${part} WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/written
         COMMAND dirac_keep_test ${CMAKE_CURRENT_SOURCE_DIR}/kernel/configs ${part})
 endforeach()

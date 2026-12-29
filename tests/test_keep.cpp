@@ -160,6 +160,40 @@ void test_step(const std::string& file) {
     holds("a row of one step: not known", single.done && single.said.find("not known") != std::string::npos, single.why);
 }
 
+// A phrase is divided by a number, and what the equation is made of is seen by its name, whatever it stands on.
+void test_phrases(const std::string& file) {
+    static Config c;
+    char why[kWhyLen] = "";
+    c = Config{};
+    bool ok = config_read(c, file.c_str(), why);
+    for (const char* l : {"n = 64", "L = 20", "hbar = 0.5", "hill = gauss height=0.6 w=1.5 x=2 on=B1:i,S:3", "see a = 3 hill / 2 / hbar + 1", "see b = 3 hill + 1", "see c = hill / 2i", "see d = -0.5i hill"}) {
+        ok = ok && config_line(c, l, "", why);
+    }
+    Setup* const s = ok ? setup_make(c, nullptr, why) : nullptr;
+    holds("a problem", s != nullptr, why);
+    if (s == nullptr) return;
+    auto answer = [&](const char* name) {
+        for (int k = 0; k < s->sees; ++k) {
+            if (std::strcmp(s->see[k].name, name) == 0) return measure(*s->core, s->see[k].O, s->see[k].i, s->see[k].j, 0.0);
+        }
+        return cplx{NAN, NAN};
+    };
+    holds("3 hill / 2 / hbar is 3 hill where hbar is a half", answer("a").re == answer("b").re && answer("a").re != 1.0);
+    holds("hill / 2i is -0.5i hill", answer("c").re == answer("d").re && answer("c").im == answer("d").im);
+    const int asked = s->sees, along[kAxes] = {kKeep, kSum, kSum, kSum, kSum, kSum};
+    setup_given(*s);
+    holds("one function is given, by its name", s->sees == asked + 1 && std::strcmp(s->see[asked].name, "hill") == 0);
+    double value[64], off = 0.0;
+    const Phrase& f = s->see[asked];
+    ok = look(*s->core, f.O, f.i, f.j, 0.0, kR, along, value);
+    for (int i = 0; i < 64; ++i) {
+        const double x = std::remainder(-10.0 + i * 20.0 / 64 - 2.0, 20.0);  // the shortest way round the box
+        off = std::fmax(off, std::fabs(value[i] / (20.0 / 64) - 0.6 * std::exp(-x * x / 4.5)));
+    }
+    holds("and it is 0.6 exp(-x^2 / 2 w^2)", ok && off < 1e-15, std::to_string(off));
+    setup_free(s);
+}
+
 void test_refusals(const std::string& file) {
     const std::vector<std::string> lines = {"n = 64", "span = 0.2", "rows = 4", "dt = 0.01", "keep = refused.kept"};
     std::remove("refused.kept");
@@ -208,6 +242,8 @@ int main(int argc, char** argv) {
     const std::string at = std::string(argv[1]) + "/", what = argv[2];
     if (what == "refusals") {
         test_refusals(at + "barrier.cfg");
+    } else if (what == "phrases") {
+        test_phrases(at + "barrier.cfg");
     } else if (what == "step") {
         test_step(at + "barrier.cfg");
     } else {

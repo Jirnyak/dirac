@@ -411,6 +411,21 @@ bool operator_of(Setup& s, const char* about, const char* text, int j, Operator&
             fresh = true;
             continue;
         }
+        if (same(one, "/")) {
+            cplx z{0.0, 0.0};
+            q = piece(q, " ", one);
+            if (fresh || q == nullptr || !number_of(s, about, one, z)) {
+                return s.why[0] != '\0' ? false : wrong(s, about, "a product is divided by a number that stands behind it: D eps / hbar");
+            }
+            const double size = norm2(z);
+            if (!(size > 0.0) || !std::isfinite(size)) {
+                return wrong(s, about, "nothing is divided by this number: ", one);
+            }
+            for (int k = first; k < O.n; ++k) {
+                O.s[k].by = (1.0 / size) * (O.s[k].by * conj(z));
+            }
+            continue;
+        }
         Product by[kMaxTerms];
         int count = 1;
         by[0] = {{1.0, 0.0}, 0, {}};
@@ -464,16 +479,9 @@ bool operator_of(Setup& s, const char* about, const char* text, int j, Operator&
     return !fresh || wrong(s, about, "a name or a number is wanted at the end");
 }
 
-// What stands on the two sides of a question: a function of the run, or the constant (1, 0, .., 0). That has no name of its
-// own: numbers are coordinates, so it is met as the first vector of a basis, <standard| O |standard>, here, and in states_of
-// behind one.
-struct Sides {
-    int number[2];
-    const Term* basis[2];
-};
-// The sides of <i| O |j>, or function 0 on both if O stands alone; `inside` is O.
-bool sides_of(Setup& s, const Line& l, Sides& at, char inside[kBodyLen]) {
-    at = Sides{};
+// The functions on the two sides of <i| O |j>, or function 0 on both if O stands alone; `inside` is O.
+bool sides_of(Setup& s, const Line& l, int at[2], char inside[kBodyLen]) {
+    at[0] = at[1] = 0;
     std::snprintf(inside, kBodyLen, "%s", l.body);
     if (l.body[0] != '<') {
         return true;
@@ -481,7 +489,7 @@ bool sides_of(Setup& s, const Line& l, Sides& at, char inside[kBodyLen]) {
     const char *const a = std::strchr(l.body, '|'), *const b = std::strrchr(l.body, '|');
     const std::size_t n = std::strlen(l.body);
     if (a == nullptr || b == a || l.body[n - 1] != '>') {
-        return wrong(s, l.key, "written <1| O |0>, with numbers of functions, or names of bases");
+        return wrong(s, l.key, "written <1| O |0>, with the numbers of two functions");
     }
     const char *const from[2] = {l.body + 1, b + 1}, *const to[2] = {a, l.body + n - 1};
     for (int k = 0; k < 2; ++k) {
@@ -489,45 +497,20 @@ bool sides_of(Setup& s, const Line& l, Sides& at, char inside[kBodyLen]) {
         long number = 0;
         double v = 0.0;
         copy_words(from[k], to[k], who, sizeof who);
-        const Word* const w = is_name(who) ? word_of(s, who) : nullptr;
-        if (w != nullptr && w->kind == kPoint) {
-            at.basis[k] = &w->term;
-            number = kConstant;
-        } else if ((is_name(who) && w == nullptr) || !real_of(s, l.key, who, v) || !whole(s, l.key, v, 0, kMaxSet - 1, number)) {
+        if (!real_of(s, l.key, who, v) || !whole(s, l.key, v, 0, kMaxSet - 1, number)) {
             return false;
         }
-        at.number[k] = static_cast<int>(number);
         if (number >= s.functions) {
             return wrong(s, l.key, "there is no function of that number");
         }
+        at[k] = static_cast<int>(number);
     }
     copy_words(a + 1, b, inside, kBodyLen);
     return true;
 }
-bool phrase_of(Setup& s, const Line& l, const Sides& at, const char* text, Phrase& f) {
-    f = Phrase{};
-    f.i = at.number[0], f.j = at.number[1];
-    if (!operator_of(s, l.key, text, f.j == kConstant ? (f.i == kConstant ? 0 : f.i) : f.j, f.O)) {
-        return false;
-    }
-    if (at.basis[1] != nullptr) {
-        const Product right = {{1.0, 0.0}, 1, {at.basis[1]}};
-        if (!times(s, l.key, f.O, 0, &right, 1)) {
-            return false;
-        }
-    }
-    if (at.basis[0] != nullptr) {
-        Term t = *at.basis[0];
-        t.adjoint = !t.adjoint;
-        const Operator O = f.O;
-        f.O = Operator{1, {{{1.0, 0.0}, 1, {part_keep(s, l.key, t)}}}};
-        return f.O.s[0].f[0] != nullptr && times(s, l.key, f.O, 0, O.s, O.n);
-    }
-    return true;
-}
 
 // The parts of a question, one after another; a part with a * is one for every axis.
-bool parts_of(Setup& s, const Line& l, const Sides& at, const char* inside) {
+bool parts_of(Setup& s, const Line& l, const int at[2], const char* inside) {
     const bool many = std::strpbrk(inside, ",*") != nullptr;
     const int first = s.sees;
     char text[kBodyLen];
@@ -543,7 +526,9 @@ bool parts_of(Setup& s, const Line& l, const Sides& at, const char* inside) {
                 return wrong(s, l.key, "too many questions");
             }
             Phrase& f = s.see[s.sees];
-            if (!phrase_of(s, l, at, one, f)) {
+            f = Phrase{};
+            f.i = at[0], f.j = at[1];
+            if (!operator_of(s, l.key, one, f.j, f.O)) {
                 return false;
             }
             f.name = l.key + 4;
@@ -559,7 +544,7 @@ bool parts_of(Setup& s, const Line& l, const Sides& at, const char* inside) {
 // One more question to the state. One that holds the word `basis` is asked in each of `bases`.
 bool see_of(Setup& s, const Line& l) {
     char one[kBodyLen] = "", inside[kBodyLen];
-    Sides at;
+    int at[2];
     if (!sides_of(s, l, at, inside)) {
         return false;
     }
@@ -914,7 +899,12 @@ bool setup_see(Setup& s, const Config& c, char why[kWhyLen]) {
         }
     }
     for (int i = lines; ok && i < s.cfg.n; ++i) {
-        ok = std::strncmp(s.cfg.line[i].key, "see ", 4) != 0 || see_of(s, s.cfg.line[i]);
+        const Line& l = s.cfg.line[i];
+        const bool see = std::strncmp(l.key, "see ", 4) == 0;
+        for (int k = 0; see && ok && k < sees; ++k) {
+            ok = !same(s.see[k].name, l.key + 4) || wrong(s, l.key, "there is something of that name to be seen already");
+        }
+        ok = ok && (!see || see_of(s, l));
     }
     if (!ok) {
         s.cfg.n = lines, s.words = words, s.sees = sees;
@@ -923,6 +913,36 @@ bool setup_see(Setup& s, const Config& c, char why[kWhyLen]) {
     }
     std::free(all);
     return ok;
+}
+void setup_given(Setup& s) {
+    for (int w = 0; w < s.words; ++w) {
+        const Term& t = s.word[w].term;
+        bool in = false, taken = s.word[w].kind != kPoint || t.space != kR;
+        for (int n = 0; !taken && n < s.functions; ++n) {
+            for (int k = 0; k < s.H[n].n; ++k) {
+                for (int q = 0; q < s.H[n].s[k].n; ++q) {
+                    in = in || s.H[n].s[k].f[q] == &t;
+                }
+            }
+        }
+        for (int k = 0; k < s.sees; ++k) {
+            taken = taken || same(s.see[k].name, s.word[w].name);
+        }
+        const int numbers = t.f != nullptr && t.f->rows[0] != '\0' ? t.rows : 1;
+        for (int part = 0; in && !taken && part < numbers && s.sees < kMaxSees && s.parts < kMaxParts; ++part) {
+            Term alone = t;  // the function itself, whatever it stands on: this number of it on the unit row, put to the constant
+            alone.rows = numbers;
+            for (int q = 0; q < numbers; ++q) {
+                alone.row[q] = 0, alone.on[q] = {q == part ? 1.0 : 0.0, 0.0};
+            }
+            Phrase& f = s.see[s.sees++];
+            f = Phrase{};
+            f.name = s.word[w].name;
+            f.part = numbers > 1 ? part + 1 : 0;
+            f.i = f.j = kConstant;
+            f.O = Operator{1, {{{1.0, 0.0}, 1, {part_keep(s, f.name, alone)}}}};
+        }
+    }
 }
 double setup_megabytes(const Setup& s) {
     double points = 1.0;

@@ -5,10 +5,11 @@
 // On the left the problem, as the lines it is written in and as the numbers that stand in them. On the right panels, all alike:
 // each is one question to the state, taken from the config, the basis it is read in if it has one, and over what it is asked,
 // time, places or wave vectors. A question can be asked after the run as well: the film keeps psi itself. No column or number
-// is known here by name, but for the four questions that the window opens with.
+// is known here by name. The window opens with the first question over places and how it changes in time, the first function of a
+// place that H is made of, and how the question that says H alone changes.
 //
 //   --and          another problem, run after the first one, which is kept beside it
-//   --see          a panel, in place of those four: density/x, along one axis density/x1, energy/t or its change energy/dt,
+//   --see          a panel, in place of those: density/x, along one axis density/x1, energy/t or its change energy/dt,
 //                  spin/3/x1 for one part of an arrow, psi/free/1/k for a number of the state in a basis
 //   --run          run at once          --shot FILE    when the runs are over, write the window to FILE and leave
 
@@ -139,6 +140,7 @@ struct App {
     bool keep, follow;
     Panel panel[kMaxPanels];
     int panels;
+    bool chosen;              // by the reader; else every run opens them anew
     int own;                  // the panel that waits for a question of the reader's own; -1: none does
     char own_name[kKeyLen - 4], own_body[kBodyLen - kKeyLen], own_note[kWhyLen];
     bool summed;              // over the axes that a panel leaves out, or at one point of them
@@ -352,7 +354,42 @@ int free_slot(const Session& s) {
     }
     return 0;
 }
+// The panels that nobody has chosen, from the lines of the problem.
+void panels_open(App& app) {
+    const Config& c = app.cfg;
+    const char *first = "", *energy = "", *field = "";
+    for (int i = c.n - 1; i >= 0; --i) {
+        const Line& l = c.line[i];
+        const bool see = std::strncmp(l.key, "see ", 4) == 0;
+        first = see ? l.key + 4 : first;
+        energy = see && std::strcmp(l.body, "H") == 0 ? l.key + 4 : energy;
+    }
+    const Line* const H = config_find(c, "H");
+    char word[kBodyLen], function[kBodyLen];
+    for (const char* q = H != nullptr ? H->body : ""; *q != '\0' && field[0] == '\0';) {
+        const std::size_t n = std::strcspn(q, " ");
+        std::snprintf(word, sizeof word, "%.*s", static_cast<int>(n), q);
+        const Line* const l = config_find(c, word);
+        std::snprintf(function, sizeof function, "%.*s", l != nullptr ? static_cast<int>(std::strcspn(l->body, " ")) : 0, l != nullptr ? l->body : "");
+        field = l != nullptr && function_find(function) != nullptr ? l->key : field;  // one of k begins with the word k
+        q += n + std::strspn(q + n, " ");
+    }
+    app.panels = 0;
+    const struct {
+        const char* name;
+        Space over;
+    } all[] = {{first, kR}, {field, kR}, {first, kAny}, {energy, kAny}};
+    for (const auto& p : all) {
+        if (p.name[0] != '\0' || app.panels == 0) {
+            Question q{};
+            std::snprintf(q.name, sizeof q.name, "%s", p.name);
+            q.over = p.over;
+            panel_add(app, q, p.over == kAny);
+        }
+    }
+}
 void run(App& app, const char* label) {
+    if (!app.chosen) panels_open(app);
     session_forget(app.session, app.keep ? kMaxTakes - 1 : 0);
     app.frame = -1;
     app.playing = false;
@@ -565,6 +602,7 @@ void film_strip(App& app, const Status& st, const bool* left, const ImVec2& pos,
     ImGui::BeginDisabled(app.panels == kMaxPanels);
     if (ImGui::Button("+ panel", ImVec2(-FLT_MIN, 0.0f))) {
         const Panel like = app.panel[app.panels - 1];
+        app.chosen = true;
         panel_add(app, like.ask, like.change);
     }
     ImGui::EndDisabled();
@@ -665,7 +703,8 @@ std::string over_name(const Question& q, bool change) {
 // The words of a question as the config has them.
 const char* words_of(const Setup& eye, const char* name) {
     const Line* const l = config_find(eye.cfg, (std::string("see ") + name).c_str());
-    return l != nullptr ? l->body : "";
+    const Line* const given = l == nullptr ? config_find(eye.cfg, name) : l;
+    return given != nullptr ? given->body : "";
 }
 // What is asked, in which basis if one is a part of it, and over what. False if the panel is to go.
 bool panel_choose(App& app, int which, const Setup& eye) {
@@ -683,6 +722,7 @@ bool panel_choose(App& app, int which, const Setup& eye) {
         for (int m = 0; m < eye.sees; ++m) {
             const Phrase& see = eye.see[m];
             if (m > 0 && std::strcmp(see.name, eye.see[m - 1].name) == 0) continue;  // another part, or another basis
+            if (m > 0 && (see.i == kConstant) != (eye.see[m - 1].i == kConstant)) ImGui::Separator();  // what is given
             if (ImGui::Selectable(see.name, std::strcmp(see.name, q.name) == 0)) {
                 std::snprintf(q.name, sizeof q.name, "%s", see.name);
                 q.part = 0;
@@ -737,9 +777,13 @@ bool panel_choose(App& app, int which, const Setup& eye) {
                 if (as.axis[0] == a && as.axis[1] == b) q.axis[0] = q.axis[1] = 0;  // all that there is: so in a problem of more axes too
             }
         };
-        offer(kAny, 0, 0, false);
-        offer(kAny, 0, 0, true);
+        const bool given = is_given(eye, q);
+        if (!given) {
+            offer(kAny, 0, 0, false);
+            offer(kAny, 0, 0, true);
+        }
         for (const Space over : {kR, kK}) {
+            if (given && over == kK) continue;
             ImGui::Separator();
             for (int b = 0; b <= kAxes; ++b) {  // the lines first, then the planes
                 for (int a = 1; a <= kAxes; ++a) {
@@ -750,6 +794,7 @@ bool panel_choose(App& app, int which, const Setup& eye) {
         ImGui::EndCombo();
     }
     tip("over what: time, as a number or as its change since t = 0; places, x; wave vectors, k; along one axis or in the plane of two");
+    app.chosen = app.chosen || !same_question(was, q);
     if (!same_question(was, q)) {
         app.panel[which].scale = 0.0;
         app.panel[which].image.serial = -1;
@@ -1072,6 +1117,7 @@ void panels_draw(App& app, const ImVec2& at, const ImVec2& size, float gap) {
         gone = panel_draw(app, k, corner, ImVec2(w, high)) ? gone : k;
     }
     if (gone >= 0) {
+        app.chosen = true;
         panel_drop(app, gone);
     }
 }
@@ -1126,12 +1172,11 @@ int main(int argc, char** argv) {
         if (!sheet_open(queue[0], app.path)) fail("cannot open kernel/configs/barrier.cfg");
         std::snprintf(labels[0], sizeof labels[0], "barrier");
     }
-    if (app.panels == 0) {
-        for (const char* q : {"density/x", "field/x", "density/dt", "energy/dt"}) panel_read(app, q);
-    }
+    app.chosen = app.panels > 0;
     app.keep = asked > 0;
     app.sheet = queue[0];
     if (!sheet_shown(app)) fail(app.note);
+    if (!app.chosen) panels_open(app);
     scan(app);
 
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) fail(SDL_GetError());

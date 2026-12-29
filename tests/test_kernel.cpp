@@ -180,7 +180,7 @@ void test_factor() {
                 }
                 const Spinor before = z;
                 const double tau = 0.7;
-                matrix_of(p, use[k], 1, c, m);
+                matrix_of(p, use[k], c, m);
                 const double reach = matrix_reach(p, m);
                 if (kind < 2) {
                     Series s{};
@@ -804,6 +804,110 @@ void test_threads() {
     holds("no thread is no run", core_make(none, &why) == nullptr && why != nullptr);
 }
 
+// < psi | O | psi > of the numbers psi has, in twice the digits: the transform by its definition, the functions as they are
+// given at the points, products of Pauli matrices.
+Wide turn_of(long j, long n) {  // e^{-2 pi i j / n}
+    const Long pi{3.141592653589793116, 1.2246467991473532e-16};
+    j = (j % n + n) % n;
+    const double part = -2.0 * static_cast<double>(2 * j > n ? j - n : j) / static_cast<double>(n);  // exact: n is a power of two
+    const Long a = pi * Long{part, 0};
+    Wide sum = wide(1, 0), next = wide(1, 0);
+    for (int k = 1; k < 60; ++k) {
+        next = next * Wide{{0, 0}, a};
+        next = {next.re / k, next.im / k};
+        sum = sum + next;
+    }
+    return sum;
+}
+double asked_exactly(const Core& c, const Operator& O) {
+    const long N = c.g.N, D = components(c);
+    std::vector<Wide> root, start_, f, to(static_cast<std::size_t>(D * N));
+    for (long j = 0; j < N; ++j) root.push_back(turn_of(j, N));
+    for (long i = 0; i < D * N; ++i) start_.push_back(wide(c.psi[i].re, c.psi[i].im));
+    const auto at = [](long i) { return static_cast<std::size_t>(i); };
+    auto change = [&](bool back) {
+        for (long a = 0; a < D; ++a)
+            for (long k = 0; k < N; ++k) {
+                Wide sum = wide(0, 0);
+                for (long i = 0; i < N; ++i) {
+                    const Wide w = root[at(i * k % N)];
+                    sum = sum + f[at(a * N + i)] * (back ? Wide{w.re, Long{-1, 0} * w.im} : w);
+                }
+                to[at(a * N + k)] = back ? Wide{sum.re / static_cast<double>(N), sum.im / static_cast<double>(N)} : sum;
+            }
+        f = to;
+    };
+    Long all{0, 0};
+    for (int q = 0; q < O.n; ++q) {
+        const Product& s = O.s[q];
+        Space now = kR;
+        f = start_;
+        for (int k = s.n - 1; k >= 0; --k) {
+            const Term& t = *s.f[k];
+            if (t.space != kAny && t.space != now) change(now == kK), now = t.space;
+            for (long i = 0; i < N; i += kBlock) {
+                cplx v[kMaxFill][kBlock];
+                term_at(c.g, t, i, v);
+                for (long e = 0; e < kBlock; ++e)
+                    for (long a = 0; a < D; ++a) {
+                        Wide sum = wide(0, 0);
+                        for (int r = 0; r < t.rows; ++r)
+                            for (long b = 0; b < D; ++b) sum = sum + entry(c.p, t.row[r], static_cast<int>(a), static_cast<int>(b)) * wide(v[r][e].re, v[r][e].im) * f[at(b * N + i + e)];
+                        to[at(a * N + i + e)] = sum;
+                    }
+            }
+            f = to;
+        }
+        if (now == kK) change(true);
+        for (long i = 0; i < D * N; ++i) {
+            const Wide z = Wide{start_[at(i)].re, Long{-1, 0} * start_[at(i)].im} * wide(s.by.re, s.by.im) * f[at(i)];
+            all = all + z.re;
+        }
+    }
+    return (all * Long{c.g.dV, 0}).h;
+}
+// Every question to one state is right to a few roundings of what it adds up, and is the same whatever was asked before it.
+void test_asked() {
+    std::printf("what a state is asked, against twice the digits\n");
+    Core* c = make({{128}, {30}, 2, 2, 1.0});
+    const Term eps = wave(2, kDirac, Dirac{1, 137.035999177, 1}), hill = term(2, kGauss, bell(0.6, 1.5, kInf, kInf, 0, 0, 0), "00");
+    need(pose(*c, eps)), need(pose(*c, hill));
+    const Term basis = wave(2, kFreeSolutions, FreeSolutions{1, 137.035999177, 1}), pack = term(2, kGauss, bell(1, 2, kInf, kInf, 1, 0, 0), "00 01", -4);
+    start(*c, 0, pack, &basis), start(*c, 1, pack, nullptr);
+    go(*c, 0, 1e-3, 3000);
+    Term back = basis;
+    back.adjoint = true;
+    const Term first = term(2, kUniform, Uniform{0.25}, "00 30 03 33", 0, 0, 0, kUnit, kAny), x = term(2, kLinear, Linear{{1}}, "00"), k = term(2, kLinear, Linear{{1}}, "00", 0, 0, 0, kUnit, kK);
+    const Term alpha = term(2, kUniform, Uniform{137.035999177}, "11", 0, 0, 0, kUnit, kAny), shape = term(2, kSlab, Slab{1, 0.5, 6, {1}}, "00", 3);
+    const struct {
+        const char* name;
+        Operator O;
+        double size;  // of what is added up
+    } all[] = {{"1", kOne, 1},
+               {"the kinetic operator: energies from m c^2 taken off", op(eps), 137.035999177},
+               {"H", hamiltonian(*c, 0), 137.035999177},
+               {"the first number in the free basis", {1, {{kUnit, 3, {&basis, &first, &back}}}}, 1},
+               {"c alpha", op(alpha), 137.035999177},
+               {"x k", {1, {{kUnit, 2, {&x, &k}}}}, 10},
+               {"k x", {1, {{kUnit, 2, {&k, &x}}}}, 10},
+               {"-2i D eps", {1, {{{0.0, -2.0}, 2, {&shape, &eps}}}}, 274.0}};
+    double answer[8];
+    for (int q = 0; q < 8; ++q) {
+        answer[q] = measure(*c, all[q].O, 0, 0, 0.0).re;
+        below(all[q].name, (answer[q] - asked_exactly(*c, all[q].O)) / all[q].size, 32 * 0x1p-53);
+    }
+    bool same = true;
+    for (int q = 7; q >= 0; --q) {
+        measure(*c, all[q].O, 1, 0, 0.0);  // another function is there now
+        same = same && measure(*c, all[q].O, 0, 0, 0.0).re == answer[q];
+    }
+    holds("in another order, and with other questions between them, bit for bit", same);
+    const cplx before = measure(*c, op(k), 0, 0, 0.0);
+    if (!apply(*c, 0, kZero, kUnit, op(term(2, kGauss, bell(1, kInf, kInf, kInf, 2 * kPi / 30, 0, 0), "00")), 0, 0.0)) need(refusal(*c));
+    below("a state that was changed is asked anew: < k > has moved by 2 pi / L", measure(*c, op(k), 0, 0, 0.0).re - before.re - 2 * kPi / 30, 1e-13);
+    core_free(c);
+}
+
 void test_doors() {
     std::printf("the doors refuse what cannot be computed, with a reason, and nothing else\n");
     Core* c = make({{1, 1, 64}, {1, 1, 20}, 2, 2, 1.0});
@@ -868,7 +972,7 @@ const struct {
     void (*run)();
 } kChecks[] = {{"factor", test_factor}, {"series", test_series}, {"catch", test_catch}, {"norm", test_norm}, {"barrier", test_barrier}, {"klein", test_klein}, {"well", test_well},
                {"parts", test_parts}, {"moving", test_moving}, {"turned", test_turned}, {"pair", test_pair}, {"order", test_order}, {"level", test_level}, {"chain", test_chain}, {"units", test_units}, {"clocks", test_clocks},
-               {"named", test_named}, {"free", test_free}, {"threads", test_threads}, {"doors", test_doors}};
+               {"named", test_named}, {"free", test_free}, {"threads", test_threads}, {"asked", test_asked}, {"doors", test_doors}};
 
 }  // namespace
 

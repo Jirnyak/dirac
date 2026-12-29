@@ -212,11 +212,11 @@ struct Used {
     int n, row[kMaxQ];
 };
 
-// The matrix made of the rows of the list from `first` on: 0 all of them, 1 without the unit row.
-inline void matrix_of(int p, const Used& use, int first, const Rows& c, Matrix& m) {
+// The matrix made of the rows of the list without the unit row.
+inline void matrix_of(int p, const Used& use, const Rows& c, Matrix& m) {
     const int D = 1 << p;
     m.n = 0;
-    for (int u = first; u < use.n; ++u) {
+    for (int u = 1; u < use.n; ++u) {
         const Row r = row_make(p, use.row[u]);
         int f = 0;
         while (f < m.n && m.flip[f] != r.flip) {
@@ -224,8 +224,8 @@ inline void matrix_of(int p, const Used& use, int first, const Rows& c, Matrix& 
         }
         if (f == m.n) {
             m.flip[m.n++] = r.flip;
-            std::memset(m.re[f], 0, sizeof m.re[f]);
-            std::memset(m.im[f], 0, sizeof m.im[f]);
+            std::memset(m.re[f], 0, static_cast<std::size_t>(D) * sizeof m.re[f][0]);
+            std::memset(m.im[f], 0, static_cast<std::size_t>(D) * sizeof m.im[f][0]);
         }
         const double* const cr = c.re[use.row[u]];
         const double* const ci = c.im[use.row[u]];
@@ -315,7 +315,7 @@ inline void factor_block(int p, const Used& use, const Rows& c, const Series& s,
     if (s.terms > 0) {
         Matrix m;
         bool real[kMaxD][kMaxD], imag[kMaxD][kMaxD];  // a matrix of the table has entries of one sort: zeros are not added
-        matrix_of(p, use, 1, c, m);
+        matrix_of(p, use, c, m);
         for (int f = 0; f < m.n; ++f) {
             for (int i = 0; i < D; ++i) {
                 for (int e = 0; e < kBlock; ++e) {  // X = M tau / R

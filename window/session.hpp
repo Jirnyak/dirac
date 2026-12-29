@@ -70,8 +70,18 @@ inline bool same_question(const Question& a, const Question& b) {
     return a.over == b.over && a.part == b.part && a.axis[0] == b.axis[0] && a.axis[1] == b.axis[1] && std::strcmp(a.name, b.name) == 0
            && std::strcmp(a.basis, b.basis) == 0;
 }
+// Is it a function that the equation is made of, and no question to the state? It is seen over places.
+inline bool is_given(const Setup& s, const Question& q) {
+    for (int m = 0; m < s.sees; ++m) {
+        if (std::strcmp(s.see[m].name, q.name) == 0) {
+            return s.see[m].i == kConstant;
+        }
+    }
+    return false;
+}
 // The question as it is asked in this problem: with its own axes if they are all there; and a plane shows one part.
 inline Question settled(const Setup& s, Question q) {
+    q.over = is_given(s, q) ? kR : q.over;
     bool there = q.axis[0] > 0 && q.over != kAny;
     for (const int d : q.axis) {
         there = there && (d == 0 || s.box.n[d - 1] > 1);
@@ -253,6 +263,9 @@ inline void runner_main(Session* sp) {
         t.eye = run != nullptr ? setup_make(t.cfg, nullptr, why) : nullptr;
         if (t.eye != nullptr && !take_make(t, kFilmMegabytes - used)) {
             std::snprintf(why, sizeof why, "out of memory");
+        }
+        if (t.eye != nullptr) {
+            setup_given(*t.eye);  // after the questions that the run answers
         }
         hold.lock();
         if (notes != nullptr) {

@@ -33,6 +33,7 @@ struct Core {
     bool acts[kMaxTerms][kMaxSet];  // part, function
     cplx* psi;          // [function][component][point]
     cplx *work, *more;  // [component][point]
+    int in_work;        // the function that stands there over the wave vectors, for the next question; kNobody
     Series series;
     const char* why;
 };
@@ -43,6 +44,7 @@ int components(const Core& c) { return 1 << c.p; }
 long size(const Core& c) { return components(c) * c.g.N; }
 cplx* function(const Core& c, int n) { return c.psi + n * size(c); }
 
+constexpr int kNobody = -2;
 constexpr char kNone[] = "the wave function is not a number at some point";
 
 bool refuse(Core& c, const char* why) {
@@ -96,6 +98,13 @@ int parts_of(const Core& c, int n, Space space, const Part* list[kMaxTerms]) {
     return count;
 }
 
+// The numbers of a term at the time t.
+void at_moment(Term& f, double t) {
+    for (int l = 0; l < f.laws; ++l) {
+        (f.law[l].par < kMaxPar ? f.par[f.law[l].par] : f.centre[f.law[l].par - kMaxPar]) = law_at(f.law[l], t);
+    }
+}
+
 // Some parts with the parameters of one moment, and the rows of the table that they use, the unit row first.
 struct Moment {
     int n;
@@ -112,9 +121,7 @@ void moment_make(const Core& c, Moment& m, int n, const Part* const* part, doubl
         bool now[kMaxQ] = {true};  // rows of the product of what stands before
         for (int k = 0; k < s.n; ++k) {
             Term& f = s.f[k];
-            for (int l = 0; l < f.laws; ++l) {
-                (f.law[l].par < kMaxPar ? f.par[f.law[l].par] : f.centre[f.law[l].par - kMaxPar]) = law_at(f.law[l], t);
-            }
+            at_moment(f, t);
             bool next[kMaxQ] = {};
             for (int a = 0; a < 1 << (2 * c.p); ++a) {
                 for (int q = 0; now[a] && q < f.rows; ++q) {
@@ -136,7 +143,9 @@ void term_at(const Grid& g, const Term& t, long i, cplx v[kMaxFill][kBlock]) {
     double x[kAxes][kBlock];
     cplx one[kMaxFill][kBlock];
     const int next = t.f->rows[0] == '\0' ? 0 : 1;  // one number for all its rows, or a number for each
-    place(g, t.space == kK ? kK : kR, i, t.centre, x);
+    if (!t.f->everywhere) {
+        place(g, t.space, i, t.centre, x);
+    }
     t.f->at(x, t.par, one);
     for (int q = 0; q < t.rows; ++q) {
         for (int e = 0; e < kBlock; ++e) {
@@ -263,7 +272,7 @@ bool factor(Core& c, cplx* f, const Moment& s, double dt, double angle) {
             return;
         }
         Matrix m;
-        matrix_of(c.p, s.use, 1, rows, m);
+        matrix_of(c.p, s.use, rows, m);
         const double reach = matrix_reach(c.p, m);
         out[kTerm] = finite && std::isfinite(reach * tau) ? out[kTerm] : 1.0;
         out[kWait] = 1.0;
@@ -305,29 +314,36 @@ bool factor(Core& c, cplx* f, const Moment& s, double dt, double angle) {
     return (said[kPsi] == 0.0 && late[0] == 0.0) || refuse(c, kNone);
 }
 
-// f <- M f.
+// f <- M f. A row of the table has one entry in a line, 1, -1, i or -i, and no matrix is put together.
 bool multiply(Core& c, cplx* f, const Term& term, double t) {
-    Moment s;
-    const Part part = {term.space, {1.0, 0.0}, 1, {term}}, *const list = &part;
+    Term now = term;
+    Row row[kMaxFill];
     double none[1];
-    moment_make(c, s, 1, &list, t);
+    at_moment(now, t);
+    for (int q = 0; q < now.rows; ++q) {
+        row[q] = row_make(c.p, now.row[q]);
+    }
     most<1>(*c.team, c.g.N, [&](long i, double* out) {
-        Rows rows;
-        Matrix m;
-        Spinor z, y{};
-        out[0] = rows_at(c, s, i, rows) ? out[0] : 1.0;
-        matrix_of(c.p, s.use, 0, rows, m);
-        spinor_get(c, f, i, z);
-        for (int q = 0; q < m.n; ++q) {
+        cplx v[kMaxFill][kBlock], y[kMaxD][kBlock];
+        term_at(c.g, now, i, v);
+        std::memset(y, 0, static_cast<std::size_t>(components(c)) * sizeof y[0]);
+        for (int q = 0; q < now.rows; ++q) {
+            double nought = 0.0;
+            for (int e = 0; e < kBlock; ++e) {
+                nought += 0.0 * v[q][e].re + 0.0 * v[q][e].im;
+            }
+            out[0] = nought == 0.0 ? out[0] : 1.0;
             for (int a = 0; a < components(c); ++a) {
-                const int b = a ^ m.flip[q];
+                const cplx by = row_entry(row[q], a);
+                const cplx* const z = f + (a ^ row[q].flip) * c.g.N + i;
                 for (int e = 0; e < kBlock; ++e) {
-                    y.re[a][e] += m.re[q][a][e] * z.re[b][e] - m.im[q][a][e] * z.im[b][e];
-                    y.im[a][e] += m.re[q][a][e] * z.im[b][e] + m.im[q][a][e] * z.re[b][e];
+                    y[a][e] = y[a][e] + by * v[q][e] * z[e];
                 }
             }
         }
-        spinor_put(c, f, i, y);
+        for (int a = 0; a < components(c); ++a) {
+            std::memcpy(f + a * c.g.N + i, y[a], sizeof y[a]);
+        }
     }, none);
     return none[0] == 0.0 || refuse(c, "a term is not a number at some point");
 }
@@ -350,28 +366,58 @@ void copy(Core& c, cplx* to, int j) {
     });
 }
 
+// psi_j over the wave vectors, in c.work. It stays there: of all that a state is asked one transform is made. Whatever changes a
+// psi or needs the room says that nobody stands there any more.
+const cplx* over_k(Core& c, int j) {
+    if (c.in_work != j) {
+        copy(c, c.work, j);
+        transform_all(c, c.work, false);
+        c.in_work = j;
+    }
+    return c.work;
+}
+
+// more <- the functions of a product put to psi_j, without its number; `now` says over which points it stands then. It begins
+// where the first function that acts wants it, and a product that wants nothing where `now` said. `kept`: c.work is free.
+bool put(Core& c, const Product& s, int j, double t, bool kept, Space& now) {
+    for (int k = 0; k < s.n; ++k) {  // the last one that has a space acts first
+        now = s.f[k]->space != kAny ? s.f[k]->space : now;
+    }
+    if (now == kK && kept) {
+        const cplx* const from = over_k(c, j);
+        loop(*c.team, size(c), [&](long i) { std::memcpy(c.more + i, from + i, kBlock * sizeof(cplx)); });
+    } else {
+        copy(c, c.more, j);
+        if (now == kK) {
+            transform_all(c, c.more, false);
+        }
+    }
+    for (int k = s.n - 1; k >= 0; --k) {
+        if (!usable(c, *s.f[k], t)) {
+            return false;
+        }
+        if (s.f[k]->space != kAny && s.f[k]->space != now) {
+            transform_all(c, c.more, now == kK);
+            now = s.f[k]->space;
+        }
+        if (!multiply(c, c.more, *s.f[k], t)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 // work <- work + by O psi_j.
 bool add_operator(Core& c, cplx by, const Operator& O, int j, double t) {
     for (int q = 0; q < O.n; ++q) {
-        const Product& s = O.s[q];
-        copy(c, c.more, j);
         Space now = kR;
-        for (int k = s.n - 1; k >= 0; --k) {
-            if (!usable(c, *s.f[k], t)) {
-                return false;
-            }
-            if (s.f[k]->space != kAny && s.f[k]->space != now) {
-                transform_all(c, c.more, now == kK);
-                now = s.f[k]->space;
-            }
-            if (!multiply(c, c.more, *s.f[k], t)) {
-                return false;
-            }
+        if (!put(c, O.s[q], j, t, false, now)) {
+            return false;
         }
         if (now == kK) {
             transform_all(c, c.more, true);
         }
-        const cplx z = by * s.by;
+        const cplx z = by * O.s[q].by;
         loop(*c.team, size(c), [&](long i) {
             for (int e = 0; e < kBlock; ++e) {
                 c.work[i + e] = c.work[i + e] + z * c.more[i + e];
@@ -381,24 +427,26 @@ bool add_operator(Core& c, cplx by, const Operator& O, int j, double t) {
     return true;
 }
 
-cplx overlap(const Core& c, const cplx* f, const cplx* g) {
+// < f | g > over the points of r, or of k, where a sum is N times that over r. No f is the constant.
+cplx overlap(const Core& c, const cplx* f, const cplx* g, Space space) {
     cplx all{0.0, 0.0};
-    for (int a = 0; a < components(c); ++a, f += c.g.N, g += c.g.N) {
+    for (int a = 0; a < (f != nullptr ? components(c) : 1); ++a, g += c.g.N) {
         double part[2] = {};
         sum<2>(*c.team, c.g.N, [&](long i, double out[2]) {
             for (int e = 0; e < kBlock; ++e) {
-                const cplx z = conj(f[i + e]) * g[i + e];
+                const cplx z = f != nullptr ? conj(f[a * c.g.N + i + e]) * g[i + e] : g[i + e];
                 out[0] += z.re;
                 out[1] += z.im;
             }
         }, part);
         all = all + cplx{part[0], part[1]};
     }
-    return c.g.dV * all;
+    return (space == kR ? c.g.dV : c.g.dV / static_cast<double>(c.g.N)) * all;
 }
 
 void clear(Core& c) {
     loop(*c.team, size(c), [&](long i) { std::memset(c.work + i, 0, kBlock * sizeof(cplx)); });
+    c.in_work = kNobody;
 }
 
 bool there(Core& c, int n, bool read_only) {
@@ -408,14 +456,8 @@ bool there(Core& c, int n, bool read_only) {
     return (n >= 0 && n < c.set) || (read_only && n == kConstant) || refuse(c, "there is no function of that number");
 }
 
-// Function i as it stands on the left; the constant is written into c.more, which no operator is using by then.
-const cplx* left(Core& c, int i) {
-    if (i != kConstant) {
-        return function(c, i);
-    }
-    copy(c, c.more, i);
-    return c.more;
-}
+// Function i as it stands on the left of a product, over the points where that ended.
+const cplx* left(Core& c, int i, Space now) { return now == kK ? over_k(c, i) : i != kConstant ? function(c, i) : nullptr; }
 
 }  // namespace
 
@@ -480,6 +522,7 @@ Core* core_make(const Box& box, const char** why) {
         c->team = team_make(box.threads);
         if (c->psi != nullptr && c->work != nullptr && c->team != nullptr && fourier_make(c->w, g)) {
             c->more = c->work + size(*c);
+            c->in_work = kNobody;
             return c;
         }
     }
@@ -579,6 +622,7 @@ bool advance(Core& c, const int* which, int count, long first, double dt, long n
     if (!holds) {
         return refuse(c, "a law has no numbers at some moment of these steps");
     }
+    c.in_work = kNobody;
     Moment s;
     for (long q = 0; q < n; ++q) {
         const double m = static_cast<double>(first + q + 1), turn = std::remainder(m * m, 2.0 * kPi);
@@ -630,15 +674,21 @@ bool apply(Core& c, int i, cplx a, cplx b, const Operator& O, int j, double t) {
 }
 
 cplx measure(Core& c, const Operator& O, int i, int j, double t) {
-    clear(c);
-    if (!there(c, i, true) || !there(c, j, true) || !add_operator(c, {1.0, 0.0}, O, j, t)) {
+    cplx all{0.0, 0.0};
+    if (!there(c, i, true) || !there(c, j, true)) {
         return {NAN, NAN};
     }
-    const cplx z = overlap(c, left(c, i), c.work);
-    if (!std::isfinite(z.re) || !std::isfinite(z.im)) {
+    for (int q = 0; q < O.n; ++q) {  // each summed over the points where it ends: no way back
+        Space now = kR;
+        if (!put(c, O.s[q], j, t, true, now)) {
+            return {NAN, NAN};
+        }
+        all = all + O.s[q].by * overlap(c, left(c, i, now), c.more, now);
+    }
+    if (!std::isfinite(all.re) || !std::isfinite(all.im)) {
         refuse(c, kNone);
     }
-    return z;
+    return all;
 }
 
 Operator hamiltonian(const Core& c, int n) {
@@ -657,34 +707,60 @@ Operator hamiltonian(const Core& c, int n) {
 }
 
 bool look(Core& c, const Operator& O, int i, int j, double t, Space space, const int at[kAxes], double* out) {
-    clear(c);
-    if (!there(c, i, true) || !there(c, j, true) || !add_operator(c, {1.0, 0.0}, O, j, t)) {
+    if (!there(c, i, true) || !there(c, j, true)) {
         return false;
     }
-    const long n = size(c);
-    std::memmove(c.more, left(c, i), static_cast<std::size_t>(n) * sizeof(cplx));
-    if (space == kK) {
-        transform_all(c, c.work, false);
-        transform_all(c, c.more, false);
-    }
-    long step[kAxes] = {}, points = 1;  // of the picture along every axis that is kept
+    long points = 1, begin = 0, rest = 1;  // of the picture; the point of the axes that stand at one; the points summed for each
+    int kept[kAxes], summed[kAxes], keeps = 0, sums = 0;
     for (int d = 0; d < kAxes; ++d) {
-        step[d] = at[d] == kKeep ? points : 0;
-        points *= at[d] == kKeep ? c.g.n[d] : 1;
+        if (at[d] == kKeep) {
+            kept[keeps++] = d, points *= c.g.n[d];
+        } else if (at[d] == kSum) {
+            summed[sums++] = d, rest *= c.g.n[d];
+        } else {
+            begin += at[d] * c.g.stride[d];
+        }
     }
     std::memset(out, 0, static_cast<std::size_t>(points) * sizeof(double));
-    const double share = space == kR ? c.g.dV : c.g.dV / static_cast<double>(c.g.N);
-    for (long q = 0; q < c.g.N; ++q) {
-        long to = 0;
-        bool in = true;
-        for (int d = 0; d < kAxes; ++d) {
-            const long here = q / c.g.stride[d] % c.g.n[d];
-            to += here * step[d];
-            in = in && (at[d] < 0 || at[d] == here);
+    const double share_of = space == kR ? c.g.dV : c.g.dV / static_cast<double>(c.g.N);
+    for (int q = 0; q < O.n; ++q) {
+        Space now = space;
+        if (!put(c, O.s[q], j, t, true, now)) {
+            return false;
         }
-        for (long a = q; in && a < n; a += c.g.N) {
-            out[to] += share * (c.more[a].re * c.work[a].re + c.more[a].im * c.work[a].im);
+        if (now != space) {
+            transform_all(c, c.more, now == kK);
         }
+        const cplx* const f = left(c, i, space);
+        const cplx by = O.s[q].by;
+        share(*c.team, points, [&](long from, long to, int) {
+            for (long p = from; p < to; ++p) {
+                long first = begin, left_over = p;
+                for (int k = 0; k < keeps; ++k) {
+                    first += left_over % c.g.n[kept[k]] * c.g.stride[kept[k]];
+                    left_over /= c.g.n[kept[k]];
+                }
+                int turn[kAxes] = {};
+                long here = first;
+                double sum = 0.0;
+                for (long r = 0; r < rest; ++r) {
+                    for (long a = here; a < (f != nullptr ? size(c) : c.g.N); a += c.g.N) {
+                        const cplx z = by * c.more[a];
+                        sum += f != nullptr ? f[a].re * z.re + f[a].im * z.im : z.re;
+                    }
+                    for (int k = 0; k < sums; ++k) {  // the next point of the axes that are summed
+                        const int d = summed[k];
+                        here += c.g.stride[d];
+                        if (++turn[k] < c.g.n[d]) {
+                            break;
+                        }
+                        here -= c.g.n[d] * c.g.stride[d];
+                        turn[k] = 0;
+                    }
+                }
+                out[p] += share_of * sum;
+            }
+        });
     }
     return true;
 }
@@ -696,7 +772,10 @@ long state_out(const Core& c, int count, cplx* psi) {
     }
     return static_cast<long>(all);
 }
-void state_in(Core& c, int count, const cplx* psi) { std::memcpy(c.psi, psi, static_cast<std::size_t>(state_out(c, count, nullptr))); }
+void state_in(Core& c, int count, const cplx* psi) {
+    std::memcpy(c.psi, psi, static_cast<std::size_t>(state_out(c, count, nullptr)));
+    c.in_work = kNobody;
+}
 
 double law_at(const Law& l, double t) {
     int lo = 0, hi = l.n - 1;
@@ -724,7 +803,7 @@ double claim(Core& c, int n, int count, const int* which, const cplx* a, const c
             return NAN;
         }
     }
-    const double length = overlap(c, c.work, c.work).re;
+    const double length = overlap(c, c.work, c.work, kR).re;
     if (!(length > 0.0) || !std::isfinite(length)) {
         refuse(c, length == 0.0 ? "the claim is no state: its length is zero" : kNone);
         return NAN;
@@ -736,7 +815,7 @@ double claim(Core& c, int n, int count, const int* which, const cplx* a, const c
             return NAN;
         }
     }
-    return std::sqrt(overlap(c, c.work, c.work).re / length);
+    return std::sqrt(overlap(c, c.work, c.work, kR).re / length);
 }
 
 const char* refusal(const Core& c) { return c.why; }

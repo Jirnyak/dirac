@@ -30,7 +30,7 @@ envelope_norm @ the envelope of a packet is not normalised before it is added @ 
 k_hbar_step @ the factor forgets hbar @ kernel/core.cpp @ s#const double tau = dt / c\.hbar;#const double tau = dt;#
 k_hbar_dirac @ the kinetic operator forgets hbar @ kernel/functions/dirac.hpp @ s#out\[2 \+ d\] = \{hbar \* c \* k\[d\], 0\.0\}#out[2 + d] = {c * k[d], 0.0}#
 k_hbar_free @ the free solutions forget hbar @ kernel/functions/dirac.hpp @ s#hc = hbar \* c;#hc = c;#
-k_conjugate @ a number is the conjugate of what it is @ kernel/core.cpp @ s#const cplx z = conj\(f\[i \+ e\]\) \* g\[i \+ e\];#const cplx z = f[i + e] * conj(g[i + e]);#
+k_conjugate @ a number is the conjugate of what it is @ kernel/core.cpp @ s#conj\(f\[a \* c\.g\.N \+ i \+ e\]\) \* g\[i \+ e\] :#f[a * c.g.N + i + e] * conj(g[i + e]) :#
 k_product_order @ the first function of a product acts first @ kernel/core.cpp @ s#for \(int k = s\.n - 1; k >= 0; --k\) \{#for (int k = 0; k < s.n; ++k) {#
 k_adjoint @ the adjoint of a function is the function @ kernel/core.cpp @ s#t\.adjoint \? conj\(z\) : z;#z;#
 k_shortest_wave @ the shortest wave is +n/2 @ kernel/machine.hpp @ s#2 \* j < g\.n\[d\] \? j#2 * j <= g.n[d] ? j#
@@ -55,12 +55,16 @@ k_loss @ the loss is rounded to a digit of one @ kernel/factor.hpp @ s#const dou
 k_two_sum @ the sum of two values forgets their corrections @ kernel/factor.hpp @ s#return near\(s\.hi, s\.lo \+ a\.lo \+ b\.lo\);#return near(s.hi, s.lo);#
 k_sets @ rows that fall into no sets are taken as if they did @ kernel/factor.hpp @ s#all = all \&\& anti\[v\] == \(s\.of\[v\] == s\.of\[u\]\);#all = all \&\& true;#
 k_set_rest @ the closed factor is not brought to a unitary matrix @ kernel/factor.hpp @ s#rest\[e\] = -0\.5 \*#rest[e] = -0.0 *#
-k_nan_reason @ a number that is none comes without a reason @ kernel/core.cpp @ s#if \(!std::isfinite\(z\.re\) \|\| !std::isfinite\(z\.im\)\)#if (false)#
+k_nan_reason @ a number that is none comes without a reason @ kernel/core.cpp @ s#if \(!std::isfinite\(all\.re\) \|\| !std::isfinite\(all\.im\)\)#if (false)#
 k_h_first @ H is its first part alone @ kernel/core.cpp @ s#if \(n >= 0 \&\& n < c\.set \&\& c\.acts\[k\]\[n\]\)#if (n >= 0 \&\& n < c.set \&\& c.acts[k][n] \&\& k < 1)#
-k_claim_length @ a claim is not divided by its length @ kernel/core.cpp @ s#c\.work, c\.work\)\.re / length\)#c.work, c.work).re)#
+k_claim_length @ a claim is not divided by its length @ kernel/core.cpp @ s#c\.work, c\.work, kR\)\.re / length\)#c.work, c.work, kR).re)#
 k_beta @ the sign of beta @ kernel/functions/dirac.hpp @ s#out\[1\] = \{mc2, 0\.0\};#out[1] = {-mc2, 0.0};#
 k_free_line @ the free solutions on a line for the other sign of k @ kernel/functions/free_on_a_line.hpp @ s#-q / n#q / n#
 k_thread_piece @ a thread leaves out the last block of its piece @ kernel/machine.hpp @ s#count \* \(who \+ 1\) / t\.n, who\)#count * (who + 1) / t.n - (who == 1 ? 1 : 0), who)#
 k_longer_step @ the run beside has a step twice as long @ kernel/run.cpp @ s#0\.5 \* \(std::sqrt\(5\.0\) - 1\.0\)#0.5#
 k_kept_nothing @ a run without a file says that it is kept @ kernel/run.cpp @ s#s\.from = keeps \&\& written \? step : s\.from;#s.from = 0;#
 k_kept_beside @ the run beside is not in the file @ kernel/run.cpp @ s#state_in\(\*s\.core, 2 \* s\.functions, psi\);#state_in(*s.core, s.functions, psi);#
+k_over_k_sum @ a sum over wave vectors is taken for one over places @ kernel/core.cpp @ s#\(space == kR \? c\.g\.dV : c\.g\.dV / static_cast<double>\(c\.g\.N\)\) \* all#c.g.dV * all#
+k_stale_step @ a state that has made a step is asked as it was @ kernel/core.cpp @ s#^    c\.in_work = kNobody;$#    ;#
+k_divide @ a product is multiplied by the number it is divided by @ kernel/pose.cpp @ s#\(1\.0 / size\) \* \(O\.s\[k\]\.by \* conj\(z\)\)#O.s[k].by * z#
+k_given_rows @ a function that is given is seen with the matrix it stands on @ kernel/pose.cpp @ s#alone\.row\[q\] = 0, alone\.on#alone.on#
