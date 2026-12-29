@@ -1,11 +1,19 @@
 #pragma once
 // The doors of the machine: the only code that knows on what it runs. Memory, a loop over the points, a sum over them,
-// the Fourier transform. This is the body for one processor.
+// the Fourier transform. This is the body for the threads of one machine.
 
 #include "doors.hpp"
 #include "factor.hpp"
 
+#include <condition_variable>
+#include <mutex>
+#include <new>
+#include <system_error>
+#include <thread>
+
 namespace kernel {
+
+constexpr int kMaxThreads = 256;
 
 // A periodic box: axis d has n[d] points, a power of two, over the length L[d]; with 1 point, or left at 0, it is off.
 // The dimension of a run is the number of axes that are on, and no axis is unlike another.
@@ -64,28 +72,149 @@ KERNEL_HD inline void place(const Grid& g, Space s, long i, const double centre[
 
 inline void* take(std::size_t bytes) { return std::calloc(bytes, 1); }  // zeroed; nullptr if it cannot be had
 
-// f(i) for the first point i of every block of kBlock points; it writes at the points of its own block only.
+// The threads that do the work of the doors, the one that calls among them. Between two doors the others sleep. Nothing that is
+// computed depends on their number.
+struct Team {
+    int n, busy;
+    bool over;
+    long turn;  // the number of the piece of work they are at
+    void (*work)(const void* what, int who);
+    const void* what;
+    std::mutex lock;
+    std::condition_variable begin, end;
+    std::thread at[kMaxThreads];
+};
+inline void team_free(Team* t) {
+    if (t == nullptr) {
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> hold(t->lock);
+        t->over = true;
+    }
+    t->begin.notify_all();
+    for (std::thread& one : t->at) {
+        if (one.joinable()) {
+            one.join();
+        }
+    }
+    delete t;
+}
+inline Team* team_make(int n) {  // nullptr if they cannot be had
+    Team* const t = new (std::nothrow) Team{};
+    if (t == nullptr) {
+        return nullptr;
+    }
+    t->n = n;
+    try {
+        for (int who = 1; who < n; ++who) {
+            t->at[who] = std::thread([t, who] {
+                std::unique_lock<std::mutex> hold(t->lock);
+                for (long done = 0;; ++done) {
+                    t->begin.wait(hold, [&] { return t->over || t->turn > done; });
+                    if (t->over) {
+                        return;
+                    }
+                    hold.unlock();
+                    t->work(t->what, who);
+                    hold.lock();
+                    if (--t->busy == 0) {
+                        t->end.notify_one();
+                    }
+                }
+            });
+        }
+    } catch (const std::system_error&) {
+        team_free(t);
+        return nullptr;
+    }
+    return t;
+}
+// f(from, to, who): the numbers 0 .. count - 1, a run of them for every thread.
 template <class F>
-inline void loop(long N, F f) {
-    for (long i = 0; i < N; i += kBlock) {
-        f(i);
+inline void share(Team& t, long count, F f) {
+    if (t.n == 1 || count <= 1) {
+        f(0L, count, 0);
+        return;
+    }
+    const auto part = [&](int who) { f(count * who / t.n, count * (who + 1) / t.n, who); };
+    {
+        std::lock_guard<std::mutex> hold(t.lock);
+        t.work = [](const void* what, int who) { (*static_cast<decltype(&part)>(what))(who); };
+        t.what = &part;
+        t.busy = t.n - 1;
+        ++t.turn;
+    }
+    t.begin.notify_all();
+    part(0);
+    std::unique_lock<std::mutex> hold(t.lock);
+    t.end.wait(hold, [&] { return t.busy == 0; });
+}
+
+// f(i) for the first point i of every block of kBlock points; it writes at the points of its own block and nowhere else.
+template <class F>
+inline void loop(Team& t, long N, F f) {
+    share(t, N / kBlock, [&](long from, long to, int) {
+        for (long q = from; q < to; ++q) {
+            f(q * kBlock);
+        }
+    });
+}
+
+// The same, and f(i, out) says M numbers, none below zero, of which the largest are kept.
+template <int M, class F>
+inline void most(Team& t, long N, F f, double out[M]) {
+    double all[kMaxThreads][M] = {};
+    share(t, N / kBlock, [&](long from, long to, int who) {
+        double here[M] = {};
+        for (long q = from; q < to; ++q) {
+            f(q * kBlock, here);
+        }
+        std::memcpy(all[who], here, sizeof here);
+    });
+    for (int m = 0; m < M; ++m) {
+        out[m] = 0.0;
+        for (int who = 0; who < t.n; ++who) {
+            out[m] = std::fmax(out[m], all[who][m]);
+        }
     }
 }
 
-// M sums over all points. f(i, out) gives what the block at i adds. The sum is a tree, halves of halves, so its bits
-// do not depend on how the grid is cut into parts.
+// M sums over all points. f(i, out) adds what the block at i has. The sum is a tree, halves of halves, so its bits do not
+// depend on how the grid is cut into parts.
 template <int M, class F>
-inline void sum(long from, long N, F f, double out[M]) {
+inline void branch(long from, long N, const F& f, double out[M]) {
     if (N == kBlock) {
         f(from, out);
         return;
     }
     double b[M] = {};
-    sum<M>(from, N / 2, f, out);
-    sum<M>(from + N / 2, N / 2, f, b);
+    branch<M>(from, N / 2, f, out);
+    branch<M>(from + N / 2, N / 2, f, b);
     for (int m = 0; m < M; ++m) {
         out[m] += b[m];
     }
+}
+template <int M, class F>
+inline void sum(Team& t, long N, F f, double out[M]) {
+    double part[2 * kMaxThreads][M] = {};
+    long parts = 1;  // the branches that are done side by side
+    while (parts < t.n && N / parts > kBlock) {
+        parts *= 2;
+    }
+    share(t, parts, [&](long from, long to, int) {
+        for (long q = from; q < to; ++q) {
+            branch<M>(q * (N / parts), N / parts, f, part[q]);
+        }
+    });
+    for (; parts > 1; parts /= 2) {
+        for (long q = 0; q < parts / 2; ++q) {
+            for (int m = 0; m < M; ++m) {
+                part[q][m] = part[2 * q][m] + part[2 * q + 1][m];
+            }
+        }
+    }
+    std::memcpy(out, part[0], M * sizeof(double));
 }
 
 // ------------------------------------------------------------- the transform
@@ -165,19 +294,22 @@ inline void fourier_lines(cplx* a, int n, long stride, long count, const Unit* w
         }
     }
 }
-inline void transform(const Grid& g, const Fourier& f, cplx* a, bool back) {
+// So many fields, one after another.
+inline void transform(Team& t, const Grid& g, const Fourier& f, cplx* a, int fields, bool back) {
     for (int d = 0; d < kAxes; ++d) {
-        const long run = g.stride[d], count = run < g.n[0] ? run : g.n[0];
-        for (long b = 0; g.n[d] > 1 && b < g.N; b += run * g.n[d]) {
-            for (long l = 0; l < run; l += count) {
-                fourier_lines(a + b + l, g.n[d], run, count, f.w[d], back);
+        const long run = g.stride[d], count = run < g.n[0] ? run : g.n[0], side = run / count, whole = run * g.n[d];
+        share(t, g.n[d] > 1 ? fields * (g.N / whole) * side : 0, [&](long from, long to, int) {
+            for (long q = from; q < to; ++q) {
+                fourier_lines(a + q / side * whole + q % side * count, g.n[d], run, count, f.w[d], back);
             }
-        }
+        });
     }
     const double s = 1.0 / static_cast<double>(g.N);  // a power of two: exact
-    for (long i = 0; back && i < g.N; ++i) {
-        a[i] = s * a[i];
-    }
+    loop(t, back ? fields * g.N : 0, [&](long i) {
+        for (int e = 0; e < kBlock; ++e) {
+            a[i + e] = s * a[i + e];
+        }
+    });
 }
 
 }  // namespace kernel

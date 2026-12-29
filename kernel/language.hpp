@@ -40,7 +40,7 @@ constexpr int kMaxFill = 16;  // rows of the table that one function fills
 struct Function {
     bool everywhere;   // the same at every point, of r and of k alike: a matrix
     const char* name;
-    const char* rows;  // the rows it fills, "00 30 11"; "" is one number, and the term says on which rows
+    const char* rows;  // a row for every number it gives, "00 30 11", unless the term names others; "" is one number, and the term says on which rows
     const char* par;   // the names of its parameters, in order: "height=1 w*=inf", with the value of one that is not given
     void (*at)(const double x[kAxes][kBlock], const double* p, cplx out[][kBlock]);  // [axis][point], [row][point]
 };

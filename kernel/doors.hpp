@@ -36,7 +36,8 @@ struct Term {
     int laws;
     Law law[kMaxLaws];
 };
-// nullptr, or the reason. p is the number of digits of a row. `on` names the rows of a function that gives one number.
+// nullptr, or the reason. p is the number of digits of a row. `on` names the rows: of a function that gives one number all that
+// it stands on, of one that gives several a row for each, in place of its own.
 const char* term_make(Term& t, int p, Space space, const Function& f, const double* par, const char* on = "");
 template <class M>
 const char* term_make(Term& t, int p, Space space, const Function& f, const M& par, const char* on = "") {

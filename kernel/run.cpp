@@ -95,6 +95,38 @@ void passport_say(const Setup& s, const Watch& w, const Passport& p, int n) {
     }
 }
 
+// The same problem goes beside the run with a longer step, and the passport says how far its answers were from those of the run.
+// Not twice as long: what a step has wrong because it turns the phase of 2 m c^2 nearly a whole number of times, twice the step
+// has wrong as well, by the same amount, and nothing would be seen. Longer by the golden ratio, the number that is farthest from
+// all fractions: a step and its partner are never both near such a one. So many steps a row it takes for `steps` of the run.
+long fewer(long steps) { return std::lround(static_cast<double>(steps) * 0.5 * (std::sqrt(5.0) - 1.0)); }
+// What is said is the change; with the ratio r a step of the second order has 1 / (r^2 - 1) of it wrong, 0.6, and all of it where it
+// is the phase.
+void doubt_say(const Setup& s, const Watch& w, const double* doubt) {
+    char text[512], begin[128];
+    const long less = fewer(s.steps);
+    if (less == s.steps || s.sees == 0) {
+        say_text(w, "the error of the step is not known: a row is one step, or nothing is asked");
+        return;
+    }
+    std::snprintf(begin, sizeof begin, "a step %.3f times as long changes the answers by up to:", static_cast<double>(s.steps) / static_cast<double>(less));
+    int at = 0;
+    for (int k = 0; k < s.sees;) {
+        const Phrase& f = s.see[k];
+        double most = 0.0;
+        for (; k < s.sees && same(s.see[k].name, f.name) && s.see[k].basis == f.basis; ++k) {
+            most = std::fmax(most, doubt[k]);
+        }
+        if (at > 0 && at + 2 * kKeyLen + 16 > static_cast<int>(sizeof text)) {
+            say_text(w, text);
+            at = 0;
+        }
+        at += std::snprintf(text + at, sizeof text - static_cast<std::size_t>(at), "%s %s%s%s %.1e", at == 0 ? begin : ",", f.name,
+                            f.basis != nullptr ? " " : "", f.basis != nullptr ? f.basis : "", most);
+    }
+    say_text(w, text);
+}
+
 }  // namespace
 
 void phrase_name(const Phrase& f, char out[3 * kKeyLen]) {
@@ -109,43 +141,55 @@ bool setup_run(Setup& s, const Watch& w) {
     char text[512];
     s.why[0] = '\0';
     auto refused = [&](const char* about) { return wrong(s, about, refusal(*s.core)); };
-    int moves[kMaxSet], count = 0, longest = 1;
+    int moves[kMaxSet], beside[kMaxSet], count = 0, longest = 1;
+    const long less = fewer(s.steps);
+    const double longer = s.dt * static_cast<double>(s.steps) / static_cast<double>(less);
     for (int n = 0; n < s.functions; ++n) {
         if (s.H[n].n > 0) {
+            beside[count] = s.functions + n;
             moves[count++] = n;
         }
     }
     for (int d = 0; d < kAxes; ++d) {
         longest = s.box.n[d] > longest ? s.box.n[d] : longest;
     }
-    // What a run is, between two steps: what it has told, its passport and psi.
+    // What a run is, between two steps: what it has told, its passport, how far the answers with the longer step have been from
+    // it, and psi.
     const bool keeps = config_find(s.cfg, "keep") != nullptr;
-    const long rows = s.span > 0.0 ? s.rows : 0, width = static_cast<long>(sizeof(double)) * s.sees, bytes = keeps ? state_out(*s.core, nullptr) : 0;
+    const long rows = s.span > 0.0 ? s.rows : 0, width = static_cast<long>(sizeof(double)) * s.sees, bytes = keeps ? state_out(*s.core, 2 * s.functions, nullptr) : 0;
     double* const line = static_cast<double*>(std::malloc(static_cast<std::size_t>(longest) * sizeof(double)));
     Passport* const pass = static_cast<Passport*>(std::calloc(kMaxSet, sizeof(Passport)));
     double* const told = static_cast<double*>(std::malloc(static_cast<std::size_t>((keeps ? rows + 1 : 1) * width + 1)));
     cplx* const psi = static_cast<cplx*>(std::malloc(static_cast<std::size_t>(bytes + 1)));
-    bool ok = (line != nullptr && pass != nullptr && told != nullptr && psi != nullptr) || wrong(s, "the run", "out of memory");
-    auto pieces = [&](long step, Piece piece[3]) {
-        piece[0] = {told, (step / s.steps + 1) * width}, piece[1] = {pass, static_cast<long>(kMaxSet * sizeof(Passport))}, piece[2] = {psi, bytes};
+    double* const doubt = static_cast<double*>(std::calloc(static_cast<std::size_t>(s.sees + 1), sizeof(double)));
+    bool ok = (line != nullptr && pass != nullptr && told != nullptr && psi != nullptr && doubt != nullptr) || wrong(s, "the run", "out of memory");
+    constexpr int kPieces = 4;
+    auto pieces = [&](long step, Piece piece[kPieces]) {
+        piece[0] = {told, (step / s.steps + 1) * width}, piece[1] = {pass, static_cast<long>(kMaxSet * sizeof(Passport))};
+        piece[2] = {doubt, width}, piece[3] = {psi, bytes};
         return piece;
     };
     auto keep = [&](long step) {
-        Piece piece[3];
+        Piece piece[kPieces];
         if (keeps) {
-            state_out(*s.core, psi);
+            state_out(*s.core, 2 * s.functions, psi);
         }
-        return kept_write(s, step, pieces(step, piece), 3);
+        const bool written = kept_write(s, step, pieces(step, piece), kPieces);
+        s.from = keeps && written ? step : s.from;
+        return written;
     };
 
     long row = 0;  // the next one
     if (ok && s.from < 0) {
         ok = jobs_run(s, w, run);
+        for (int n = 0; ok && n < s.functions; ++n) {
+            ok = apply(*s.core, s.functions + n, {0.0, 0.0}, {1.0, 0.0}, kOne, n, 0.0) || refused("the run");
+        }
     } else if (ok) {
-        Piece piece[3];
-        ok = kept_read(s, pieces(s.from, piece), 3);
+        Piece piece[kPieces];
+        ok = kept_read(s, pieces(s.from, piece), kPieces);
         if (ok) {
-            state_in(*s.core, psi);
+            state_in(*s.core, 2 * s.functions, psi);
             run.step = s.from;
             std::snprintf(text, sizeof text, "the run goes on from step %ld, t = %.10g, where %.200s has it", s.from, static_cast<double>(s.from) * s.dt, config_find(s.cfg, "keep")->body);
             say_text(w, text);
@@ -166,12 +210,22 @@ bool setup_run(Setup& s, const Watch& w) {
             }
             ok = count == 0 || advance(*s.core, moves, count, run.step, s.dt, 1) || refused("the run");
             ++run.step;
+            const long before = (run.step - 1) / s.steps * less, in = (run.step - 1) % s.steps;  // of the other: done with the rows before
+            if (ok && count > 0 && less < s.steps && (in + 1) * less / s.steps > in * less / s.steps) {
+                ok = advance(*s.core, beside, count, before + in * less / s.steps, longer, 1) || refused("the run with a longer step");
+            }
         }
         const double t = static_cast<double>(run.step) * s.dt;
         double* const value = told + (keeps ? row * s.sees : 0);
         for (int k = 0; ok && k < s.sees; ++k) {
             value[k] = measure(*s.core, s.see[k].O, s.see[k].i, s.see[k].j, t).re;
             ok = std::isfinite(value[k]) || refused(s.see[k].name);
+        }
+        for (int k = 0; ok && row > 0 && less < s.steps && k < s.sees; ++k) {
+            const Phrase& f = s.see[k];
+            const double other = measure(*s.core, f.O, f.i == kConstant ? f.i : s.functions + f.i, f.j == kConstant ? f.j : s.functions + f.j, t).re;
+            doubt[k] = std::fmax(doubt[k], std::fabs(other - value[k]));
+            ok = std::isfinite(other) || refused(f.name);
         }
         for (int k = 0; ok && k < count; ++k) {
             ok = look_at(s, moves[k], t, line, pass[k], row) || refused("the run");
@@ -181,10 +235,22 @@ bool setup_run(Setup& s, const Watch& w) {
     for (int k = 0; ok && k < count; ++k) {
         passport_say(s, w, pass[k], moves[k]);
     }
+    if (ok && count > 0 && rows > 0) {
+        doubt_say(s, w, doubt);
+    }
+    if (!ok && s.why[0] == '\0') {  // told to stop; a program has no steps to go on from
+        if (s.from >= 0) {
+            std::snprintf(text, sizeof text, "told to stop: %.200s has the run at step %ld, and the same problem goes on from there", config_find(s.cfg, "keep")->body, s.from);
+        } else {
+            std::snprintf(text, sizeof text, "told to stop: nothing is kept, and the same problem begins again");
+        }
+        say_text(w, text);
+    }
     std::free(line);
     std::free(pass);
     std::free(told);
     std::free(psi);
+    std::free(doubt);
     return ok;
 }
 

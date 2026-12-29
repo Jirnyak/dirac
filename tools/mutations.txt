@@ -25,3 +25,42 @@ schroedinger_mass @ the Schroedinger kinetic energy is p^2 / m @ src/kinetic.hpp
 detector_flux @ what comes into the detector has the other sign @ src/observe.hpp @ s#o\.flux \+= slope\[i\]\.re \* jd\[i\] \* g\.dV;#o.flux -= slope[i].re * jd[i] * g.dV;#
 laws_do_not_add @ of two laws on one parameter the last one wins @ src/potential.hpp @ s#p\[t\.vary\[k\]\.par\] \+= t\.vary\[k\]\.law->value\(time, t\.vary\[k\]\.p\);#p[t.vary[k].par] = t.p[t.vary[k].par] + t.vary[k].law->value(time, t.vary[k].p);#
 envelope_norm @ the envelope of a packet is not normalised before it is added @ src/packet.hpp @ s#const double s = 1\.0 / std::sqrt\(sum \* g\.dV\);#const double s = 1.0 + 0.0 * sum;#
+
+# The kernel.
+k_hbar_step @ the factor forgets hbar @ kernel/core.cpp @ s#const double tau = dt / c\.hbar;#const double tau = dt;#
+k_hbar_dirac @ the kinetic operator forgets hbar @ kernel/functions/dirac.hpp @ s#out\[2 \+ d\] = \{hbar \* c \* k\[d\], 0\.0\}#out[2 + d] = {c * k[d], 0.0}#
+k_hbar_free @ the free solutions forget hbar @ kernel/functions/dirac.hpp @ s#hc = hbar \* c;#hc = c;#
+k_conjugate @ a number is the conjugate of what it is @ kernel/core.cpp @ s#const cplx z = conj\(f\[i \+ e\]\) \* g\[i \+ e\];#const cplx z = f[i + e] * conj(g[i + e]);#
+k_product_order @ the first function of a product acts first @ kernel/core.cpp @ s#for \(int k = s\.n - 1; k >= 0; --k\) \{#for (int k = 0; k < s.n; ++k) {#
+k_adjoint @ the adjoint of a function is the function @ kernel/core.cpp @ s#t\.adjoint \? conj\(z\) : z;#z;#
+k_shortest_wave @ the shortest wave is +n/2 @ kernel/machine.hpp @ s#2 \* j < g\.n\[d\] \? j#2 * j <= g.n[d] ? j#
+k_short_way @ no shortest way round the box @ kernel/machine.hpp @ s#here > half \? here - g\.L\[d\] : here < -half \? here \+ g\.L\[d\] : here;#here;#
+k_law_window @ the cubic of a law goes through four points to one side @ kernel/core.cpp @ s#const int a = lo < 1 \? 0 : lo - 1 > l\.n - m \? l\.n - m : lo - 1;#const int a = lo > l.n - m ? l.n - m : lo;#
+k_law_parabola @ a parabola in place of the cubic @ kernel/core.cpp @ s#const int m = l\.n < 4 \? l\.n : 4;#const int m = l.n < 4 ? l.n : 3;#
+k_clock_k @ the kinetic operator takes the wrong clock @ kernel/core.cpp @ s#kK, list\), list, from \+ local \* dt\)#kK, list), list, from + free * dt)#
+k_clock_r @ the fields take the wrong clock @ kernel/core.cpp @ s#kR, list\), list, from \+ free \* dt\)#kR, list), list, from + local * dt)#
+k_law_early @ whether a law holds forgets the moments before the step @ kernel/core.cpp @ s#early\[s\] = std::fmin\(early\[s\], clock\[s\]\);#early[s] = 0.0;#
+k_law_late @ whether a law holds forgets the moments after the step @ kernel/core.cpp @ s#late\[s\] = std::fmax\(late\[s\], clock\[s\]\);#late[s] = 1.0;#
+k_law_moment @ a number is measured without asking whether the law holds @ kernel/core.cpp @ s#!law_holds\(term, t, t\)#false#
+k_turn_none @ no angle against the drift @ kernel/core.cpp @ s#turn = std::remainder\(m \* m, 2\.0 \* kPi\)#turn = 0.0 * m#
+k_turn_line @ the angle grows as n and not as its square @ kernel/core.cpp @ s#std::remainder\(m \* m, 2\.0 \* kPi\)#std::remainder(m, 2.0 * kPi)#
+k_turn_kept @ the angle is not taken back @ kernel/core.cpp @ s#k == c\.table\.n \? -turn : 0\.0#0.0#
+k_series_end @ the series ends at a rounding of a double @ kernel/factor.hpp @ s#kLast = 0x1p-106#kLast = 0x1p-56#
+k_series_start @ the recurrence of the series begins too near @ kernel/factor.hpp @ s#size > 2\.0 \* std::log2\(kLast\)#size > 0.5 * std::log2(kLast)#
+k_series_bound @ the bound of the levels is a fifth too small @ kernel/factor.hpp @ s#most = std::fmax\(most, sum\);#most = std::fmax(most, 0.8 * sum);#
+k_series_lo @ the series forgets the corrections of what it multiplies @ kernel/factor.hpp @ s#lo \+= s\.lo \+ \(x\.lo \+ a \* b_lo\);#lo += s.lo + x.lo;#
+k_series_parts @ a matrix that is not hermitian is not cut @ kernel/core.cpp @ s#std::floor\(std::sqrt\(reach \* said\[kGrow\]\) \* std::fabs\(tau\)\)#0.0#
+k_unit @ no correction of the modulus @ kernel/factor.hpp @ s#const double r = 0\.5 \* \(\(1\.0#const double r = 0.0 * ((1.0#
+k_loss @ the loss is rounded to a digit of one @ kernel/factor.hpp @ s#const double e = std::expm1\(loss\);#const double e = std::exp(loss) - 1.0;#
+k_two_sum @ the sum of two values forgets their corrections @ kernel/factor.hpp @ s#return near\(s\.hi, s\.lo \+ a\.lo \+ b\.lo\);#return near(s.hi, s.lo);#
+k_sets @ rows that fall into no sets are taken as if they did @ kernel/factor.hpp @ s#all = all \&\& anti\[v\] == \(s\.of\[v\] == s\.of\[u\]\);#all = all \&\& true;#
+k_set_rest @ the closed factor is not brought to a unitary matrix @ kernel/factor.hpp @ s#rest\[e\] = -0\.5 \*#rest[e] = -0.0 *#
+k_nan_reason @ a number that is none comes without a reason @ kernel/core.cpp @ s#if \(!std::isfinite\(z\.re\) \|\| !std::isfinite\(z\.im\)\)#if (false)#
+k_h_first @ H is its first part alone @ kernel/core.cpp @ s#if \(n >= 0 \&\& n < c\.set \&\& c\.acts\[k\]\[n\]\)#if (n >= 0 \&\& n < c.set \&\& c.acts[k][n] \&\& k < 1)#
+k_claim_length @ a claim is not divided by its length @ kernel/core.cpp @ s#c\.work, c\.work\)\.re / length\)#c.work, c.work).re)#
+k_beta @ the sign of beta @ kernel/functions/dirac.hpp @ s#out\[1\] = \{mc2, 0\.0\};#out[1] = {-mc2, 0.0};#
+k_free_line @ the free solutions on a line for the other sign of k @ kernel/functions/free_on_a_line.hpp @ s#-q / n#q / n#
+k_thread_piece @ a thread leaves out the last block of its piece @ kernel/machine.hpp @ s#count \* \(who \+ 1\) / t\.n, who\)#count * (who + 1) / t.n - (who == 1 ? 1 : 0), who)#
+k_longer_step @ the run beside has a step twice as long @ kernel/run.cpp @ s#0\.5 \* \(std::sqrt\(5\.0\) - 1\.0\)#0.5#
+k_kept_nothing @ a run without a file says that it is kept @ kernel/run.cpp @ s#s\.from = keeps \&\& written \? step : s\.from;#s.from = 0;#
+k_kept_beside @ the run beside is not in the file @ kernel/run.cpp @ s#state_in\(\*s\.core, 2 \* s\.functions, psi\);#state_in(*s.core, s.functions, psi);#

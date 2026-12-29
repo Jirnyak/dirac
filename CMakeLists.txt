@@ -46,9 +46,9 @@ add_library(dirac_kernel STATIC kernel/core.cpp kernel/config.cpp kernel/pose.cp
 target_include_directories(dirac_kernel PRIVATE ${kernel_print})
 add_executable(dirac kernel/main.cpp)
 add_executable(dirac_kernel_test tests/test_kernel.cpp)
-target_link_libraries(dirac_kernel PRIVATE dirac_flags)
+target_link_libraries(dirac_kernel PRIVATE dirac_flags PUBLIC Threads::Threads)
 target_link_libraries(dirac PRIVATE dirac_flags dirac_kernel)
-target_link_libraries(dirac_kernel_test PRIVATE dirac_flags)
+target_link_libraries(dirac_kernel_test PRIVATE dirac_flags Threads::Threads)
 if(NOT MSVC)
     target_compile_options(dirac_kernel PRIVATE -ffp-contract=off)
     target_compile_options(dirac_kernel_test PRIVATE -ffp-contract=off)
@@ -56,7 +56,7 @@ endif()
 # The kernel against src/, run by run (tools/against.sh).
 add_executable(dirac_against tools/against.cpp)
 target_link_libraries(dirac_against PRIVATE dirac_flags)
-foreach(part factor series catch norm barrier klein well parts moving turned pair order level chain units clocks named doors)
+foreach(part factor series catch norm barrier klein well parts moving turned pair order level chain units clocks named doors free threads)
     add_test(NAME kernel_${part} COMMAND dirac_kernel_test ${part})
 endforeach()
 
@@ -78,7 +78,7 @@ add_test(NAME kernel_saved WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/written
 # A run that is stopped and goes on, and what is no run to go on with.
 add_executable(dirac_keep_test tests/test_keep.cpp)
 target_link_libraries(dirac_keep_test PRIVATE dirac_flags dirac_kernel)
-foreach(part barrier moving_barrier absorber pair_on_a_line well ring_current refusals)
+foreach(part barrier moving_barrier absorber pair_on_a_line well ring_current refusals step)
     add_test(NAME kernel_keep_${part} WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/written
         COMMAND dirac_keep_test ${CMAKE_CURRENT_SOURCE_DIR}/kernel/configs ${part})
 endforeach()

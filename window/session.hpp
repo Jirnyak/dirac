@@ -193,7 +193,7 @@ inline bool row(void* who, Setup& run, long step, double t, const double* value)
     const bool last = k.nrows + 1 == k.cap_rows;
     const bool frame = k.frames < k.cap_frames && (k.nrows % k.every == 0 || last) && step >= run.from;  // psi is that of this row
     if (frame) {
-        state_out(*run.core, k.film + k.frames * (k.frame_bytes / static_cast<long>(sizeof(cplx))));
+        state_out(*run.core, run.functions, k.film + k.frames * (k.frame_bytes / static_cast<long>(sizeof(cplx))));
         k.film_t[k.frames] = t;
     }
     std::lock_guard<std::mutex> hold(c.s->lock);
@@ -208,7 +208,7 @@ inline bool take_make(Take& t, double megabytes) {
     const Setup& s = *t.eye;
     t.columns = s.sees;
     t.cap_rows = (s.span > 0.0 ? s.rows : 0) + 1;
-    t.frame_bytes = state_out(*s.core, nullptr);
+    t.frame_bytes = state_out(*s.core, s.functions, nullptr);
     const long room = static_cast<long>(megabytes * 1048576.0 / static_cast<double>(t.frame_bytes));
     t.every = 1;
     while (room >= 3 && t.cap_rows / t.every + 2 > room) {
@@ -286,7 +286,7 @@ inline void runner_main(Session* sp) {
     }
 }
 
-inline void frame_in(const Take& t, long frame) { state_in(*t.eye->core, t.film + frame * (t.frame_bytes / static_cast<long>(sizeof(cplx)))); }
+inline void frame_in(const Take& t, long frame) { state_in(*t.eye->core, t.eye->functions, t.film + frame * (t.frame_bytes / static_cast<long>(sizeof(cplx)))); }
 // The questions over time that came later than the run: a number for every frame that has none yet.
 inline void late_take(Session& s, const View& v) {
     for (int k = 0; k < v.all; ++k) {

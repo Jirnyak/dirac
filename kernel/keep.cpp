@@ -19,7 +19,7 @@ const char* path_of(const Setup& s) {
 bool line_of(const Setup& s, int i, char out[kKeyLen + kBodyLen + 8]) {
     const Line& l = s.cfg.line[i];
     std::snprintf(out, kKeyLen + kBodyLen + 8, "%s = %s", l.key, l.body);
-    return !among("span rows dt series maps keep", l.key);
+    return !among("span rows dt threads series maps keep", l.key);
 }
 // The numbers of the laws, which may stand in files.
 unsigned long long laws_of(const Setup& s) {

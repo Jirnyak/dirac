@@ -19,6 +19,8 @@ struct Told {
     std::vector<cplx> psi;
     std::string why;
     bool done;
+    long from = -1;    // the step that it says is kept
+    std::string last;  // what it said last
     long stop_at;    // the step at which it is told to stop; -1: never
 };
 bool row(void* who, Setup& s, long step, double t, const double* value) {
@@ -29,13 +31,14 @@ bool row(void* who, Setup& s, long step, double t, const double* value) {
 }
 bool going(void* who, long step, long) { return static_cast<Told*>(who)->stop_at < 0 || step < static_cast<Told*>(who)->stop_at; }
 void say(void* who, const char* text) {
-    if (std::strncmp(text, "function", 8) == 0 && std::strstr(text, "claimed") == nullptr) {
+    static_cast<Told*>(who)->last = text;
+    if ((std::strncmp(text, "function", 8) == 0 && std::strstr(text, "claimed") == nullptr) || std::strncmp(text, "a step", 6) == 0 || std::strncmp(text, "the error", 9) == 0) {
         static_cast<Told*>(who)->said += std::string(text) + "\n";
     }
 }
 Told run(const std::string& file, const std::vector<std::string>& lines, long stop_at = -1) {
     static Config c;
-    Told w{{}, "", {}, "", false, stop_at};
+    Told w{{}, "", {}, "", false, -1, "", stop_at};
     char why[kWhyLen] = "";
     c = Config{};
     bool ok = config_read(c, file.c_str(), why);
@@ -49,8 +52,9 @@ Told run(const std::string& file, const std::vector<std::string>& lines, long st
     }
     w.done = setup_run(*s, {&w, row, going, say});
     w.why = s->why;
-    w.psi.resize(static_cast<std::size_t>(state_out(*s->core, nullptr)) / sizeof(cplx));
-    state_out(*s->core, w.psi.data());
+    w.from = s->from;
+    w.psi.resize(static_cast<std::size_t>(state_out(*s->core, 2 * s->functions, nullptr)) / sizeof(cplx));
+    state_out(*s->core, 2 * s->functions, w.psi.data());
     setup_free(s);
     return w;
 }
@@ -85,17 +89,26 @@ void test_problem(const std::string& file, const std::string& name, const std::v
     const std::vector<std::string> keep = {"keep = " + kept};
     const Told whole = run(file, lines);
     holds("the run by itself", whole.done, whole.why);
+    const Told unkept = run(file, lines, 37);
+    holds("stopped without a file for it: nothing is kept, and it says so", !unkept.done && unkept.from == -1 && unkept.last.find("nothing is kept") != std::string::npos, unkept.last);
 
     std::remove(kept.c_str());
     const Told first = run(file, with(lines, keep), 37);
     const long at = step_in(kept);
     const Told second = run(file, with(lines, keep), 125);
-    holds("kept where it was stopped, inside a row and at the end of one", at == 37 && step_in(kept) == 125, std::to_string(at) + " " + std::to_string(step_in(kept)));
+    holds("kept where it was stopped, inside a row and at the end of one", at == 37 && first.from == 37 && step_in(kept) == 125, std::to_string(at) + " " + std::to_string(step_in(kept)));
     const Told third = run(file, with(lines, keep));
     holds("told to stop at step 37, and it stops", !first.done && first.why.empty() && first.rows.size() < whole.rows.size(), first.why);
     holds("and at 125", !second.done && second.why.empty() && second.rows.size() < whole.rows.size(), second.why);
     holds("three parts are the whole, bit for bit", same_bits(third, whole), third.why);
     holds("over again, it tells what it told", same_bits(run(file, with(lines, keep)), whole));
+    holds("with three threads, bit for bit", same_bits(run(file, with(lines, {"threads = 3"})), whole));
+
+    // At once: in the program if there is one, and then there is nothing to go on with; else at the first row.
+    std::remove(kept.c_str());
+    const Told none = run(file, with(lines, keep), 0);
+    const bool nothing = none.last.find("nothing is kept") != std::string::npos;
+    holds("stopped at once, it says what the file has", !none.done && none.why.empty() && none.from == step_in(kept) && nothing == (none.from < 0), none.last);
 
     std::remove(kept.c_str());
     std::vector<std::string> half = lines;
@@ -108,6 +121,43 @@ void test_problem(const std::string& file, const std::string& name, const std::v
     const Told back = run(file, with(half, keep));
     holds("refused: a span shorter than the run", !back.done && back.rows.empty(), back.why);
     std::remove(kept.c_str());
+}
+
+// What the passport says of the step, against a run that resolves m c^2. A long step is of the second order: r is the ratio of the
+// two steps, and the error is the change over r^2 - 1. At a step that turns the phase of 2 m c^2 twice, where a step twice as
+// long is wrong by the same amount, it has to be seen as well.
+void test_step(const std::string& file) {
+    const std::vector<std::string> lines = {"n = 512", "span = 2", "rows = 2", "packet.x = -4", "see x = x1"};
+    static Config c;
+    char why[kWhyLen] = "";
+    c = Config{};
+    bool ok = config_read(c, file.c_str(), why);
+    for (const std::string& l : lines) ok = ok && config_line(c, l.c_str(), "", why);
+    Setup* const s = setup_make(c, nullptr, why);
+    std::size_t x = 0, energy = 0;
+    for (int k = 0; k < s->sees; ++k) {
+        x = std::strcmp(s->see[k].name, "x") == 0 ? static_cast<std::size_t>(k) + 2 : x;
+        energy = std::strcmp(s->see[k].name, "energy") == 0 ? static_cast<std::size_t>(k) + 2 : energy;
+    }
+    const std::size_t width = static_cast<std::size_t>(s->sees) + 2;
+    setup_free(s);
+    const Told fine = run(file, with(lines, {"dt = 0.00005", "threads = 4"}));
+    const struct {
+        const char *name, *dt, *word;
+        std::size_t at;
+        double least, most;  // of the error over what is said
+    } all[] = {{"<x>, a long step", "dt = 0.025", ", x ", x, 0.9 / 1.56, 1.1 / 1.56}, {"<H>, the phase turned twice", "dt = 0.000334560053", ", energy ", energy, 0.5, 1.5}};
+    for (const auto& q : all) {
+        const Told coarse = run(file, with(lines, {q.dt}));
+        double off = 0.0;
+        for (std::size_t r = 0; r + width <= fine.rows.size(); r += width) off = std::fmax(off, std::fabs(coarse.rows[r + q.at] - fine.rows[r + q.at]));
+        const std::size_t at = coarse.said.find(q.word);
+        const double said = at == std::string::npos ? 0.0 : std::strtod(coarse.said.c_str() + at + std::strlen(q.word), nullptr);
+        std::printf("     %s: off by %.3e, said is %.3e\n", q.name, off, said);
+        holds("the error of the step is what the passport lets expect", said > 0.0 && off / said > q.least && off / said < q.most);
+    }
+    const Told single = run(file, {"n = 256", "span = 0.01", "rows = 1", "dt = 0.01"});
+    holds("a row of one step: not known", single.done && single.said.find("not known") != std::string::npos, single.why);
 }
 
 void test_refusals(const std::string& file) {
@@ -158,6 +208,8 @@ int main(int argc, char** argv) {
     const std::string at = std::string(argv[1]) + "/", what = argv[2];
     if (what == "refusals") {
         test_refusals(at + "barrier.cfg");
+    } else if (what == "step") {
+        test_step(at + "barrier.cfg");
     } else {
         const struct {
             const char* name;

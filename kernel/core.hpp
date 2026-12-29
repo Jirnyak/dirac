@@ -6,7 +6,7 @@
 
 namespace kernel {
 
-constexpr int kMaxSet = 64;    // wave functions
+constexpr int kMaxSet = 128;   // wave functions
 constexpr int kMaxStage = 16;  // factors of one sort in a step
 
 // The order of the factors of a step, b_0 a_0 b_1 a_1 .. b_n: local factors b dt long, free factors a dt long.
@@ -22,6 +22,7 @@ struct Box {
     double L[kAxes];
     int p, set;
     double hbar;
+    int threads = 1;  // that do the work; no number that is computed depends on them
 };
 // nullptr with the reason in `why` if there can be no such run.
 Core* core_make(const Box& box, const char** why);
@@ -41,9 +42,9 @@ double law_at(const Law& l, double t);
 // divided by the spacing of the axes that are kept they are a density. No psi is written.
 constexpr int kKeep = -1, kSum = -2;
 bool look(Core& c, const Operator& O, int i, int j, double t, Space space, const int at[kAxes], double* out);
-// All psi as numbers; returned are their bytes, and nullptr asks for these alone. state_in puts them into another core of
-// the same box, or into this one.
-long state_out(const Core& c, cplx* psi);
-void state_in(Core& c, const cplx* psi);
+// The first `count` psi as numbers; returned are their bytes, and nullptr asks for these alone. state_in puts them into another
+// core of the same box, or into this one.
+long state_out(const Core& c, int count, cplx* psi);
+void state_in(Core& c, int count, const cplx* psi);
 
 }  // namespace kernel

@@ -3,6 +3,7 @@
 
 #include "functions/coulomb.hpp"
 #include "functions/dirac.hpp"
+#include "functions/free_on_a_line.hpp"
 #include "functions/gauss.hpp"
 #include "functions/helix.hpp"
 #include "functions/linear.hpp"
@@ -17,7 +18,7 @@
 
 namespace kernel {
 
-inline constexpr const Function* kFunctions[] = {&kCoulomb, &kDirac, &kFreeSolutions, &kGauss, &kHelix, &kLinear, &kRidge, &kRing,
+inline constexpr const Function* kFunctions[] = {&kCoulomb, &kDirac, &kFreeSolutions, &kFreeOnALine, &kGauss, &kHelix, &kLinear, &kRidge, &kRing,
                                                  &kSchroedinger, &kSchroedingerVelocity, &kSlab, &kSquare, &kUniform};
 inline constexpr const Program* kPrograms[] = {&kFilter, &kLevel};
 

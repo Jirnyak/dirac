@@ -9,7 +9,8 @@
 //   c = 137.035999177                       a number; complex: 2i, 1-0.5i; also inf
 //   ramp = 0:0 1:0.5 2:0.7                  a law of time, moments and values; or @file with two columns
 //   hill = gauss height=0.6 w=1.5 x=3       a function of the point r (functions/), put somewhere: parameters by name, the
-//                                           centre x, and on=ROW:NUMBER,.. its rows of the table
+//                                           centre x, and on=ROW:NUMBER,.. its rows of the table; of a function that gives
+//                                           several numbers a row for each, where they are to be others than its own
 //   electron = k dirac m=m c=c hbar=hbar    the same of the point k
 //   hill.height = 0.7                       one number of a function, or a law for it: hill.height = ramp
 //
@@ -45,6 +46,7 @@
 //   p, hbar, axes, n, L                     2^p components; the axes, their points (a power of two, or 1: off) and lengths
 //   span, rows, dt                          the time of the run, rows after the first, the step (the nearest that fits
 //                                           between two rows)
+//   threads                                 how many do the work, 1 without the line: the numbers are the same to the last bit
 //   step = 0.5 1 0.5                        the order of the factors, b a b ..: local and free parts of dt
 //   program NAME = level guess=-3 of=0      a program (programs/) that works on a function before the run
 //   series, maps                            files for what is seen: as numbers at every row, and point by point at the end
@@ -111,7 +113,7 @@ struct Setup {
     Core* core;
     Box box;
     int axes;
-    int functions;  // of the config; those of the programs come after them
+    int functions;  // of the config; as many more go beside them with a longer step, and lend their room to the programs before
     int words, parts, laws, sees, jobs;
     Word word[kMaxWords];
     Term part[kMaxParts];  // adjoints
@@ -124,7 +126,7 @@ struct Setup {
     int depth;
     const Word* basis;  // while a question is posed: what `basis` stands for, and whether the question has that word
     bool reads;
-    long from;  // the step at which `keep` has this run; -1: it begins
+    long from;  // the step at which the file of `keep` has this run; -1: it has none
     char note[kWhyLen], why[kWhyLen];
 };
 // nullptr with the reason in `why`. Notes for the reader go to `notes`, which may be nullptr.
@@ -144,7 +146,7 @@ struct Watch {
     void (*say)(void* who, const char* text);                                    // a line for the reader
 };
 // The programs, then the run with its rows, then the passport. False with the reason in s.why, an empty one if it was
-// told to stop.
+// told to stop: then s.from says what of it is kept, and so does the last line for the reader.
 bool setup_run(Setup& s, const Watch& w);
 // What is seen of the present state, point by point: densities, as a table with commas.
 bool maps_write(Setup& s, double t, std::FILE* f);

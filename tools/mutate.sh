@@ -11,6 +11,9 @@
 # of the suite against those of the tree as it is, and against themselves in
 # other units. What none of the three sees is a place nothing guards.
 #
+# A mutation of kernel/ goes to the gate of the kernel up to the first test
+# that turns red, which is printed; if there is none, to tools/against.sh.
+#
 # A check that is said to catch something is shown to catch it here; a new
 # check comes with the mutation it was written for.
 #
@@ -23,7 +26,6 @@ CORES=$(getconf _NPROCESSORS_ONLN 2> /dev/null || echo 4)
 JOBS=${JOBS:-$(( (CORES + 3) / 4 ))}
 LIST=$ROOT/tools/mutations.txt
 
-cmake --build "$ROOT/build" --target dirac_sim > /dev/null 2>&1 || { echo "mutate.sh: the tree does not build" >&2; exit 2; }
 mkdir -p "$OUT"
 
 # judge NAME: the copy with that mutation, built and put through the gate
@@ -34,7 +36,7 @@ judge() {
     script=$(printf '%s' "$line" | awk -F' @ ' '{ print $4 }')
     rm -rf "$d"
     mkdir -p "$d"
-    cp -R "$ROOT/src" "$ROOT/tests" "$ROOT/tools" "$ROOT/gui" "$ROOT/configs" "$ROOT/CMakeLists.txt" "$d/"
+    cp -R "$ROOT/src" "$ROOT/kernel" "$ROOT/window" "$ROOT/tests" "$ROOT/tools" "$ROOT/gui" "$ROOT/configs" "$ROOT/CMakeLists.txt" "$d/"
     sed -E "$script" "$ROOT/$file" > "$d/$file"
     if cmp -s "$d/$file" "$ROOT/$file"; then
         echo "no longer applies" > "$d/verdict"
@@ -44,6 +46,16 @@ judge() {
         echo "the build refuses it" > "$d/verdict"
         return
     fi
+    case $file in kernel/*)
+        ( cd "$d/build" && ctest -R '^kernel_' -j2 --stop-on-failure > "$d/ctest.log" 2>&1 )
+        red=$(sed -n 's/.*Test *#[0-9]*: \([a-z_0-9]*\) .*\*\*\*.*/\1/p' "$d/ctest.log" | head -1)
+        if [ -n "$red" ]; then
+            echo "gate: $red" > "$d/verdict"
+        else
+            echo "gate: nothing. against src/: $(BUILD=$d/build OUT=$d/against JOBS=2 sh "$d/tools/against.sh" | grep -c '^FAIL') runs over their limit" > "$d/verdict"
+        fi
+        return;;
+    esac
     ( cd "$d/build" && ctest > "$d/ctest.log" 2>&1 )
     red=$(grep -c '\*\*\*Failed\|\*\*\*Timeout\|\*\*\*Exception' "$d/ctest.log")
     if [ "$red" -gt 0 ]; then

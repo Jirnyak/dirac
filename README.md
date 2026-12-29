@@ -55,8 +55,9 @@ The simulator needs nothing but a C++17 compiler. The window is optional:
     ./build/dirac kernel/configs/barrier.cfg span=2 hill.height=0.7        # a line after a file wins over it
     ./build/dirac kernel/configs/barrier.cfg kernel/configs/schroedinger.cfg   # the same by the Schroedinger equation
     ./build/dirac kernel/configs/well.cfg axes=3                           # a plane problem in space
-    ./build/dirac kernel/configs/pair_on_a_line.cfg                        # two electrons on a line, exactly
+    ./build/dirac kernel/configs/pair_on_a_line.cfg                        # two electrons on a line, one function of both places
     ./build/dirac kernel/configs/helix_spin.cfg keep=helix.kept            # kept as it goes; stopped, it goes on by the same command
+    ./build/dirac kernel/configs/helix_spin.cfg threads=8                  # by eight threads, the same to the last bit
     ./build/dirac --help                                                   # the functions and programs there are
 
 A config is the equation in words: names for numbers and for functions of a point, and phrases made
@@ -65,7 +66,7 @@ coordinates, and the packet always names their basis: `free`, `standard`, `weyl`
 `see` is a question to the state; its answer is one number at every row, or a density over places or wave vectors.
 The language stands at the head of `kernel/shell.hpp`, the names of the Dirac equation in `kernel/configs/dirac.cfg`.
 What a run says of itself (norm, energy, the share at the seam of the box and on the shortest wave of
-the grid) goes to standard error.
+the grid, how far a longer step moves the answers) goes to standard error.
 
     ./build/dirac_window kernel/configs/barrier.cfg     # the window, built with -DDIRAC_GUI=ON: a panel is a question,
                                                         # the basis it is read in and over what it is asked

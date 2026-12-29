@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <complex>
 #include <cstdio>
+#include <vector>
 
 using namespace kernel;
 
@@ -250,6 +251,14 @@ void test_catch() {
             core_free(c);
         }
     }
+    // The levels of S stand at the very bound of the matrix, and an imaginary part of 1e-30 of it sends it to the series.
+    Core* c = make({{8}, {8}, 2, 1, 1.0});
+    need(pose(*c, term(2, kUniform, Uniform{150}, "30", 0, 0, 0, {1.0, 1e-30})));
+    const Term flip = term(2, kUniform, Uniform{1}, "10");
+    start(*c, 0, term(2, kUniform, Uniform{1}, "00 10"), nullptr);
+    if (!advance(*c, &f, 1, 0, 1.0, 1)) need(refusal(*c));
+    below("S = 150 by the series: < rho_1 > less cos(2 S)", measure(*c, op(flip), 0, 0, 0.0).re - std::cos(300.0), 1e-13);
+    core_free(c);
 }
 
 // ------------------------------------------------------------- the norm
@@ -282,12 +291,16 @@ void test_norm() {
     for (int lossy = 0; lossy < 2; ++lossy) {
         Core* c = make({{1, 1, 64}, {1, 1, 20}, 0, 1, 1.0});
         need(pose(*c, wave(0, kSquare, Square{{0, 0, 1.0 / (2.0 * 1836.15)}})));
-        if (lossy) need(pose(*c, term(0, kUniform, Uniform{1e-8}, "", 0, 0, 0, {0.0, -1.0})));
+        if (lossy) need(pose(*c, term(0, kUniform, Uniform{1.3e-8}, "", 0, 0, 0, {0.0, -1.0})));  // half a step of it is no number of 2^-53
         start(*c, 0, term(0, kGauss, still), nullptr);
-        drift(lossy ? "the same, losing 1e-8 (src/: +86 standard errors)" : "a heavy particle without spin, at rest", *c, lossy ? 1e-3 : 3e-7,
-              40000, lossy ? 2e-11 : 0.0);
+        drift(lossy ? "the same, losing 1.3e-8" : "a heavy particle without spin, at rest", *c, lossy ? 1e-3 : 3e-7, 40000, lossy ? 2.6e-11 : 0.0);
         core_free(c);
     }
+    Core* turning = make({{64}, {20}, 0, 1, 1.0});  // an angle n at step n would be undone, and every step round the same numbers
+    need(pose(*turning, term(0, kUniform, Uniform{1000}, "")));
+    start(*turning, 0, term(0, kGauss, bell(1, 1.5, kInf, kInf, 0, 0, 0)), nullptr);
+    drift("at rest in a field that turns it by one radian a step", *turning, 1e-3, 40000, 0.0);
+    core_free(turning);
     Core* two = make({{8, 8}, {20, 20}, 2, 1, 1.0});  // two particles on a line: two sets of rows
     const Linear one{{10, 0}}, other{{0, 10}};
     need(pose(*two, term(2, kLinear, one, "10", 0, 0, 0, kUnit, kK))), need(pose(*two, term(2, kLinear, other, "01", 0, 0, 0, kUnit, kK)));
@@ -651,7 +664,24 @@ void test_units() {
 }
 
 // Yoshida's table of order four has factors that go back in time, and its clocks leave the step.
+// The curve of a law goes through the four nearest numbers, two on either side: for t^4 it is off by the product of the
+// distances to the four that it took, for t^3 by nothing.
+void test_law() {
+    std::printf("the curve through the numbers of a law\n");
+    double t[9], cube[9], fourth[9], off[2] = {0.0, 0.0};
+    for (int i = 0; i < 9; ++i) t[i] = i + 0.1 * (i % 3), cube[i] = t[i] * t[i] * t[i], fourth[i] = cube[i] * t[i];
+    for (int i = 0; i < 8; ++i) {
+        const int a = i == 0 ? 0 : i == 7 ? 5 : i - 1;
+        const double at = t[i] + 0.3 * (t[i + 1] - t[i]), rest = (at - t[a]) * (at - t[a + 1]) * (at - t[a + 2]) * (at - t[a + 3]);
+        off[0] = std::fmax(off[0], std::fabs(law_at({0, 9, t, cube}, at) - at * at * at));
+        off[1] = std::fmax(off[1], std::fabs(at * at * at * at - law_at({0, 9, t, fourth}, at) - rest));
+    }
+    below("a cube, between all numbers", off[0], 1e-12);
+    below("a fourth power, less the product of the four distances", off[1], 1e-11);
+}
+
 void test_clocks() {
+    test_law();
     std::printf("a table whose clocks leave the step\n");
     const double w = 1 / (2 - std::cbrt(2.0)), v = 1 - 2 * w, dt = 0.01, out = (w - 1) * dt;
     const Table yoshida = {3, {w, v, w}, {w / 2, (w + v) / 2, (w + v) / 2, w / 2}};
@@ -714,6 +744,66 @@ void test_named() {
     core_free(c);
 }
 
+// Two particles on a line, a plane wave for each: the four free states are levels of the sum of the two, with the energies
+// +-E1 +-E2, E = sqrt(mc2^2 + q^2).
+void test_free() {
+    std::printf("the free solutions of one particle on a line, on the digits of either of two\n");
+    const double c0 = 7, mc2 = 20, k1 = 2 * kPi * 3 / 10, k2 = -2 * kPi * 5 / 12;
+    Core* c = make({{16, 32}, {10, 12}, 2, 1, 1.0});
+    const Term first = term(2, kLinear, Linear{{c0}}, "10", 0, 0, 0, kUnit, kK), second = term(2, kLinear, Linear{{0, c0}}, "01", 0, 0, 0, kUnit, kK);
+    const Term mass = term(2, kUniform, Uniform{mc2}, "30 03", 0, 0, 0, kUnit, kAny);
+    need(pose(*c, first)), need(pose(*c, second)), need(pose(*c, mass));
+    const Term free1 = term(2, kFreeOnALine, FreeOnALine{mc2, {c0}}, "00 20", 0, 0, 0, kUnit, kK);
+    const Term free2 = term(2, kFreeOnALine, FreeOnALine{mc2, {0, c0}}, "00 02", 0, 0, 0, kUnit, kK);
+    const double E1 = std::sqrt(mc2 * mc2 + c0 * c0 * k1 * k1), E2 = std::sqrt(mc2 * mc2 + c0 * c0 * k2 * k2);
+    const struct {
+        const char *row, *name;
+        double E;
+    } all[] = {{"00", "+ +", E1 + E2}, {"01", "+ -", E1 - E2}, {"10", "- +", E2 - E1}, {"11", "- -", -E1 - E2}};
+    for (const auto& s : all) {
+        const Term plane = term(2, kGauss, bell(1, kInf, kInf, kInf, k1, k2, 0), s.row);
+        const int zero = 0;
+        const cplx E{s.E, 0.0};
+        if (!apply(*c, 0, kZero, kUnit, {1, {{kUnit, 3, {&free1, &free2, &plane}}}}, kConstant, 0.0)) need(refusal(*c));
+        below(s.name, claim(*c, 0, 1, &zero, &kUnit, &E, 0.0), 1e-12);
+    }
+    Term t;
+    holds("a row for every number, no more and no less", term_make(t, 2, kK, kFreeOnALine, FreeOnALine{mc2, {c0}}, "00") != nullptr && term_make(t, 2, kK, kFreeOnALine, FreeOnALine{mc2, {c0}}, "00 20 02") != nullptr && term_make(t, 1, kK, kFreeOnALine, FreeOnALine{mc2, {c0}}) == nullptr);
+    core_free(c);
+}
+
+// The bits do not depend on the number of threads: the closed factor, the series with sixteen rows, one with a loss on some of
+// them, sums and maps.
+void test_threads() {
+    std::printf("one thread, three and eight\n");
+    std::vector<double> bits[3];
+    for (int k = 0; k < 3; ++k) {
+        Box box = {{16, 8, 32}, {8, 6, 12}, 2, 1, 1.0};
+        box.threads = k == 0 ? 1 : k == 1 ? 3 : 8;
+        Core* c = make(box);
+        need(pose(*c, wave(2, kDirac, Dirac{1, 5, 1})));
+        need(pose(*c, term(2, kGauss, bell(-0.7, 1, 1.2, 1.5, 0, 0, 0), "00 30 11 12 13 20 10 01 02 03 31 32 33 21 22 23", 0.4)));
+        need(pose(*c, term(2, kGauss, bell(0.3, 1, 1, 1, 0, 0, 0), "00 30", 0, 1, 0, {0.0, -1.0})));
+        start(*c, 0, term(2, kGauss, bell(1, 1, 1, 2, 0, 0.5, 1), "00 01"), nullptr);
+        go(*c, 0, 3e-3, 30);
+        const Operator H = hamiltonian(*c, 0);
+        const cplx E = measure(*c, H, 0, 0, 0.0), e{E.re, 0.0};
+        const int zero = 0, plane[kAxes] = {kKeep, kSum, kKeep, 0, 0, 0};
+        bits[k].assign(reinterpret_cast<double*>(c->psi), reinterpret_cast<double*>(c->psi + size(*c)));
+        bits[k].insert(bits[k].end(), {E.re, E.im, claim(*c, 0, 1, &zero, &kUnit, &e, 0.0)});
+        std::vector<double> map(16 * 32);
+        if (!look(*c, H, 0, 0, 0.0, kK, plane, map.data())) need(refusal(*c));
+        bits[k].insert(bits[k].end(), map.begin(), map.end());
+        core_free(c);
+    }
+    const auto same = [&](int k) { return bits[k].size() == bits[0].size() && std::memcmp(bits[k].data(), bits[0].data(), bits[0].size() * sizeof(double)) == 0; };
+    holds("psi, its energy, a claim and a map are the same to the last bit", same(1) && same(2));
+    const char* why = nullptr;
+    Box none = {{16, 8, 32}, {8, 6, 12}, 2, 1, 1.0};
+    none.threads = 0;
+    holds("no thread is no run", core_make(none, &why) == nullptr && why != nullptr);
+}
+
 void test_doors() {
     std::printf("the doors refuse what cannot be computed, with a reason, and nothing else\n");
     Core* c = make({{1, 1, 64}, {1, 1, 20}, 2, 2, 1.0});
@@ -736,6 +826,7 @@ void test_doors() {
     late.law[late.laws++] = {0, 2, when, what};
     need(pose(*c, late));
     holds("a law whose numbers end before the run does", advance(*c, &zero, 1, 0, 1e-3, 100) && !advance(*c, &zero, 1, 100, 1e-3, 1));
+    holds("the same law asked at a moment that it has, and at one that it has not", std::isfinite(measure(*c, op(late), 0, 0, 0.05).re) && !std::isfinite(measure(*c, op(late), 0, 0, 0.2).re));
     need(pose(*c, term(2, kGauss, bell(1, kInf, kInf, 0, 0, 0, 0), "00")));
     holds("a field that is no number: a width of zero", !advance(*c, &zero, 1, 0, 1e-3, 1) && refusal(*c) != nullptr);
     core_free(c);
@@ -749,6 +840,8 @@ void test_doors() {
     below("a level, hbar = 0.7: the residual", claim(*c, 0, 1, &zero, &kUnit, &e, 0.0), 1e-13);
     const cplx half{0.5, 0.0}, less{1.5, 0.0};
     below("the same with half the length", claim(*c, 0, 1, &zero, &half, &less, 0.0), 1e-13);
+    const cplx far{5.0, 0.0}, near_it{2.5, 0.0};
+    below("two away from the level, whatever the length: the residual less 2", std::fabs(claim(*c, 0, 1, &zero, &kUnit, &far, 0.0) - 2.0) + std::fabs(claim(*c, 0, 1, &zero, &half, &near_it, 0.0) - 2.0), 1e-13);
     const int one = 1;
     holds("a claim that is no state", !std::isfinite(claim(*c, 1, 1, &one, &kUnit, &e, 0.0)));
     const double E = measure(*c, hamiltonian(*c, 0), 0, 0, 0).re;
@@ -761,6 +854,10 @@ void test_doors() {
     need(pose(*c, twice));
     for (long n = 1; n < 1000; ++n) all = all && advance(*c, &zero, 1, n - 1, 0.1 / static_cast<double>(n), 1);
     holds("a law that ends with the run, whatever the number of steps", all);
+    Core* bad = make({{8}, {8}, 0, 1, 1.0});
+    bad->psi[3].re = NAN;
+    holds("a number that is none comes with a reason", !std::isfinite(measure(*bad, kOne, 0, 0, 0.0).re) && refusal(*bad) != nullptr);
+    core_free(bad);
     c->psi[70].re = NAN;
     holds("a wave function that is no number: a sum, a step, and the run is over", !apply(*c, 1, kUnit, kUnit, kOne, 0, 0.0) && !advance(*c, &zero, 1, 0, 1e-3, 1) && !apply(*c, 1, kZero, kUnit, kOne, 1, 0.0));
     core_free(c);
@@ -771,7 +868,7 @@ const struct {
     void (*run)();
 } kChecks[] = {{"factor", test_factor}, {"series", test_series}, {"catch", test_catch}, {"norm", test_norm}, {"barrier", test_barrier}, {"klein", test_klein}, {"well", test_well},
                {"parts", test_parts}, {"moving", test_moving}, {"turned", test_turned}, {"pair", test_pair}, {"order", test_order}, {"level", test_level}, {"chain", test_chain}, {"units", test_units}, {"clocks", test_clocks},
-               {"named", test_named}, {"doors", test_doors}};
+               {"named", test_named}, {"free", test_free}, {"threads", test_threads}, {"doors", test_doors}};
 
 }  // namespace
 

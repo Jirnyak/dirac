@@ -99,7 +99,7 @@ inline bool literal(const char* s, cplx& out) {
     return false;
 }
 
-inline constexpr char kNumbers[] = "axes p hbar span rows dt";                            // lines that are one number
+inline constexpr char kNumbers[] = "axes p hbar span rows dt threads";                            // lines that are one number
 inline constexpr char kLines[] = "n L bases step series maps keep H psi";                 // and those that are none
 inline constexpr char kNamed[] = "see program";                                      // words that a name follows
 inline constexpr char kTaken[] = "eps phi basis k use none inf nan i see program";  // no names

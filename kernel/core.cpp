@@ -22,6 +22,7 @@ struct Part {
 
 struct Core {
     Grid g;
+    Team* team;
     Fourier w;
     int p, set;
     double hbar;
@@ -223,9 +224,7 @@ void spinor_put(const Core& c, cplx* f, long i, const Spinor& z) {
     }
 }
 void transform_all(const Core& c, cplx* f, bool back) {
-    for (int a = 0; a < components(c); ++a) {
-        transform(c.g, c.w, f + a * c.g.N, back);
-    }
+    transform(*c.team, c.g, c.w, f, components(c), back);
 }
 
 // ------------------------------------------------------------- the two things done with a matrix at every point
@@ -247,42 +246,49 @@ bool factor(Core& c, cplx* f, const Moment& s, double dt, double angle) {
     const double tau = dt / c.hbar;
     Sets sets;
     const bool closed = sets_make(c.p, s.use, sets);
-    double reach = 0.0, grow = 0.0;  // of the matrix without its unit row, and of the part of it that is not hermitian
-    double nought = 0.0;
-    bool finite = true, wait = false;
-    loop(c.g.N, [&](long i) {
+    // What the blocks say: is a term no number, or psi; does one wait; the bound of the matrix without its unit row, and of the
+    // part of it that is not hermitian.
+    enum { kTerm, kPsi, kWait, kReach, kGrow, kSaid };
+    double said[kSaid], late[1];
+    most<kSaid>(*c.team, c.g.N, [&](long i, double* out) {
         Rows rows;
-        finite = rows_at(c, s, i, rows) && finite;
+        const bool finite = rows_at(c, s, i, rows);
         if (closed && real(s.use, rows)) {
             Spinor z;
             spinor_get(c, f, i, z);
-            finite = factor_closed(c.p, s.use, sets, rows, tau, angle, z) && finite;
+            const bool good = factor_closed(c.p, s.use, sets, rows, tau, angle, z);
             spinor_put(c, f, i, z);
-            nought += nothing(components(c), z);
+            out[kTerm] = finite && good ? out[kTerm] : 1.0;
+            out[kPsi] = nothing(components(c), z) == 0.0 ? out[kPsi] : 1.0;
             return;
         }
         Matrix m;
-        wait = true;
         matrix_of(c.p, s.use, 1, rows, m);
-        reach = std::fmax(reach, matrix_reach(c.p, m));
+        const double reach = matrix_reach(c.p, m);
+        out[kTerm] = finite && std::isfinite(reach * tau) ? out[kTerm] : 1.0;
+        out[kWait] = 1.0;
+        out[kReach] = std::fmax(out[kReach], reach);
         for (int e = 0; e < kBlock; ++e) {
             double sum = 0.0;
             for (int u = 1; u < s.use.n; ++u) {
                 sum += std::fabs(rows.im[s.use.row[u]][e]);
             }
-            grow = std::fmax(grow, sum);
+            out[kGrow] = std::fmax(out[kGrow], sum);
         }
-    });
-    if (!finite || !std::isfinite(reach * tau)) {
+    }, said);
+    if (said[kTerm] > 0.0) {
         return refuse(c, "a term is not a number at some point");
+    }
+    if (said[kWait] == 0.0) {
+        return said[kPsi] == 0.0 || refuse(c, kNone);
     }
     // Where the matrix is not hermitian the terms of the series grow as e^{sqrt(reach grow) tau} before they cancel: the
     // factor is cut so that they do not.
-    const double parts = 1.0 + std::floor(std::sqrt(reach * grow) * std::fabs(tau)), piece = tau / parts;
-    if (wait && (!(parts < 0x1p31) || !series_make(c.series, reach * std::fabs(piece)))) {
+    const double reach = said[kReach], parts = 1.0 + std::floor(std::sqrt(reach * said[kGrow]) * std::fabs(tau)), piece = tau / parts;
+    if (!(parts < 0x1p31) || !series_make(c.series, reach * std::fabs(piece))) {
         return refuse(c, "out of memory: the step is too long for the energies of this run");
     }
-    loop(wait ? c.g.N : 0, [&](long i) {
+    most<1>(*c.team, c.g.N, [&](long i, double* out) {
         Rows rows;
         Spinor z;
         rows_at(c, s, i, rows);
@@ -294,22 +300,22 @@ bool factor(Core& c, cplx* f, const Moment& s, double dt, double angle) {
             factor_block(c.p, s.use, rows, c.series, piece, q == 0.0 ? angle : 0.0, z);
         }
         spinor_put(c, f, i, z);
-        nought += nothing(components(c), z);
-    });
-    return nought == 0.0 || refuse(c, kNone);
+        out[0] = nothing(components(c), z) == 0.0 ? out[0] : 1.0;
+    }, late);
+    return (said[kPsi] == 0.0 && late[0] == 0.0) || refuse(c, kNone);
 }
 
 // f <- M f.
 bool multiply(Core& c, cplx* f, const Term& term, double t) {
     Moment s;
     const Part part = {term.space, {1.0, 0.0}, 1, {term}}, *const list = &part;
-    bool finite = true;
+    double none[1];
     moment_make(c, s, 1, &list, t);
-    loop(c.g.N, [&](long i) {
+    most<1>(*c.team, c.g.N, [&](long i, double* out) {
         Rows rows;
         Matrix m;
         Spinor z, y{};
-        finite = rows_at(c, s, i, rows) && finite;
+        out[0] = rows_at(c, s, i, rows) ? out[0] : 1.0;
         matrix_of(c.p, s.use, 0, rows, m);
         spinor_get(c, f, i, z);
         for (int q = 0; q < m.n; ++q) {
@@ -322,8 +328,8 @@ bool multiply(Core& c, cplx* f, const Term& term, double t) {
             }
         }
         spinor_put(c, f, i, y);
-    });
-    return finite || refuse(c, "a term is not a number at some point");
+    }, none);
+    return none[0] == 0.0 || refuse(c, "a term is not a number at some point");
 }
 
 bool usable(Core& c, const Term& term, double t) {
@@ -334,14 +340,21 @@ bool usable(Core& c, const Term& term, double t) {
     return why == nullptr || refuse(c, why);
 }
 
+// to <- psi_j, or the constant.
+void copy(Core& c, cplx* to, int j) {
+    const cplx* const from = j != kConstant ? function(c, j) : nullptr;
+    loop(*c.team, size(c), [&](long i) {
+        for (int e = 0; e < kBlock; ++e) {
+            to[i + e] = from != nullptr ? from[i + e] : cplx{i < c.g.N ? 1.0 : 0.0, 0.0};
+        }
+    });
+}
+
 // work <- work + by O psi_j.
 bool add_operator(Core& c, cplx by, const Operator& O, int j, double t) {
-    const long n = size(c);
     for (int q = 0; q < O.n; ++q) {
         const Product& s = O.s[q];
-        for (long i = 0; i < n; ++i) {
-            c.more[i] = j != kConstant ? function(c, j)[i] : cplx{i < c.g.N ? 1.0 : 0.0, 0.0};
-        }
+        copy(c, c.more, j);
         Space now = kR;
         for (int k = s.n - 1; k >= 0; --k) {
             if (!usable(c, *s.f[k], t)) {
@@ -359,9 +372,11 @@ bool add_operator(Core& c, cplx by, const Operator& O, int j, double t) {
             transform_all(c, c.more, true);
         }
         const cplx z = by * s.by;
-        for (long i = 0; i < n; ++i) {
-            c.work[i] = c.work[i] + z * c.more[i];
-        }
+        loop(*c.team, size(c), [&](long i) {
+            for (int e = 0; e < kBlock; ++e) {
+                c.work[i + e] = c.work[i + e] + z * c.more[i + e];
+            }
+        });
     }
     return true;
 }
@@ -370,7 +385,7 @@ cplx overlap(const Core& c, const cplx* f, const cplx* g) {
     cplx all{0.0, 0.0};
     for (int a = 0; a < components(c); ++a, f += c.g.N, g += c.g.N) {
         double part[2] = {};
-        sum<2>(0, c.g.N, [&](long i, double out[2]) {
+        sum<2>(*c.team, c.g.N, [&](long i, double out[2]) {
             for (int e = 0; e < kBlock; ++e) {
                 const cplx z = conj(f[i + e]) * g[i + e];
                 out[0] += z.re;
@@ -382,7 +397,9 @@ cplx overlap(const Core& c, const cplx* f, const cplx* g) {
     return c.g.dV * all;
 }
 
-void clear(Core& c) { std::memset(c.work, 0, static_cast<std::size_t>(size(c)) * sizeof(cplx)); }
+void clear(Core& c) {
+    loop(*c.team, size(c), [&](long i) { std::memset(c.work + i, 0, kBlock * sizeof(cplx)); });
+}
 
 bool there(Core& c, int n, bool read_only) {
     if (c.over) {
@@ -393,10 +410,11 @@ bool there(Core& c, int n, bool read_only) {
 
 // Function i as it stands on the left; the constant is written into c.more, which no operator is using by then.
 const cplx* left(Core& c, int i) {
-    for (long q = 0; i == kConstant && q < size(c); ++q) {
-        c.more[q] = {q < c.g.N ? 1.0 : 0.0, 0.0};
+    if (i != kConstant) {
+        return function(c, i);
     }
-    return i == kConstant ? c.more : function(c, i);
+    copy(c, c.more, i);
+    return c.more;
 }
 
 }  // namespace
@@ -409,10 +427,7 @@ const char* term_make(Term& t, int p, Space space, const Function& f, const doub
     t.space = space;
     t.p = p;
     std::memcpy(t.par, par, static_cast<std::size_t>(words(f.par)) * sizeof(double));
-    if (f.rows[0] != '\0' && on[0] != '\0') {
-        return "this function names its rows itself";
-    }
-    const char* s = f.rows[0] != '\0' ? f.rows : on;
+    const char* s = on[0] != '\0' ? on : f.rows;
     do {  // for p = 0 the one row is the empty string
         s += *s == ' ' ? 1 : 0;
         const int a = row_number(s, p);
@@ -423,11 +438,12 @@ const char* term_make(Term& t, int p, Space space, const Function& f, const doub
         t.on[t.rows++] = {1.0, 0.0};
         s += p;
     } while (*s != '\0');
-    return nullptr;
+    return f.rows[0] == '\0' || t.rows == words(f.rows) ? nullptr : "a row is wanted for every number that the function gives";
 }
 
 void core_free(Core* c) {
     if (c != nullptr) {
+        team_free(c->team);
         fourier_free(c->w);
         series_free(c->series);
         std::free(c->psi);
@@ -440,10 +456,13 @@ Core* core_make(const Box& box, const char** why) {
     Grid g;
     *why = grid_make(g, box.n, box.L);
     if (*why == nullptr && (box.p < 0 || box.p > kMaxP || box.set < 1 || box.set > kMaxSet || !(box.hbar > 0.0) || !std::isfinite(box.hbar))) {
-        *why = "a run has 1 to 64 functions of 2^p components, p from 0 to 4, and hbar above zero";
+        *why = "a run has 1 to 128 functions of 2^p components, p from 0 to 4, and hbar above zero";
     }
     if (*why == nullptr && static_cast<double>(g.N) * (box.set + 2) * (1 << box.p) * sizeof(cplx) > 0x1p63) {
         *why = "out of memory";
+    }
+    if (*why == nullptr && (box.threads < 1 || box.threads > kMaxThreads)) {
+        *why = "a run has 1 to 256 threads";
     }
     if (*why != nullptr) {
         return nullptr;
@@ -458,12 +477,13 @@ Core* core_make(const Box& box, const char** why) {
         const std::size_t one = static_cast<std::size_t>(size(*c)) * sizeof(cplx);
         c->psi = static_cast<cplx*>(take(static_cast<std::size_t>(box.set) * one));
         c->work = static_cast<cplx*>(take(2 * one));
-        if (c->psi != nullptr && c->work != nullptr && fourier_make(c->w, g)) {
+        c->team = team_make(box.threads);
+        if (c->psi != nullptr && c->work != nullptr && c->team != nullptr && fourier_make(c->w, g)) {
             c->more = c->work + size(*c);
             return c;
         }
     }
-    *why = "out of memory";
+    *why = c != nullptr && c->team == nullptr ? "so many threads cannot be had" : "out of memory";
     core_free(c);
     return nullptr;
 }
@@ -597,12 +617,16 @@ bool apply(Core& c, int i, cplx a, cplx b, const Operator& O, int j, double t) {
         return false;
     }
     cplx* const f = function(c, i);
-    double nought = 0.0;
-    for (long q = 0; q < size(c); ++q) {
-        f[q] = (a.re == 0.0 && a.im == 0.0 ? cplx{0.0, 0.0} : a * f[q]) + c.work[q];
-        nought += 0.0 * f[q].re + 0.0 * f[q].im;
-    }
-    return nought == 0.0 || refuse(c, kNone);
+    double none[1];
+    most<1>(*c.team, size(c), [&](long q, double* out) {
+        double nought = 0.0;
+        for (int e = 0; e < kBlock; ++e) {
+            f[q + e] = (a.re == 0.0 && a.im == 0.0 ? cplx{0.0, 0.0} : a * f[q + e]) + c.work[q + e];
+            nought += 0.0 * f[q + e].re + 0.0 * f[q + e].im;
+        }
+        out[0] = nought == 0.0 ? out[0] : 1.0;
+    }, none);
+    return none[0] == 0.0 || refuse(c, kNone);
 }
 
 cplx measure(Core& c, const Operator& O, int i, int j, double t) {
@@ -665,14 +689,14 @@ bool look(Core& c, const Operator& O, int i, int j, double t, Space space, const
     return true;
 }
 
-long state_out(const Core& c, cplx* psi) {
-    const std::size_t all = static_cast<std::size_t>(c.set) * static_cast<std::size_t>(size(c)) * sizeof(cplx);
+long state_out(const Core& c, int count, cplx* psi) {
+    const std::size_t all = static_cast<std::size_t>(count) * static_cast<std::size_t>(size(c)) * sizeof(cplx);
     if (psi != nullptr) {
         std::memcpy(psi, c.psi, all);
     }
     return static_cast<long>(all);
 }
-void state_in(Core& c, const cplx* psi) { std::memcpy(c.psi, psi, static_cast<std::size_t>(state_out(c, nullptr))); }
+void state_in(Core& c, int count, const cplx* psi) { std::memcpy(c.psi, psi, static_cast<std::size_t>(state_out(c, count, nullptr))); }
 
 double law_at(const Law& l, double t) {
     int lo = 0, hi = l.n - 1;

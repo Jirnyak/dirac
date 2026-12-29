@@ -119,9 +119,6 @@ int table_make(Setup& s, const char* about, const char* body) {
 // on=S or on=30, on=V,Bx:0.5i, on=P:c:2: rows by their digits or by a name that stands for a matrix, times numbers.
 bool rows_of(Setup& s, const char* about, const char* text, Term& t) {
     char one[kBodyLen], part[kBodyLen];
-    if (t.f->rows[0] != '\0') {
-        return wrong(s, about, "this function names its rows itself");
-    }
     t.rows = 0;
     for (const char* q = text; (q = piece(q, ",", one)) != nullptr;) {
         const char* r = piece(one, ":", part);
@@ -158,7 +155,7 @@ bool rows_of(Setup& s, const char* about, const char* text, Term& t) {
             t.on[t.rows++] = w != nullptr ? by * (w->term.on[k] * matrix[w->term.f->rows[0] == '\0' ? 0 : k][0]) : by;
         }
     }
-    return t.rows > 0 || wrong(s, about, "no row is named after on=");
+    return (t.f->rows[0] == '\0' ? t.rows > 0 : t.rows == words(t.f->rows)) || wrong(s, about, "a row is wanted for every number that the function gives: on=", text);
 }
 
 // Is this the name of a number that every axis has, "w" of the list ".. w*=inf .."?
@@ -282,7 +279,7 @@ bool point_of(Setup& s, const char* name, const char* body, Term& t) {
     const Space space = of_k ? kK : f->everywhere ? kAny : kR;
     const char* const why = term_make(t, s.box.p, space, *f, static_cast<const double*>(par), f->rows[0] != '\0' ? "" : unit);
     if (why != nullptr) {
-        return wrong(s, name, why);
+        t.rows = 0;  // its own rows are those of another p: the line has to name others
     }
     Term place = t;
     if (!pars_of(s, name, f->par, rest, par, [&](const char* key, const char* text) { return term_set(s, name, place, key, text); })) {
@@ -297,7 +294,7 @@ bool point_of(Setup& s, const char* name, const char* body, Term& t) {
             return false;
         }
     }
-    return true;
+    return t.rows > 0 || wrong(s, name, why);
 }
 
 const Word* word_of(Setup& s, const char* name) {
@@ -660,6 +657,11 @@ bool box_of(Setup& s) {
         return false;
     }
     s.box = Box{{}, {}, static_cast<int>(n), 1, hbar};
+    double threads = 1.0;
+    if (!line_number(s, "threads", 1.0, threads) || !whole(s, "threads", threads, 1, 1 << 30, n)) {
+        return false;
+    }
+    s.box.threads = static_cast<int>(n);
     const char* const key[2] = {"n", "L"};
     for (int k = 0; k < 2; ++k) {
         if (!vector_of(s, key[k], v[k], kAxes, count)) {
@@ -742,6 +744,9 @@ bool equation_of(Setup& s) {
                 done[m] = true;
             }
         }
+        for (int m = 0; m < count; ++m) {  // the same function with a longer step
+            which[count + m] = s.functions + which[m];
+        }
         Operator O;
         if (!operator_of(s, l->key, l->body, -1, O)) {
             return false;
@@ -752,7 +757,7 @@ bool equation_of(Setup& s) {
             if (p.by.re == 0.0 && p.by.im == 0.0) {
                 continue;
             }
-            const char* const why = pose(*s.core, p, count, which);
+            const char* const why = pose(*s.core, p, 2 * count, which);
             if (why != nullptr) {
                 return wrong(s, l->key, why);
             }
@@ -952,7 +957,7 @@ Setup* setup_make(const Config& c, std::FILE* notes, char why[kWhyLen]) {
         }
     }
     ok = ok && box_of(*s) && time_of(*s) && jobs_of(*s);
-    int own = 0;
+    int own = s->functions;
     for (int k = 0; k < s->jobs; ++k) {
         own = s->job[k].program->own > own ? s->job[k].program->own : own;
     }

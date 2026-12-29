@@ -165,13 +165,15 @@ it refuses, with a reason, only what cannot be computed, a value that is not a n
 among it.
 
 Below them stand the doors of the machine, the only code that knows on what it runs
-*(built for one thread, without cuts and copies)*:
+*(built for the threads of one machine, `threads = 8`, without cuts and copies; a sum along
+kept axes is still a loop of the core)*:
 
     take(bytes per point)              memory
     loop(space, planes, n, f)          f writes at its own point only; space is r or k
-    sum(space, n, M, op, axes, f, out) M numbers at once, added or the largest; the axes named are kept
-                                       (lines, maps); a tree over rows and planes, so the bits do not
-                                       depend on how the grid is cut
+    sum(space, n, M, axes, f, out)     M numbers at once; the axes named are kept (lines, maps); a tree
+                                       over rows and planes, so the bits do not depend on how the
+                                       grid is cut
+    most(space, n, M, f, out)          the loop, and of M numbers that every point says the largest
     transform(field, n, direction)
     copy(to, from)                     card, host, another part, file
 
@@ -241,7 +243,8 @@ number of the step.
 
 One module is one file and one line of a list. x is the displacement from
 the centre of the term, in r the shortest way round the box, in k the plain
-difference. The author writes it for one point; the core calls it for a block of them. A narrow
+difference. The author writes it for one point; the core calls it for a block of them. A function that gives several
+numbers has a row for each, and a line may name others one for one: the same basis for either of two particles. A narrow
 optimisation is a second body of a door, chosen by the rows in use and never by
 the name of an equation; it is admitted when it agrees with the first body, which
 stays as the reference. What nobody asked is not computed.
@@ -278,7 +281,11 @@ Printed by every run, computed and not declared: the weight on the shortest wave
 grid and at the seam of the box (signs, not proofs, that the grid is fine enough and the
 box large enough); the change of norm and energy; how far a law lies from the curve through
 every second of its numbers; the fingerprint of modules and config; for every program the
-residual of what it claims. *(built)* With rung 6 the bound of A5, or its estimate; with rung 7
+residual of what it claims; how far the answers lie from those of the same problem with a longer step,
+which goes beside the run. *(built)* That is a sign of the error and no bound. The step is longer
+by the golden ratio and not by two: at a step that turns the phase of 2 m c^2 a whole number of times
+a step twice as long is wrong by the same amount *(measured: 6.5e-4 in an energy, where a step twice as long
+lets expect 5e-11 and this one 6.5e-4)*. With rung 6 the bound of A5, or its estimate; with rung 7
 the share of self-action and the density in the fullest cell (a force at a point depends on
 the spacing there).
 

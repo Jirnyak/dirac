@@ -78,7 +78,7 @@ int main(int argc, char** argv) {
     }
     if (!setup_run(*s, watch) || (maps != nullptr && !maps_write(*s, s->span, maps))) {
         std::fflush(stdout);
-        stop(s->why[0] != '\0' ? s->why : "told to stop; the run is kept, and the same command goes on with it");
+        stop(s->why[0] != '\0' ? s->why : "the run is not at its end");
     }
     if ((series != nullptr && std::fclose(series) != 0) || (maps != nullptr && std::fclose(maps) != 0) || std::fflush(stdout) != 0) {
         stop("the output could not be written");
