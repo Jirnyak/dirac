@@ -260,7 +260,7 @@ void test_numbers(const std::string& at) {
             body.push_back(text(y) + " , " + text(x) + ",7," + text(-2.0 * std::exp(0.0 - u * u / (2.0 * 1.5 * 1.5) - v * v / (2.0 * 1.5 * 1.5))));
         }
     write("numbers.well", "x2, x1, other, the well", body, 77);
-    const std::vector<std::string> plane = {"n = 32 16", "L = 16 12", "span = 0.05", "rows = 2", "dt = 0.005"};
+    const std::vector<std::string> plane = {"n = 32 16", "L = 16 12", "packet = gauss w=2 k=1,0 x=-4,0", "span = 0.05", "rows = 2", "dt = 0.005"};
     const Told formula = run(at + "well.cfg", with(plane, {"well = gauss height=-2 w=1.5 x=1,-2 on=S,B1"}));
     const Told given = run(at + "well.cfg", with(plane, {"well = @numbers.well column=the_well on=S,B1"}));
     holds("a well in a plane, on two rows of the table", same_bits(given, formula), formula.why + given.why);
@@ -408,9 +408,9 @@ int main(int argc, char** argv) {
         } all[] = {{"barrier", {"n = 256", "span = 0.2", "rows = 8", "dt = 0.001"}},  // rows of 0.025, no number of bits
                    {"moving_barrier", {"n = 256", "span = 2", "rows = 8", "dt = 0.01"}},
                    {"absorber", {"n = 256", "span = 2", "rows = 8", "dt = 0.01"}},
-                   {"pair_on_a_line", {"n = 32", "span = 0.4", "rows = 8", "dt = 0.002"}},
-                   {"well", {"n = 32", "span = 0.2", "rows = 8", "dt = 0.001"}},
-                   {"ring_current", {"n = 32", "span = 0.2", "rows = 8", "dt = 0.001"}}};  // a program works before it
+                   {"pair_on_a_line", {"n = 32", "span = 40", "rows = 8", "dt = 0.2"}},
+                   {"well", {"n = 32", "span = 20", "rows = 8", "dt = 0.1"}},
+                   {"ring_current", {"n = 32", "span = 20", "rows = 8", "dt = 0.1"}}};  // a program works before it
         bool found = false;
         for (const auto& p : all) {
             if (what == p.name) {

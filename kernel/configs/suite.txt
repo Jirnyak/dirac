@@ -7,7 +7,8 @@
 # four times as large (free, moving, klein, well, the two moving fields, the tube, the run without mass) the
 # same runs agree to 5e-13 or better, the filtered ring to 2e-10. The reasons:
 # The problems on a line lie along the third axis there, as in src/, and a packet begins in the basis energy, as there; the
-# configs themselves begin in standard.
+# configs themselves begin in standard. src/ has its problems in atomic units or at c = 10. Where a config has them in hbar = m =
+# c = 1 its numbers are given here as they stand there: energies near one, so that the limits judge them too.
 #   rounding   the two programs do the same and round differently
 #   wave       the shortest wave of the grid has its own energy here, and none in src/; the grid is coarse enough to hold it
 #   seam       a mean position or width: src/ takes it the shortest way round from the packet and halves the cell opposite to
@@ -19,24 +20,24 @@ barrier_at_the_step_of_the_rule | barrier.cfg; psi = energy packet column; axes=
 barrier_schroedinger | barrier.cfg; axes=3; n = 1 1 1024; schroedinger.cfg; D = slab w=0.15 len=37 n3=1 x3=21.5; detector.cfg; span=2; rows=20 | 1e-9 | rounding
 square | square.cfg; psi = energy packet column; axes=3; n = 1 1 1024; span=2; rows=20 | 1e-9 | rounding
 square_schroedinger | square.cfg; axes=3; n = 1 1 1024; schroedinger.cfg; span=2; rows=20 | 1e-9 | rounding
-fast | fast.cfg; psi = energy packet column; axes=3; n = 1 1 1024 | 1e-9 | rounding
-fast_schroedinger | fast.cfg; axes=3; n = 1 1 1024; schroedinger.cfg | 1e-9 | rounding
-fast_barrier | fast_barrier.cfg; psi = energy packet column; axes=3; n = 1 1 4096 | 1e-9 | rounding
-klein | klein.cfg; psi = energy packet column; axes=3; n = 1 1 8192; span=0.01; rows=20 | 1e-7 | wave
-wall | wall.cfg; psi = energy packet column; axes=3; n = 1 1 8192; span=0.01; rows=20 | 1e-9 | wave
+fast | fast.cfg; c=137.035999177; L=4; packet = gauss w=0.07071067811865475 k=c x=-1; span=0.012; rows=60; psi = energy packet column; axes=3; n = 1 1 1024 | 1e-9 | rounding
+fast_schroedinger | fast.cfg; c=137.035999177; L=4; packet = gauss w=0.07071067811865475 k=c x=-1; span=0.012; rows=60; axes=3; n = 1 1 1024; schroedinger.cfg | 1e-9 | rounding
+fast_barrier | fast_barrier.cfg; c=137.035999177; L=16; packet = gauss w=0.28284271247461906 k=c x=-3; hill.height=8600; hill.w=0.2; D.w=0.05; D.len=6.9; D.x=4.45; span=0.06; rows=60; psi = energy packet column; axes=3; n = 1 1 4096 | 1e-9 | rounding
+klein | klein.cfg; c=137.035999177; L=8; packet = gauss w=0.28284271247461906 k=c x=-1.5; hill.height=60000; hill.w=0.002; hill.len=3.5; hill.x=1.75; D.w=0.002; D.len=3.5; D.x=1.75; psi = energy packet column; axes=3; n = 1 1 8192; span=0.01; rows=20 | 1e-7 | wave
+wall | wall.cfg; c=137.035999177; L=8; packet = gauss w=0.28284271247461906 k=c x=-1.5; hill.height=60000; hill.w=0.002; hill.len=3.5; hill.x=1.75; D.w=0.002; D.len=3.5; D.x=1.75; psi = energy packet column; axes=3; n = 1 1 8192; span=0.01; rows=20 | 1e-9 | wave
 absorber | absorber.cfg; psi = energy packet column; axes=3; n = 1 1 1024; span=12; rows=24 | 1e-7 | seam
 absorber_schroedinger | absorber.cfg; axes=3; n = 1 1 1024; schroedinger.cfg; span=12; rows=24 | 1e-7 | seam
 moving_barrier | moving_barrier.cfg; axes=3; n = 1 1 1024; schroedinger.cfg; span=12; rows=60 | 5e-9 | seam
 moving_barrier_dirac | moving_barrier.cfg; psi = energy packet column; axes=3; n = 1 1 1024; span=1; rows=10 | 1e-9 | rounding
 two_packets | two_packets.cfg; psi = energy right column + energy left column; axes=3; n = 1 1 1024 | 1e-9 | rounding
 zitterbewegung | zitterbewegung.cfg; axes=3; n = 1 1 1024 | 1e-9 | rounding
-well | well.cfg; psi = energy packet column | 1e-3 | wave, seam
-well_spin_in_the_plane | well.cfg; psi = energy packet column; column = 1 1 0 0 | 1e-3 | wave, seam
-flyby | flyby.cfg; psi = energy packet column; span=0.6; rows=6 | 1e-5 | wave, seam
-ring_core | ring_core.cfg; psi = energy packet column; span=0.2; rows=20 | 1e-9 | rounding
-ring_current | ring_current.cfg; psi = energy packet column; program still = filter tau=1.5 passes=2 dt=DT | 1e-9 | rounding
-helix_spin | helix_spin.cfg; psi = energy packet column; span=0.4; rows=4 | 2e-7 | wave, seam
-ring_in_a_well_filtered | ring_current.cfg; psi = energy packet column; n = 32; c=5; packet.w = 0.5656854249492381; program still = filter tau=0.5 passes=1 dt=DT; D = slab w=1 len=4 n1=1 x1=4; detector.cfg; span=0.05; rows=2 | 1e-3 | wave, seam
+well | well.cfg; c=10; L=32; packet = gauss w=2.1213203435596424 k=2,0 x=-6,0; well = gauss height=-0.1 w=1.5; D = slab w=1 len=5 n=0,1 x=0,5.5; span=6; rows=60; psi = energy packet column | 1e-3 | wave, seam
+well_spin_in_the_plane | well.cfg; c=10; L=32; packet = gauss w=2.1213203435596424 k=2,0 x=-6,0; well = gauss height=-0.1 w=1.5; D = slab w=1 len=5 n=0,1 x=0,5.5; span=6; rows=60; psi = energy packet column; column = 1 1 0 0 | 1e-3 | wave, seam
+flyby | flyby.cfg; c=10; L=32; packet = gauss w=2.1213203435596424 k=3,0 x=-8,0; well = gauss height=-36 w=0.5; D = slab w=0.25 len=10 n=0,1 x=0,10; psi = energy packet column; span=0.6; rows=6 | 1e-5 | wave, seam
+ring_core | ring_core.cfg; c=10; L=16; packet = ring w=0.848528137423857 M=1; core = coulomb Z=2 a=0.2; psi = energy packet column; span=0.2; rows=20 | 1e-9 | rounding
+ring_current | ring_current.cfg; c=10; L=16; packet = ring w=0.5773502691896258 M=1; well = gauss height=-9 w=1; psi = energy packet column; program still = filter tau=1.5 passes=2 dt=DT; span=2; rows=40 | 1e-9 | rounding
+helix_spin | helix_spin.cfg; c=10; L=16 16 32; packet = gauss w=0.848528137423857,1.4142135623730951,1.4142135623730951 k=0,0.617668,0.786439 x=2,0,0; channel = helix height=-4 w=1.5 R=2 pitch=16 La=16 Lb=16; psi = energy packet column; span=0.4; rows=4 | 2e-7 | wave, seam
+ring_in_a_well_filtered | ring_current.cfg; c=10; L=16; packet = ring w=0.5773502691896258 M=1; well = gauss height=-9 w=1; psi = energy packet column; n = 32; c=5; packet.w = 0.5656854249492381; program still = filter tau=0.5 passes=1 dt=DT; D = slab w=1 len=4 n1=1 x1=4; detector.cfg; span=0.05; rows=2 | 1e-3 | wave, seam
 well_schroedinger_2d | dirac.cfg; orbital.cfg; schroedinger.cfg; n = 32 32 1; L = 16 16 1; packet = gauss w=2.1213203435596424 k1=1; column = 1 i 0 0; well = gauss height=-9 w=1; psi = standard packet column; H = kinetic + well; D = slab w=1 len=4 n1=1 x1=4; detector.cfg; span=0.05; rows=2 | 2e-6 | wave, seam
 four_amplitudes | dirac.cfg; c=10; n = 1 1 64; L = 1 1 40; packet = gauss w3=2.1213203435596424; column = 1 -0.5i 0.25+0.5i 0; hill = gauss w3=1; psi = standard packet column; H = kinetic + hill; span=0.1; rows=2 | 1e-9 | wave
 scalar_that_moves_and_absorber | dirac.cfg; LINE; hill = gauss height=2 w3=1 on=S; hill.x3 = 0:3 0.2:2.8; edge = slab w=2 len=6 n3=1 x3=20; H = kinetic + hill - i edge; span=0.2; rows=2 | 1e-7 | wave, seam
