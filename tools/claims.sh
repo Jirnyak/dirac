@@ -22,7 +22,7 @@ for name; do
     numbers)  # fields that a file gives, one of them on two rows
         "$DIRAC" "$F/barrier.cfg" n=256 packet.x=0 span=0 maps=claim.maps series=/dev/null 2> /dev/null || end=2
         run "$F/barrier.cfg" "$@" "hill.height = none" "hill = @claim.maps column=hill,density on=V:-1,B1:0.3" ;;
-    plane) run "$F/free.cfg" "packet = gauss k=0.5497787143782138" "$early" ;;  # a level but for rounding: seven waves in the box
+    plane) run "$F/free.cfg" "psi = energy packet column" "packet = gauss k=0.5497787143782138" "$early" ;;  # a level but for rounding: seven waves in the box
     ring) run "$F/ring_current.cfg" n=32 c=5 "$early" ;;
     pair) run "$F/pair_on_a_line.cfg" n=32 "$early" ;;
     space)  # in space, off the centre, with a vector potential, matrices that do not commute, adjoints, functions of k on other rows
